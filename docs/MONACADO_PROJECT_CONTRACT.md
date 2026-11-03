@@ -1026,7 +1026,7 @@ names still binds.
 | Digital delivery | §31 |
 | Live Stripe mode | §32 |
 | Tax operating posture | §21 |
-| Activation / review UI | §5, §7 |
+| Activation / review UI. **Narrowed by Phase 1.46A:** a participant completes its own activation prerequisites on `/account` (profile checklist, Marketplace Policy acceptance, support-email verification request, submission) through session-bound routes, and an entitled operator registers and syncs payment accounts and decides activation through a confirmed CLI. **Still open:** an operator review UI; a structured profile beyond the section checklist | §5, §7 |
 | Refund-request routes | §22 |
 | SMTP bounce / complaint ingestion | §29 |
 | Complete AgentNet publication readiness | §30 |

@@ -64,6 +64,7 @@ import {
   type MarketplaceParticipantRecord,
   type MarketplaceRoleAssignmentRecord,
   type ParticipantActivationRecord,
+  type ParticipantProfileMarkers,
   type ParticipantProfileRecord,
 } from "../../contracts/marketplace/participant-record";
 import {
@@ -378,6 +379,35 @@ export async function updateParticipantProfile(
   const db = deps.db ?? getPrisma();
   const ids = deps.ids ?? cryptoParticipantIdProvider;
 
+  try {
+    return await upsertParticipantProfileIn(db, ids, { participantId, markers, gates });
+  } catch (error) {
+    if (isForeignKeyViolation(error)) throw new ParticipantNotFoundError();
+    if (isDomainError(error)) throw error;
+    throw new ParticipantPersistenceFailureError("updateParticipantProfile", error);
+  }
+}
+
+/**
+ * The profile upsert `updateParticipantProfile` performs, against any client —
+ * including a transaction, so a caller can attribute the change atomically
+ * (Phase 1.46A). Supplied markers and gates are merged; omitted ones are left
+ * alone. Unvalidated: callers pass parsed input.
+ */
+export async function upsertParticipantProfileIn(
+  tx: Db | Prisma.TransactionClient,
+  ids: ParticipantIdProvider,
+  input: {
+    participantId: string;
+    markers?: Partial<ParticipantProfileMarkers> | undefined;
+    gates?: Partial<{
+      emailVerifiedAt: string | null;
+      termsAcceptedAt: string | null;
+      termsVersion: string | null;
+    }> | undefined;
+  },
+): Promise<ParticipantProfileRecord> {
+  const { participantId, markers, gates } = input;
   const markerData = {
     ...(markers?.identityComplete !== undefined
       ? { identityComplete: markers.identityComplete }
@@ -410,23 +440,74 @@ export async function updateParticipantProfile(
     ...(gates?.termsVersion !== undefined ? { termsVersion: gates.termsVersion } : {}),
   };
 
-  try {
-    const row = await db.participantProfile.upsert({
-      where: { participantId },
-      create: {
-        id: ids.nextProfileId(),
-        participantId,
-        ...markerData,
-        ...gateData,
-      },
-      update: { ...markerData, ...gateData },
-    });
-    return profileRowToRecord(row);
-  } catch (error) {
-    if (isForeignKeyViolation(error)) throw new ParticipantNotFoundError();
-    if (isDomainError(error)) throw error;
-    throw new ParticipantPersistenceFailureError("updateParticipantProfile", error);
+  const row = await tx.participantProfile.upsert({
+    where: { participantId },
+    create: {
+      id: ids.nextProfileId(),
+      participantId,
+      ...markerData,
+      ...gateData,
+    },
+    update: { ...markerData, ...gateData },
+  });
+  return profileRowToRecord(row);
+}
+
+/**
+ * Bring a drafting participant's status into line with its DERIVED profile
+ * completeness (Phase 1.46A).
+ *
+ * The only thing that moves the status is `deriveProfileCompleteness` — every
+ * section marker plus the email and terms gates — applied through the 0M.1
+ * transition table one edge at a time. No caller names a target status:
+ *
+ *   - COMPLETE                  → `PROFILE_COMPLETE` (from DRAFT via PROFILE_INCOMPLETE);
+ *   - INCOMPLETE, profile exists → `PROFILE_INCOMPLETE` (from DRAFT, or back from
+ *     PROFILE_COMPLETE when a section or gate lapses);
+ *   - no profile row             → unchanged.
+ *
+ * Only a participant still drafting is touched. Under review, admitted,
+ * restricted, suspended, or closed, the status belongs to the governed acts that
+ * put it there, and this returns `null` without reading further.
+ *
+ * Returns each edge taken, in order, so a caller can attribute them.
+ */
+export async function reconcileParticipantProfileStatusIn(
+  tx: Db | Prisma.TransactionClient,
+  participantId: string,
+): Promise<Array<{ from: ParticipantStatus; to: ParticipantStatus }>> {
+  const participant = await tx.marketplaceParticipant.findUnique({ where: { id: participantId } });
+  if (participant === null) throw new ParticipantNotFoundError();
+  const from = participant.status as ParticipantStatus;
+  if (!isDraftWritableParticipantStatus(from)) return [];
+
+  const row = await tx.participantProfile.findUnique({ where: { participantId } });
+  if (row === null) return [];
+  const complete = profileRowToRecord(row).completeness === "COMPLETE";
+
+  const path: ParticipantStatus[] = complete
+    ? from === "DRAFT"
+      ? ["PROFILE_INCOMPLETE", "PROFILE_COMPLETE"]
+      : from === "PROFILE_INCOMPLETE"
+        ? ["PROFILE_COMPLETE"]
+        : []
+    : from === "PROFILE_INCOMPLETE"
+      ? []
+      : ["PROFILE_INCOMPLETE"];
+
+  const edges: Array<{ from: ParticipantStatus; to: ParticipantStatus }> = [];
+  let current = from;
+  for (const to of path) {
+    if (!isValidParticipantTransition(current, to)) {
+      throw new InvalidParticipantTransitionError(current, to);
+    }
+    edges.push({ from: current, to });
+    current = to;
   }
+  if (edges.length > 0) {
+    await tx.marketplaceParticipant.update({ where: { id: participantId }, data: { status: current } });
+  }
+  return edges;
 }
 
 /** Read one participant with its roles and latest activation. Never the profile. */

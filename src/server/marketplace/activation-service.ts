@@ -129,6 +129,12 @@ type Db = ReturnType<typeof getPrisma>;
 export interface ActivationServiceDeps {
   db?: Db;
   ids?: ParticipantIdProvider;
+  /**
+   * Phase 1.46A — runs inside the submission's own transaction, after its
+   * writes, so a caller can attribute the submission atomically. A throw rolls
+   * the submission back.
+   */
+  afterSubmitIn?: (tx: Prisma.TransactionClient, snapshot: ActivationSnapshot) => Promise<void>;
 }
 
 const prismaCode = (error: unknown): string | undefined => {
@@ -251,7 +257,9 @@ export async function submitParticipantForActivation(
         },
       });
 
-      return await readActivationSnapshotInTx(tx, participantId, activationId);
+      const snapshot = await readActivationSnapshotInTx(tx, participantId, activationId);
+      if (deps.afterSubmitIn !== undefined) await deps.afterSubmitIn(tx, snapshot);
+      return snapshot;
     });
   } catch (error) {
     if (isDomainError(error)) throw error;
@@ -454,6 +462,64 @@ export async function decideParticipantActivation(
   }
 }
 
+export interface ActivationDecisionPreview {
+  participantStatus: ParticipantStatus;
+  /** Whether an undecided activation is waiting for a decision. */
+  pendingActivation: boolean;
+  /** An ACTIVE suspension refuses any approval (Phase 1.15). */
+  suspended: boolean;
+  /** Every outstanding approval refusal — empty when an approval would pass. */
+  approvalRefusals: string[];
+}
+
+/**
+ * What an approval would meet, without deciding anything (Phase 1.46A).
+ *
+ * The operator's dry run. It runs the decision's own first two checks — the
+ * `activation:review` entitlement, then self-review — so it discloses nothing to
+ * anyone the decision itself would refuse, and then reads the SAME prerequisite
+ * evaluation an approval runs. Writes nothing.
+ */
+export async function previewActivationDecision(
+  input: { participantId: string; reviewerAccountId: string },
+  deps: ActivationServiceDeps = {},
+): Promise<ActivationDecisionPreview> {
+  const db = deps.db ?? getPrisma();
+  const reviewer = await resolveInternalAuthorizationSubject(input.reviewerAccountId, { db });
+  const authorization = canReviewParticipantActivation(reviewer);
+  if (!isInternallyAuthorized(authorization)) {
+    throw new ActivationReviewerNotAuthorizedError([...authorization.reasonCodes]);
+  }
+  try {
+    return await db.$transaction(async (tx) => {
+      const participant = await tx.marketplaceParticipant.findUnique({
+        where: { id: input.participantId },
+      });
+      if (participant === null) throw new ParticipantNotFoundError();
+      if (participant.accountId === input.reviewerAccountId) {
+        throw new ActivationSelfReviewNotPermittedError();
+      }
+      const status = participant.status as ParticipantStatus;
+      const pending = await tx.participantActivation.findUnique({
+        where: { undecidedForParticipantId: input.participantId },
+      });
+      const suspensions = await tx.participantSuspension.count({
+        where: { participantId: input.participantId, status: "ACTIVE" },
+      });
+      const approval = await readApprovalIn(tx, input.participantId, status);
+      return {
+        participantStatus: status,
+        pendingActivation: pending !== null,
+        suspended: suspensions > 0,
+        approvalRefusals: [...approval.refusalCodes],
+      };
+    });
+  } catch (error) {
+    if (isDomainError(error)) throw error;
+    throw new ParticipantPersistenceFailureError("previewActivationDecision", error);
+  }
+}
+
 /** Every activation for a participant, newest submission first. Append-only history. */
 export async function getParticipantActivationHistory(
   participantId: string,
@@ -592,6 +658,18 @@ async function assertApprovable(
   participantId: string,
   participantStatus: ParticipantStatus,
 ): Promise<void> {
+  const approval = await readApprovalIn(tx, participantId, participantStatus);
+  if (approval.decision !== "ALLOW") {
+    throw new ActivationPrerequisitesNotMetError([...approval.refusalCodes]);
+  }
+}
+
+/** Every approval prerequisite, read and evaluated — the body `assertApprovable` refuses on. */
+async function readApprovalIn(
+  tx: Prisma.TransactionClient,
+  participantId: string,
+  participantStatus: ParticipantStatus,
+): Promise<ReturnType<typeof evaluateActivationApproval>> {
   const profile = await tx.participantProfile.findUnique({ where: { participantId } });
   const profileComplete =
     profile !== null &&
@@ -649,7 +727,7 @@ async function assertApprovable(
 
   const hasVerifiedSupportContact = await hasUsableSupportContactIn(tx, participantId);
 
-  const approval = evaluateActivationApproval({
+  return evaluateActivationApproval({
     participantStatus,
     profileComplete,
     roles: roles.map((r) => ({
@@ -660,10 +738,6 @@ async function assertApprovable(
     outstandingPolicyAudiences,
     hasVerifiedSupportContact,
   });
-
-  if (approval.decision !== "ALLOW") {
-    throw new ActivationPrerequisitesNotMetError([...approval.refusalCodes]);
-  }
 }
 
 /** Move each role through `next`, honouring the 0M.1 role transition table. */

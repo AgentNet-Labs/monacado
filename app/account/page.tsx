@@ -15,9 +15,12 @@
  * live and still not for sale.
  *
  * It is still deliberately **not** a dashboard or a settings screen. Nothing
- * here edits the account, changes a password, lists sessions, changes a
- * Storefront's handle, lifecycle, or visibility, or reaches past setup into
- * activation, payment, or publication.
+ * here edits the account, changes a password, lists sessions, or changes a
+ * Storefront's handle. Phase 1.46A adds the participant's OWN activation
+ * prerequisites — its setup checklist, Marketplace Policy acceptance, a support
+ * email verification request, and submission for review — and shows, without
+ * any control over them, the provider's payment readiness and Monacado's review
+ * decision.
  *
  * ## The guard is here, in the page that renders the content
  *
@@ -90,6 +93,13 @@ import {
   SHIPPING_POLICY_NONE,
   formatCompletenessGaps,
   formatRetailPrice,
+  READINESS_HEADING,
+  READINESS_INTRO,
+  PAYMENT_READINESS_LABELS,
+  PAYMENT_READINESS_UNKNOWN,
+  PAYMENT_READINESS_NOTE,
+  ACTIVATION_DECISION_LABELS,
+  ACTIVATION_PENDING_LABEL,
 } from "./account-home-copy";
 import { OnboardingForm } from "./onboarding-form";
 import { PlacementForm } from "./placement-form";
@@ -106,6 +116,12 @@ import { StorefrontForm } from "./storefront-form";
 import { StorefrontPresentationForm } from "./storefront-presentation-form";
 import { StorefrontGoLiveButton } from "./storefront-go-live-button";
 import { SignOutButton } from "./sign-out-button";
+import {
+  PolicyAcceptanceControl,
+  ProfileChecklistForm,
+  SubmitForReviewButton,
+  SupportContactControl,
+} from "./participant-readiness-controls";
 import { SIGN_OUT_DESTINATION } from "./sign-out-submission";
 /* Server-side only: the exact minor-unit <-> decimal conversion, used here to
    pre-fill the editor with the price already stored. The page is a server
@@ -182,6 +198,50 @@ export default async function AccountPage() {
             />
           ) : null}
         </section>
+
+        {/* Phase 1.46A — the activation prerequisites. The participant acts on
+            the first four; payment setup is the provider's answer and the
+            review is Monacado's, so those two are shown, never controlled. */}
+        {home.readiness !== null ? (
+          <section className="account-section" aria-labelledby="account-readiness-heading">
+            <h2 id="account-readiness-heading">{READINESS_HEADING}</h2>
+            <p className="auth-status">{READINESS_INTRO}</p>
+            <h3>1. Setup checklist</h3>
+            {home.readiness.canEditProfile ? (
+              <ProfileChecklistForm
+                sections={home.readiness.sections}
+                emailVerified={home.emailVerified}
+                profileComplete={home.readiness.profileComplete}
+              />
+            ) : null}
+            <h3>2. Marketplace Policy</h3>
+            <PolicyAcceptanceControl policy={home.readiness.policy} canAccept={home.readiness.canAcceptPolicy} />
+            <h3>3. Support email</h3>
+            <SupportContactControl
+              verified={home.readiness.supportContactVerified}
+              canRequest={home.readiness.canRequestVerification}
+            />
+            <h3>4. Payment setup</h3>
+            <p className="auth-hint">
+              {home.readiness.paymentReadiness === null
+                ? PAYMENT_READINESS_UNKNOWN
+                : PAYMENT_READINESS_LABELS[home.readiness.paymentReadiness]}
+            </p>
+            {home.readiness.paymentReadiness !== "ENABLED" ? (
+              <p className="auth-hint">{PAYMENT_READINESS_NOTE}</p>
+            ) : null}
+            <h3>5. Review</h3>
+            {home.readiness.latestActivation !== null ? (
+              <p className="auth-hint">
+                {home.readiness.latestActivation.decision === null
+                  ? ACTIVATION_PENDING_LABEL
+                  : (ACTIVATION_DECISION_LABELS[home.readiness.latestActivation.decision] ??
+                    home.readiness.latestActivation.decision)}
+              </p>
+            ) : null}
+            {home.readiness.canSubmit ? <SubmitForReviewButton /> : null}
+          </section>
+        ) : null}
 
         {home.storefronts.length > 0 || home.canCreateStorefront ? (
           <section className="account-section" aria-labelledby="account-storefront-heading">

@@ -72,6 +72,11 @@ export type FirstGrantBootstrapCapability = (typeof FIRST_GRANT_BOOTSTRAP_CAPABI
  * policy governance — to be held by a separate operational staff account. Each
  * keeps its own self-action rule where it has one; this list decides only who
  * may be handed the grant.
+ *
+ * Phase 1.46A (owner ruling) adds the two acts that admit a participant:
+ * activation review (`activation:review`, whose service refuses self-review) and
+ * payment-account linkage and readiness sync (`participant:payment-account`,
+ * which refuses acting on one's own participant and never supplies readiness).
  */
 export const ENTITLEMENT_GOVERNED_CAPABILITIES = [
   "commercial-policy:govern",
@@ -79,6 +84,8 @@ export const ENTITLEMENT_GOVERNED_CAPABILITIES = [
   "product:tax-classify",
   "participant:commerce-approve",
   "risk-policy:govern",
+  "activation:review",
+  "participant:payment-account",
 ] as const satisfies readonly AccountCapability[];
 export type EntitlementGovernedCapability = (typeof ENTITLEMENT_GOVERNED_CAPABILITIES)[number];
 

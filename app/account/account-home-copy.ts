@@ -542,3 +542,50 @@ export function formatOfferEconomics(terms: {
     `policy ${terms.commissionCalculationPolicyVersion}`,
   ].join(" · ");
 }
+
+// — Activation prerequisites (Phase 1.46A) —
+
+export const READINESS_HEADING = "Get approved to sell or promote";
+export const READINESS_INTRO =
+  "Monacado reviews each Seller and Promoter before they can sell or promote. Complete the steps below, then submit for review.";
+
+/** What the participant confirms for each profile section. It confirms; it does not upload. */
+export const PROFILE_SECTION_LABELS: Readonly<Record<string, string>> = {
+  identity: "My identity details are complete",
+  businessStructure: "My business structure details are complete",
+  representatives: "My representative details are complete",
+  commercialProfile: "My commercial profile is complete",
+  risk: "My risk questionnaire is complete",
+  payoutConfiguration: "My payout details are set up",
+  documents: "My supporting documents are complete",
+};
+export const PROFILE_EMAIL_NOTE = "Your setup can't be completed until your email address is verified.";
+export const PROFILE_COMPLETE_LABEL = "Setup checklist complete";
+export const PROFILE_INCOMPLETE_LABEL = "Setup checklist not complete";
+
+export const POLICY_ACCEPTED_LABEL = "Marketplace Policy accepted";
+export const POLICY_UNAVAILABLE = "The Marketplace Policy isn't available right now.";
+
+export const SUPPORT_VERIFIED_LABEL = "Support email verified";
+export const SUPPORT_UNVERIFIED_NOTE =
+  "Buyers reach you at your account email. We'll send a link to it; open it to confirm you control that address.";
+export const SUPPORT_REQUESTED = "Check your email for the verification link.";
+
+export const PAYMENT_READINESS_LABELS: Readonly<Record<string, string>> = {
+  NOT_STARTED: "Payment setup not started",
+  DETAILS_REQUIRED: "Payment setup needs more details",
+  PENDING_PROVIDER: "Payment setup under review by our payment provider",
+  ENABLED: "Payment setup complete",
+  RESTRICTED: "Payment setup restricted by our payment provider",
+  DISABLED: "Payment setup disabled by our payment provider",
+};
+export const PAYMENT_READINESS_UNKNOWN = "Payment setup status unavailable";
+export const PAYMENT_READINESS_NOTE =
+  "Payment setup is completed with our payment provider. Monacado will send you a link when it's time.";
+
+export const ACTIVATION_DECISION_LABELS: Readonly<Record<string, string>> = {
+  APPROVED: "Approved",
+  REJECTED: "Not approved",
+  MORE_INFORMATION_REQUIRED: "More information needed",
+};
+export const ACTIVATION_PENDING_LABEL = "Submitted — awaiting review";

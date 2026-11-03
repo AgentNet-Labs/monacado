@@ -134,6 +134,7 @@ function home(overrides: Partial<AccountHome> = {}): AccountHome {
     placements: [],
     canPlaceListing: false,
     promoter: null,
+    readiness: null,
     ...overrides,
   };
 }

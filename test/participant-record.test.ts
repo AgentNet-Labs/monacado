@@ -160,7 +160,15 @@ describe("draft-only scope", () => {
 
     const participantModel = SCHEMA_CODE.match(/model MarketplaceParticipant \{[\s\S]*?\n\}/)?.[0];
     expect(participantModel).toBeDefined();
-    expect(participantModel).not.toMatch(/readiness/i);
+    /* Phase 1.46A narrows this by exactly one line: the back-relation to the
+       append-only `ParticipantReadinessAct` audit, which Prisma requires on both
+       sides. It is a list of attribution rows on their own table, not a column
+       — the axis boundary above is unchanged. */
+    const participantColumns = participantModel!
+      .split("\n")
+      .filter((line) => !/^\s*readinessActs\s+ParticipantReadinessAct\[\]\s*$/.test(line))
+      .join("\n");
+    expect(participantColumns).not.toMatch(/readiness/i);
     expect(participantModel).not.toMatch(/providerAccountRef/);
   });
 

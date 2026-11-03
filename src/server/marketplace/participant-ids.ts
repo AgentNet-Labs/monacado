@@ -27,6 +27,7 @@ import {
   PARTICIPANT_PROFILE_ID_RE,
   PARTICIPANT_RESTRICTION_ID_RE,
   NOTIFICATION_OBLIGATION_ID_RE,
+  PARTICIPANT_READINESS_ACT_ID_RE,
 } from "../../contracts/marketplace/identity";
 
 /** Length of the opaque body shared by every Monacado identifier. */
@@ -130,3 +131,14 @@ export const cryptoParticipantClosureIdProvider: ParticipantClosureIdProvider = 
   nextClosureId: () => `mon:pcls:${randomOpaqueBody()}`,
   nextObligationId: () => `mon:nobl:${randomOpaqueBody()}`,
 };
+
+/** Phase 1.46A — identity for `ParticipantReadinessAct` rows. */
+export interface ReadinessActIdProvider {
+  nextReadinessActId(): string;
+}
+
+export const cryptoReadinessActIdProvider: ReadinessActIdProvider = {
+  nextReadinessActId: () => `mon:prdy:${randomOpaqueBody()}`,
+};
+
+export const READINESS_ACT_ID_PATTERN = PARTICIPANT_READINESS_ACT_ID_RE;

@@ -248,6 +248,8 @@ describeDb("1.29 — self-service Seller/Promoter onboarding", () => {
       placements: [],
       canPlaceListing: false,
       promoter: null,
+      /* Phase 1.46A: no participant, so no activation prerequisites to show. */
+      readiness: null,
     });
 
     await request(caller.cookieHeader, { roles: ["PROMOTER"] });

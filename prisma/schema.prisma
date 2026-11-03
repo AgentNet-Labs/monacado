@@ -1187,6 +1187,9 @@ model Account {
   /// on a financial correction is evidence, and evidence is not deletable.
   refundsRequested OrderRefund[] @relation("RefundRequestedBy")
 
+  // Phase 1.46A — readiness acts this account performed (participant or staff).
+  readinessActsActed ParticipantReadinessAct[] @relation("ParticipantReadinessActor")
+
   @@index([status])
 }
 
@@ -1565,6 +1568,9 @@ model MarketplaceParticipant {
   promotionAuthorizationsAsPromoter PromotionAuthorization[]    @relation("PromotionAuthorizationPromoter")
   promotionAuthorizationActs        PromotionAuthorizationAct[] @relation("PromotionAuthorizationActor")
 
+  // Phase 1.46A — the attribution of each readiness transition.
+  readinessActs ParticipantReadinessAct[]
+
   @@index([status])
 }
 
@@ -1759,6 +1765,47 @@ model ParticipantActivation {
 /// Named `mon:mpay:` — Monacado's own row, not the provider's account. The
 /// provider's identifier is a FIELD on this row and never its identity, so the
 /// generic lifecycle never becomes provider-shaped.
+/// One attributed participant-readiness act (Phase 1.46A). Append-only.
+///
+/// The actor and authority basis of a readiness transition whose own record
+/// names neither: a profile assertion, a profile-status reconciliation, an
+/// activation submission, a support-contact verification request, a
+/// payment-account registration, or a provider readiness observation. Written
+/// in the same transaction as the change it attributes wherever the owning
+/// service hosts one. Evidence is a reference or a bounded code — never an
+/// address, a name, a provider payload, or free text.
+model ParticipantReadinessAct {
+  /// `mon:prdy:<opaque>`.
+  id String @id @db.VarChar(191)
+
+  participantId String @db.VarChar(191)
+
+  /// `PARTICIPANT_READINESS_ACTS`.
+  act String @db.VarChar(40)
+
+  /// `PARTICIPANT_SESSION` | `OPERATOR_ENTITLEMENT` | `PROFILE_DERIVATION`.
+  basis String @db.VarChar(32)
+
+  /// The account that acted — the participant's own, or the staff account.
+  actorAccountId String @db.VarChar(191)
+
+  /// The row the act produced, a policy version, or section codes.
+  evidenceRef String? @db.VarChar(191)
+
+  /// The resulting status, readiness, or delivery state.
+  outcome String @db.VarChar(48)
+
+  actedAt   DateTime @db.DateTime(3)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+
+  // RESTRICT: evidence outlives nothing it names.
+  participant MarketplaceParticipant @relation(fields: [participantId], references: [id], onDelete: Restrict)
+  actor       Account                @relation("ParticipantReadinessActor", fields: [actorAccountId], references: [id], onDelete: Restrict)
+
+  @@index([participantId, actedAt])
+  @@index([actorAccountId])
+}
+
 model ParticipantPaymentAccount {
   /// Opaque identity (mon:mpay:<opaque>).
   id String @id @db.VarChar(191)

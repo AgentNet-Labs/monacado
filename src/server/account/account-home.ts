@@ -86,6 +86,7 @@ import {
 import { readActingAccountRows } from "../marketplace/acting-subject-service";
 import { toMarketplaceSubject } from "../marketplace/participant-mapper";
 import { getPrisma } from "../db/client";
+import { readAccountReadiness, type AccountHomeReadiness } from "./account-readiness-home";
 
 type Db = ReturnType<typeof getPrisma>;
 
@@ -395,6 +396,11 @@ export interface AccountHome {
   canPlaceListing: boolean;
   /** `null` unless the participant holds a PROMOTER role (Phase 1.41). */
   promoter: AccountHomePromoter | null;
+  /**
+   * Phase 1.46A — the activation prerequisites the participant itself can act
+   * on, and where the others stand. `null` without a SELLER or PROMOTER role.
+   */
+  readiness: AccountHomeReadiness | null;
 }
 
 /** `undefined` when the account no longer exists — the page treats that as signed out. */
@@ -447,8 +453,11 @@ export async function readAccountHome(
   const promoter =
     participant !== null && held.has("PROMOTER") ? await readPromoterHome(db, accountId, participant.id, now) : null;
 
+  const readiness = participant === null ? null : await readAccountReadiness(db, participant, roles);
+
   return {
     promoter,
+    readiness,
     setupRolesAvailable: onboardingOpen
       ? SELF_SERVICE_ONBOARDING_ROLES.filter((role) => !held.has(role))
       : [],

@@ -92,6 +92,16 @@ export const PARTICIPANT_ACTIVATION_ID_RE = new RegExp(`^mon:mact:${OPAQUE_BODY}
 export const PARTICIPANT_PAYMENT_ACCOUNT_ID_RE = new RegExp(`^mon:mpay:${OPAQUE_BODY}$`);
 
 /**
+ * One participant-readiness act (`mon:prdy:<opaque>`) — Phase 1.46A.
+ *
+ * The append-only audit row for a readiness transition whose own record names no
+ * actor: a profile assertion, a profile-status reconciliation, an activation
+ * submission, a support-contact verification request, a payment-account
+ * registration, or a provider readiness observation.
+ */
+export const PARTICIPANT_READINESS_ACT_ID_RE = new RegExp(`^mon:prdy:${OPAQUE_BODY}$`);
+
+/**
  * Stable commercial-policy identity (`mon:cpol:<opaque>`) — Phase 0M.R1.
  *
  * The enduring identity of one Monacado wholesale-acquisition policy, and

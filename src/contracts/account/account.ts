@@ -544,6 +544,19 @@ export const ACCOUNT_CAPABILITIES = [
    */
   "product:tax-classify",
   /**
+   * Phase 1.46A. A NARROW GRANT authorising Monacado staff to link a participant
+   * to its payment-provider account and to record the provider's readiness
+   * answer for it — the operator half of provider onboarding.
+   *
+   * Its own grant rather than a reuse of `activation:review` or
+   * `participant:commerce-approve`: linking an account and asking the provider
+   * where it stands decides nothing about admission or commerce. It never
+   * confers readiness either — an account is linked `NOT_STARTED`, and every
+   * later value is the provider's observed answer (`recordObservedProviderState`).
+   * The holder may not act on the participant their own account owns.
+   */
+  "participant:payment-account",
+  /**
    * The first-operator governance phase. The only META capability: it governs
    * who holds other capabilities rather than any marketplace act.
    *
