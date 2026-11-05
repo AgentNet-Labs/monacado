@@ -24,8 +24,8 @@
 > is computed on that `W`. The Promoter retail-price and spread formulas
 > ("Promoter economics (future Listing)" in §8, the header note, and Promoter
 > repricing in §8c) are **superseded**: Promoter compensation is exactly the
-> commission (Contract §17.3, §18). Whether an Offer version freezes the policy
-> version is open (D12).
+> commission (Contract §17.3, §18). **G1-C:** `W` is resolved and frozen per
+> cart item commitment, never per Offer version (Contract §20.4; D12 resolved).
 
 Status: **binding** for the Offer track. Subordinate to
 [`TRANSACTIONAL_TRUTH_AND_CAPSULE_PROJECTION_ADR.md`](TRANSACTIONAL_TRUTH_AND_CAPSULE_PROJECTION_ADR.md)

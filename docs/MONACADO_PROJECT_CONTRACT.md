@@ -6,9 +6,11 @@ economic, authority, lifecycle, and compliance rules.
 (Phase 1.36 accepted in Production).
 **Amended:** Governance G1 — authoritative retail commerce, settlement, and
 disbursement (owner product decision of 2026-11-04), against local `8a7ccf4`
-with Production at `affd0fb`; and Governance G1-D1 — final Promoter pricing
-authority (owner ruling of 2026-11-05), against local `48019a2`. Rulings and the
-sections they amend are listed in the Appendix.
+with Production at `affd0fb`; Governance G1-D1 — final Promoter pricing
+authority (owner ruling of 2026-11-05), against local `48019a2`; and Governance
+G1-C — cart lifetime and commercial commitment, resolving D12 (owner ruling of
+2026-11-05), against local `056b8b4`. Rulings and the sections they amend are
+listed in the Appendix.
 **Companion:** [`DOCUMENT_AUTHORITY.md`](DOCUMENT_AUTHORITY.md) classifies every
 other document under this Contract.
 
@@ -567,19 +569,20 @@ No Promoter price-proposal mechanism exists or is to be built.
 
 Still open (§34, Appendix): **D2** — the seller-direct price locus; **D3** — who
 may make a final-price adjustment, within what limits, and with what
-disclosure (none may be made until ruled); **D12** — whether an Offer version
-freezes the commercial-policy version from which its wholesale acquisition
-price is derived.
+disclosure (none may be made until ruled). **D12 is resolved by G1-C:** the
+cart item commitment, not the Offer version, freezes the wholesale agreement and
+Commercial Policy version (§20.4).
 
 ### §16 Offer authority
 
 - An **Offer** is the **Seller-controlled upstream commercial terms** for a
   Product.
-- **The Seller-defined price for promoted commerce, the wholesale acquisition
-  price derived from it, availability, commission, and Offer lifecycle belong to
-  the Offer** (G1-D1). The Seller sets the price and the commission; the
-  wholesale acquisition price is **derived** from the price under versioned
-  commercial policy (§17.2) — it is not a separately entered Seller figure.
+- **The Seller-defined price for promoted commerce, availability, commission,
+  and Offer lifecycle belong to the Offer** (G1-D1). The Seller sets the price
+  and the commission. The wholesale acquisition price is **not** an Offer term:
+  it is derived from the Offer's price under the wholesale agreement in force
+  when an item is committed to a cart (§17.2, §20.4; G1-C), and is never a
+  separately entered Seller figure.
 - A promoted Listing **binds an accepted Offer version** — one exact immutable
   version, not "the current Offer".
 - **A Promoter accepts the Offer's commercial package, all or nothing**
@@ -597,7 +600,8 @@ price is derived.
   of this Product?"** It contains the Seller-defined price, the derived wholesale
   acquisition price, the commission, lifecycle / availability terms, and other
   governed promotional economics. **A promoted Listing takes all of them from the
-  Offer and supplies none** (§15).
+  Offer and supplies none** (§15). The wholesale acquisition price is resolved
+  at the cart commitment (§20.4).
 - **An Offer does not by itself authorize any particular Promoter.** Offer
   availability does not authorize every Promoter.
 - **Product resale availability and Offer lifecycle / availability are separate.**
@@ -778,8 +782,8 @@ auditors, from contracts and transaction records (§17.6).
 
 - The **applicable price** of a transaction is the **Seller-defined price**
   (§15) in force for it — the normal price, or the authorized promotional price
-  where one governs — fixed by the exact source version bound to the Order (the
-  governing Offer version for a promoted sale). **No Promoter-selected price is
+  where one governs — fixed by the exact source version bound to the cart item
+  commitment (the governing Offer version for a promoted sale; §20.3). **No Promoter-selected price is
   ever the applicable price** (G1-D1). Later changes never modify completed
   transaction economics.
 - Under the current standard policy:
@@ -792,8 +796,9 @@ auditors, from contracts and transaction records (§17.6).
   that is, `WHOLESALE = (applicable price × 0.925) − $1.00`, with the percentage
   component rounded half-up to the minor unit. Arithmetic is integer minor units.
   The rate, the fixed amount, and the rounding rule are **versioned commercial
-  policy** bound by exact version to each sale (§28); this Contract fixes none of
-  them.
+  policy** (or a governed Seller-specific wholesale agreement, §20.4), resolved
+  when an item is committed to a cart and frozen on that commitment (§20.3);
+  this Contract fixes none of them.
 - **Shipping and collected tax are excluded** from the applicable price.
 - **Monacado's final retail price never enters the formula** (§15).
 - **Minimum price.** A price at which the wholesale amount would be negative is
@@ -814,7 +819,8 @@ spread exists.
   Offer and the accepted package under a current `APPROVED` Promotion
   Authorization (§16–§16.3, §19).
 - Let `P` be the Seller-defined applicable price, `W = P − retained(P)` the
-  governed wholesale acquisition price (§17.2), `C` the Seller-authorized
+  governed wholesale acquisition price under the wholesale agreement frozen on
+  the cart item commitment (§17.2, §20.4), `C` the Seller-authorized
   commission computed from `W` under the Offer's commission method (§18), and
   `F` Monacado's final retail price (`F = P` unless a Monacado act sets
   otherwise, §15):
@@ -832,9 +838,12 @@ spread exists.
   Promotion does not reduce Monacado's spread; when `F = P`, Monacado's spread
   equals `retained(P)` on both kinds of sale.
 - **Validity.** `W ≥ 0` (§17.2) and `0 ≤ C ≤ W`; therefore Seller net
-  proceeds and Promoter compensation are never negative. Validity is a property
-  of the Seller's Offer terms, checked when the Seller authors them — there is
-  no Promoter-side price viability.
+  proceeds and Promoter compensation are never negative. Validity is checked
+  when the Seller authors the Offer terms (under the wholesale terms then in
+  force) **and again at every cart commitment** (§20.3), because a prospective
+  wholesale change can create a conflict; a conflict makes the Listing
+  unavailable, never repriced (§20.4). There is no Promoter-side price
+  viability.
 - **A Monacado final-price adjustment changes only `F − W`.** `W`, `C`, and
   Seller net proceeds are unchanged.
 - Four figures stay distinct and are never conflated: wholesale acquisition
@@ -850,7 +859,8 @@ evidence is never reinterpreted); any Monacado price adjustment and its authorit
 acquisition amount; Seller net proceeds; Promoter compensation; the Buyer
 shipping charge; Seller shipping compensation; provider label costs, if any;
 applicable sales tax; Monacado's gross margin and its accounting components; and
-the governing contracts, policies, and authorization references. Actual Buyer
+the governing contracts, policies, and authorization references; and the cart
+item commitments whose frozen amounts it records (§20.3, §20.5). Actual Buyer
 consideration is reconciled against contractual obligations and Monacado's
 resulting position. **Existing Promotion Authorization and snapshot integrity
 checks are never weakened.**
@@ -897,9 +907,11 @@ as historical provenance (Appendix).
 
 ### §19 Material Offer changes
 
-- **Seller-defined price, wholesale, and commission changes are material**
-  (G1-D1: the price determines `W`, and `W` determines a percentage
-  commission).
+- **Seller-defined price and commission changes are material** (G1-D1). A
+  change to Monacado's wholesale agreement is **not** an Offer change and
+  requires no Promoter reacceptance; it applies only to new cart commitments and
+  can make a Listing unavailable (§20.4). Notice to Promoters of such a change
+  is open (D13).
 - A material change to Offer economics **invalidates prior Promoter acceptance.**
 - The affected promoted Listing **stops selling until explicit reacceptance.**
   Acknowledgement alone never reactivates it.
@@ -929,6 +941,10 @@ as historical provenance (Appendix).
 - A purchase **preserves the applicable policy, refund policy, and effective
   support-contact evidence** in force at the time of purchase.
 - **`PAID` is never rewritten.** Later refunds and disputes are separate records.
+- **Commercial terms are committed when an item enters the cart** (§20.2–§20.3);
+  checkout consumes those frozen terms and re-verifies only non-commercial
+  requirements (§20.5). An Order and its transaction snapshot reference the cart
+  item commitments that governed them (G1-C).
 
 #### §20.1 Shipping and fulfillment
 
@@ -969,6 +985,150 @@ as historical provenance (Appendix).
   the Order.** A later change is an auditable adjustment, never a rewrite.
 - The reimbursement amount owed under Model A (whether it equals the
   Seller-defined charge) is set by the fulfillment terms and is open (D6, §34).
+
+#### §20.2 Cart lifetime (G1-C)
+
+- A **cart** has a fixed lifetime of **exactly sixty minutes** from its first
+  successful instantiation. The authoritative server sets `createdAt` and
+  `expiresAt = createdAt + 60 minutes`. This is a Contract rule, not a tunable
+  setting.
+- **Neither timestamp changes through Buyer activity.** Adding, removing, or
+  re-quantifying items, revisiting the cart, or starting a new page session
+  never restarts the clock.
+- **Every item shares its cart's expiration.** A cart created at 10:00 expires
+  at 11:00, including an item added at 10:59.
+- **Expiration is enforced by the server**, against the server clock. An
+  expired cart accepts no item and starts no checkout; the Buyer starts a new
+  cart, with a new clock.
+- **Anonymous Buyers are supported** through a guest cart identity that the
+  server issues and binds securely to the Buyer's session. A cart is never
+  identified by a client-chosen identifier, and one Buyer's cart is never
+  reachable by another.
+
+#### §20.3 Cart item commercial commitment (G1-C)
+
+**Commercial eligibility is decided when Monacado authoritatively accepts an
+item into the cart.** In one atomic act, the server:
+
+1. resolves the current Seller-authored Product and Offer terms;
+2. resolves the applicable wholesale agreement (§20.4) and its Commercial
+   Policy version;
+3. resolves the applicable Promotion Authorization and the accepted commission
+   terms (promoted items);
+4. verifies the Product / Listing is eligible for purchase (§16.3 for promoted
+   items);
+5. calculates and validates the wholesale and Promoter economics (§17.2–§17.3);
+6. refuses commercially invalid terms, including `C > W` (§20.4);
+7. creates an authoritative **item commercial commitment**;
+8. freezes the versions, calculation inputs, and resulting amounts.
+
+**The item is not in the cart until this act commits.** No client-supplied
+price, amount, or eligibility assertion is ever an input (§20).
+
+A commitment preserves: cart and commitment identities; Product, Seller,
+Promoter, and Listing identities where applicable; the exact Seller Offer
+version; the Promotion Authorization and acceptance references; the wholesale
+agreement (platform default or Seller-specific) and its Commercial Policy
+version; the Seller-defined price; Monacado's final retail price; the wholesale
+acquisition amount; Seller net proceeds; Promoter commission; quantity and
+currency; the Seller-defined shipping terms and governing fulfillment method
+where applicable (§20.6); its authoritative creation time and the parent cart's
+expiration; and the economics model version and provenance.
+
+**A commitment is immutable.** Any item-level commercial revision is a new
+commitment that supersedes the old one; historical economics are never mutated.
+
+#### §20.4 Wholesale agreements and commission independence (G1-C; resolves D12)
+
+- The wholesale acquisition price of a new commitment is resolved from the
+  **wholesale agreement in force at the commitment instant**: a governed
+  **Seller-specific wholesale agreement** where one is effective, otherwise the
+  **platform-default Commercial Policy** version (§17.2, §28).
+- Monacado may change the platform default or a Seller-specific agreement
+  **prospectively**. A change applies only to commitments created after its
+  effective time. **An existing valid commitment keeps the wholesale terms that
+  governed its creation.** An Offer version therefore does **not** freeze a
+  Commercial Policy version; the cart item commitment does (D12 resolved).
+- **Wholesale terms and Seller–Promoter commission terms are resolved
+  independently.** A wholesale change never changes a commission agreement —
+  its method, rate, or fixed amount. Only the Seller initiates a revision of its
+  commission terms, through the governed Offer revision process with the
+  required notice and acceptance (§16, §19).
+- A percentage commission's **amount** is computed from the `W` of each
+  commitment, so it follows the wholesale terms in force; its **rate** is the
+  agreement and does not change. Whether a Promoter must be notified when a
+  wholesale change alters that amount is open (D13).
+- **Wholesale / commission conflict.** If, under the wholesale terms that would
+  govern a new commitment, the current commission exceeds the wholesale
+  acquisition amount (`C > W`) — or the wholesale amount would be negative
+  (§17.2) — the affected promoted Listing is **commercially unavailable for new
+  cart additions**:
+  - the Listing stays in the Promoter's Storefront, with its identity, URL,
+    content, and historical authority intact; it is never overwritten or
+    discarded for this reason;
+  - its public presentation shows **"Unavailable"**, Add to Cart is disabled,
+    and the server refuses a cart addition;
+  - a new checkout without an existing valid commitment is refused;
+  - **existing unexpired commitments remain valid under their frozen terms**;
+  - the Seller receives a notice explaining the conflict and the commission
+    revision required; the Promoter sees that Seller action is required;
+  - the Buyer never sees wholesale or commission details;
+  - other independently eligible Products and Listings are unaffected.
+
+  Purchasing eligibility returns only when every required authorization,
+  notice, acceptance, commerce, and risk condition passes again.
+
+#### §20.5 Checkout boundary (G1-C)
+
+- **Checkout consumes the frozen commitments.** It never recalculates the
+  wholesale price or the Promoter commission from newly effective terms, and
+  never silently replaces frozen Seller or Promoter terms.
+- Checkout verifies: cart identity and the Buyer's authority over it; the
+  integrity of each commitment; that the cart has not expired before the
+  authoritative checkout commitment; quantity and currency consistency; that no
+  commitment is duplicated or replayed; and every applicable non-commercial
+  restriction (§20.7).
+- **Checkout commitment.** A checkout commitment created authoritatively
+  **before** the cart expires binds the exact cart and item commitments and has
+  a **bounded payment-session validity period**. It is single-use, protected
+  against replay, and never renewed. If payment completes after the cart's
+  expiration but inside that authorized window, the frozen terms govern the
+  sale. **An expired cart never starts a new checkout**, and there is no other
+  grace period.
+- **A payment that succeeds outside an authorized checkout commitment never
+  silently completes a sale.** It is recorded as an exception and resolved
+  through a governed path (refund or explicit review); it never creates `PAID`
+  under expired authority.
+- The Order and its immutable transaction economic snapshot reference the
+  governing cart item commitments, and the snapshot's amounts are those
+  commitments' frozen amounts (§17.4).
+
+#### §20.6 Shipping and tax at cart and checkout (G1-C)
+
+- **Frozen at the commitment:** the Seller-defined shipping terms, the
+  governing fulfillment method (§20.1), and any destination-independent
+  shipping charge Monacado adopts from them.
+- **Determined at checkout,** once the Buyer supplies or changes the
+  destination: destination eligibility and restrictions, any
+  destination-dependent shipping charge, and **all sales tax** (§21). A tax
+  estimate is **never frozen at cart addition**; tax is calculated from the
+  legally applicable taxable amounts, jurisdiction, and rules and is bound at
+  the checkout commitment.
+- A destination-dependent change at checkout never alters the frozen product
+  economics (price, wholesale, commission).
+
+#### §20.7 Commercial versus non-commercial restrictions (G1-C)
+
+- Frozen commercial terms **never bypass** a legal prohibition, a fraud or risk
+  restriction, a compliance suspension, a product-safety restriction, confirmed
+  inventory unavailability, a payment authorization or capture failure, or any
+  other governing non-commercial control. These are re-checked at checkout and,
+  where applicable, at payment.
+- **Each block keeps its own reason.** A commercial-terms conflict, a
+  non-commercial restriction, and a cart expiration are distinct, recorded
+  reasons — never collapsed into one generic "unavailable" that loses the
+  evidence of why purchase was blocked. Public presentation may show one
+  neutral word; the records do not.
 
 ### §21 Tax
 
@@ -1473,6 +1633,10 @@ names still binds.
 | **Shipping economics (G1).** The snapshot records one `shippingAmountMinorUnits` treated as pass-through; no Seller fulfillment facts beyond the FREE / FIXED shipping policy, no shipping reimbursement payable, no label model, label expense, or provider integration exist | §20.1 |
 | **Retailer Authority Audit (G1).** No title-acquisition event, wholesale purchase record, or audit read model exists | §17.1, §17.6 |
 | **Promoter pricing removal (G1-D1).** The deployed promoted path still implements the superseded model: a Promoter-entered price on the package-promoted Listing (`POST /api/promoted-listings/{listingRef}/price`, optional draft price, `/promote` price form) is the checkout quote and the snapshot's commercial retail basis; Promoter compensation is computed as spread + commission (`calculatePromotedListingEconomics`); economics blockers (`RETAIL_PRICE_MISSING`, `NEGATIVE_PROMOTER_PROCEEDS`, `RETAIL_ECONOMICS_NOT_VIABLE`) gate activation and checkout; the promoted Listing capsule publishes the Promoter's price. The Offer stores a Seller-entered wholesale price and **no Seller-defined price**. Never exercised in Production (no participants). Replacement is scheduled with Phase 1.46B and needs D12 | §15–§19 |
+| **Cart and cart item commitment (G1-C).** No cart, commitment, or quantity exists; the Order binds one Listing and freezes commercial terms at placement, not at cart addition; the direct Listing → checkout path exists. Design: [`CART_COMMERCIAL_COMMITMENT_DESIGN.md`](CART_COMMERCIAL_COMMITMENT_DESIGN.md) | §20.2–§20.5 |
+| **Checkout window and late payment (G1-C).** The Stripe session sets no `expires_at`; a success for a `CANCELLED` or `PAYMENT_FAILED` Order is answered 409 indefinitely with no exception record or refund | §20.5 |
+| **Seller-specific wholesale agreements and conflict handling (G1-C).** Only a platform-wide Commercial Policy exists; no `C > W` availability state, Seller notice, or Promoter "Seller action required" status | §20.4 |
+| **Shipping charge at checkout (G1-C).** Checkout hard-codes shipping to 0 and does not read the Seller's FREE / FIXED policy | §20.1, §20.6 |
 | **Tax payable, filing, and remittance records (G1)**, and **wholesale resale documentation** | §21.1, §21.2 |
 | Digital delivery | §31 |
 | Live Stripe mode | §32 |
@@ -1639,7 +1803,12 @@ interim rule is the pre-G1 rule or the absence of any authority to act:
 | D9 | Whether the Monacado Chargeback Fee (§25.2) is compatible with pillar 3, and its contractual basis | §25.2 unchanged; TEST only |
 | D10 | The underwriting process (identity, business verification, sanctions) behind Monacado commerce approval, and whether `ParticipantCommerceApproval` is its decision of record | Commerce approval is the decision of record for Stripe test mode only |
 | D11 | Removing obsolete Connect schema needs `DROP`, which the Production migration user lacks: approve a privileged migration path, or retain the empty tables as inert history | Tables retained; no code may rely on them after Phase 1.46B |
-| D12 | Raised by G1-D1. A promoted Offer's `W` (and a percentage `C`) is derived from the Seller-defined price under the commercial policy. Does an Offer version freeze the policy version in force when the Seller authored it — so a later policy applies only to new Offer versions — or does `W` follow the policy in force at each sale, which would change accepted terms without a new version (§19)? | Recommended: freeze. Until ruled, promoted pricing under D1 is not implemented |
+| D12 | Raised by G1-D1: does an Offer version freeze the Commercial Policy version from which its wholesale acquisition price is derived? | **Resolved by G1-C (2026-11-05):** no. The cart item commitment freezes the wholesale agreement and policy version; changes are prospective (§20.4) |
+| D13 | When a prospective wholesale change alters the **amount** of a percentage commission (the rate is unchanged), must the Promoter be notified, and with what lead time? | No notice mechanism; the change applies only to new commitments |
+| D14 | Multi-item carts: the Order is single-line today. Does the first cart implementation hold one item (Order-line model later), and does a quantity change re-price at current terms (new commitment) or keep the frozen unit terms? | Recommended: one item per cart initially; a quantity change is a new commitment at current terms |
+| D15 | Should public AgentNet capsules carry a coarse availability fact, or must agents read live purchasability from Monacado? | Capsules carry none (only purchasable Listings project) |
+| D16 | A payment completed outside an authorized checkout commitment: automatic full refund, or operator review first? And the payment-session window (Stripe allows 30 minutes to 24 hours) | Recommended: automatic recorded refund; 30-minute window |
+| D17 | May the first Stripe TEST promoted sale run before the cart commitment subphase, as a recorded TEST-only exception to §20.3–§20.5? | No — recommended order is cart commitment first |
 
 Governance G1-D1 ruling (owner ruling, 2026-11-05 — final Promoter pricing
 authority):
@@ -1647,3 +1816,16 @@ authority):
 | Ruling | Subject | Section |
 | --- | --- | --- |
 | G1-D1 | Promoters have no pricing authority; the Seller establishes normal and promotional prices, Offer terms, and Promoter compensation; promoted Listings inherit price and economics from the governing Offer version; Monacado alone sets the final retail price and keeps or bears the difference; wholesale = 92.5% of the Seller-defined price − $1.00; Seller net `W − C`, Promoter `C`, Monacado `F − W`. **Supersedes** Governance 2A ruling M (as to the Promoter's promoted price), ruling O's spread terms (§18), G1-5's spread formula (§17.3), and the MoR model's "settled commercial ruling" on two-component Promoter compensation | §9, §15, §16, §16.3, §17.2–§17.4, §18, §19, §34 |
+
+Governance G1-C rulings (owner ruling, 2026-11-05 — cart lifetime and commercial
+commitment):
+
+| Ruling | Subject | Section |
+| --- | --- | --- |
+| G1-C1 | A cart lives exactly 60 minutes from instantiation; server-set, immutable, never extended by Buyer activity; items share it; server-enforced; secure guest cart identity | §20.2 |
+| G1-C2 | Commercial eligibility and economics are decided and frozen in an atomic item commitment when Monacado accepts an item into the cart; no client prices; revisions supersede | §20.3 |
+| G1-C3 | Wholesale terms (platform default or Seller-specific) change only prospectively, per new commitment; commission agreements are independent and revised only by the Seller; **resolves D12** | §16, §17.2, §17.3, §19, §20.4 |
+| G1-C4 | `C > W` makes a promoted Listing unavailable for new carts without removing it; existing commitments stand; Seller notified; Buyer sees no confidential terms | §20.4 |
+| G1-C5 | Checkout consumes frozen commitments and re-verifies only non-commercial requirements; bounded, single-use checkout commitment; no grace period; payments outside it never complete a sale | §20, §20.5 |
+| G1-C6 | Shipping terms frozen at commitment; destination-dependent shipping and all tax determined at checkout | §20.6 |
+| G1-C7 | Commercial and non-commercial restrictions are distinct, each with its own recorded reason | §20.7 |

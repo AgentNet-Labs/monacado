@@ -1,5 +1,10 @@
 # MoR Transaction Accounting Foundation — Phase `0M.T1`
 
+> **G1-C (2026-11-05).** The snapshot will record the cart item commitments
+> whose frozen amounts it carries (Contract §17.4, §20.5) instead of recomputing
+> from the Listing and policy versions bound at Order placement. Not implemented
+> (phase CART-1).
+
 > **G1-D1 (2026-11-05).** The promoted snapshot arm's spread and "promoter net
 > = spread + commission" fields record the superseded model. New promoted sales
 > record Promoter compensation = commission and no spread (Contract

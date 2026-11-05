@@ -7,7 +7,8 @@
 > [`MONACADO_PROJECT_CONTRACT.md`](MONACADO_PROJECT_CONTRACT.md) or a governing
 > detail document, and where they conflict, they control.
 >
-> Amended by **G1-D1** (Promoter pricing authority).
+> Amended by **G1-D1** (Promoter pricing authority) and **G1-C** (cart
+> lifetime and commercial commitment).
 >
 > **This is a requirements specification, not a contract.** It is the brief for
 > drafting and legal review. Nothing here is legal advice, and nothing here
@@ -48,7 +49,7 @@ Responsible party: Monacado (buyer) and Seller (supplier).
 | ID | Requirement | Rule | Status | Control | Validation / audit | Dependencies |
 | --- | --- | --- | --- | --- | --- | --- |
 | A1 | Monacado is an independent retailer purchasing for resale, not the Seller's agent or payment collector | §17, §17.1 | APPROVED | — | Retailer Authority Audit | G1 accounting review |
-| A2 | The Seller alone sets the normal and authorized promotional prices; they form the wholesale basis; for promoted sales the governing Offer version binds them | §15, §16, §17.2 | APPROVED (G1-D1) | seller-direct: exists (Listing source versions); promoted: D1 implementation | Snapshot binds exact version | D2 (seller-direct locus), D12 |
+| A2 | The Seller alone sets the normal and authorized promotional prices; they form the wholesale basis; for promoted sales the governing Offer version binds them | §15, §16, §17.2 | APPROVED (G1-D1) | seller-direct: exists (Listing source versions); promoted: D1 implementation | Snapshot binds exact version | D2 (seller-direct locus) |
 | A3 | Monacado has final Buyer-price authority; adjustments never change the Seller's wholesale price | §15, §17.1 | APPROVED | 1.46B+ (adjustment act) | Snapshot: Seller-defined vs final | D3 |
 | A4 | Wholesale = applicable Seller-defined price × 0.925 − $1.00, half-up to the cent, versioned and changeable prospectively; excludes shipping and tax; negative wholesale not sold | §17.2 | APPROVED | exists (`CommercialPolicy`, snapshot) | Snapshot policy version | — |
 | A5 | Just-in-time purchase on a defined bona fide sale; no transfer on listing or activation | §17.1 | APPROVED (intent) / LEGAL (definition) | T2a (purchase record) | Wholesale purchase record per Order | D7 |
@@ -56,7 +57,7 @@ Responsible party: Monacado (buyer) and Seller (supplier).
 | A7 | Product representations and warranties (conformity, legality, IP, safety, accurate content) | §17.1 (pillar 3) | LEGAL | — | — | Product-category rules |
 | A8 | Seller fulfillment obligations on Monacado's behalf; service standards | §20.1, §17.1 (pillar 4) | APPROVED (intent) / LEGAL | SHIP | Tracking / delivery evidence | Agreement D |
 | A9 | Shipping compensation per Agreement D; no duplicate reimbursement when Monacado supplies the label | §20.1 | APPROVED | SHIP | Ledger invariant | D6 |
-| A10 | Promotional compensation: the Seller sets the commission `C` (percentage of `W` or fixed ≤ `W`) and funds it out of the wholesale acquisition price `W`; Seller net `W − C`; Promotion Authorization and Promoter acceptance govern; no Promoter pricing | §15–§16.3, §17.3, §18 | APPROVED (G1-D1) | authorization and acceptance exist; D1 economics: implementation phase | Snapshot: Offer version, authorization, acceptance | D12 |
+| A10 | Promotional compensation: the Seller sets the commission `C` (percentage of `W` or fixed ≤ `W`) and funds it out of the wholesale acquisition price `W`; Seller net `W − C`; Promotion Authorization and Promoter acceptance govern; no Promoter pricing | §15–§16.3, §17.3, §18 | APPROVED (G1-D1) | authorization and acceptance exist; D1 economics: implementation phase | Snapshot: Offer version, authorization, acceptance; cart commitment | — |
 | A11 | Returns, defects, recalls, and supplier remedies; Monacado bears the Buyer remedy, and recovery from the Seller requires a stated contractual ground | §17.1 (pillar 3), §22, §25.1 | OPEN / LEGAL | T3c (recovery events) | Recovery journal cites the clause | D4, D8 |
 | A12 | Chargeback recovery and indemnity, if any, as separate contractual events; never automatic | §25.1 | OPEN / LEGAL | T3c | — | D4, D9 |
 | A13 | Monacado Chargeback Fee, if retained | §25.2, §26 | LEGAL | exists (assessment, TEST) | Fee policy version | D9 |
@@ -65,6 +66,8 @@ Responsible party: Monacado (buyer) and Seller (supplier).
 | A16 | Digital products: rights granted to Monacado, sublicense to Buyers, delivery entitlement | §17.1, §31 (digital delivery) | LEGAL | Digital delivery (open) | — | D7 |
 | A17 | Seller's Buyer-facing refund policy: adopted by Monacado or replaced by Monacado's policy | §22 | OPEN | exists (`SellerRefundPolicy`) | Policy version bound at purchase | D8 |
 | A18 | Underwriting, commerce approval, restrictions, suspension, termination, and their effect on payables (held, never erased) | §5, §8, §31 | APPROVED (rules) / LEGAL | 1.46B, T2b | Restriction records | D10 |
+| A19 | Wholesale terms: Monacado may change the platform-default formula or a Seller-specific wholesale agreement **prospectively**; changes apply only to new cart commitments; an existing commitment keeps its terms | §20.4 | APPROVED (G1-C) / LEGAL (notice period) | Cart commitment subphase (platform default); Seller-specific agreements later | Commitment freezes agreement and policy version | D13 |
+| A20 | Wholesale / commission conflict (`C > W`): the Listing becomes unavailable for new carts, not removed; the Seller is told why and what revision is needed; only the Seller revises commission | §20.4 | APPROVED (G1-C) | Cart commitment subphase | Notice record; distinct reason code | — |
 
 ## B. Promoter Agreement
 
@@ -74,7 +77,7 @@ Responsible party: Monacado and Promoter.
 | --- | --- | --- | --- | --- | --- | --- |
 | B1 | Promoter is an independent marketer, not an employee, agent of the Buyer, or seller of record | §17, §18 | LEGAL | — | — | Worker-classification review |
 | B2 | Promotion requires Seller Promotion Authorization `APPROVED` and acceptance of the exact Offer package | §16–§16.3, §19 | APPROVED | exists | Snapshot: authorization and acceptance ids | — |
-| B3 | Compensation is exactly the Seller-authorized commission `C`, computed on `W`, never on retail; no retail spread | §17.3, §18 | APPROVED (G1-D1) | D1 implementation (today's code still computes a spread) | Snapshot identity Seller + Promoter + Monacado = `F` | D12 |
+| B3 | Compensation is exactly the Seller-authorized commission `C`, computed on `W`, never on retail; no retail spread | §17.3, §18 | APPROVED (G1-D1) | D1 implementation (today's code still computes a spread) | Snapshot identity Seller + Promoter + Monacado = `F` | D13 |
 | B4 | Monacado final-price adjustments never change Promoter compensation | §15, §17.3 | APPROVED | 1.46B+ | Snapshot Seller-defined vs final | D3 |
 | B4a | **The Promoter has no pricing authority**: it may not set, change, or propose a binding price, create an unauthorized discount, alter wholesale or commission, create a spread, or override Monacado's price; it may present and market the Product | §15 | APPROVED (G1-D1) | D1 implementation (remove Promoter price fields and route) | No writable Promoter price field | — |
 | B5 | Commission payment terms, holds, reserves, restrictions — by reference to Agreement E | §31.3–§31.5 | APPROVED (structure) | T2b, T3a | — | D5 |
@@ -83,6 +86,7 @@ Responsible party: Monacado and Promoter.
 | B8 | Commission treatment on refunds, returns, and chargebacks: not erased automatically; any reduction on a stated ground | §22, §25.1 | OPEN | T3c | Recovery journal | D4 |
 | B9 | Self-promotion and common-principal prohibition | §14 | APPROVED | exists (partial) | Authorization refusal | Principal linkage (§34) |
 | B10 | Tax reporting (payee documentation, information returns) and termination consequences | §31.4 | LEGAL / EXTERNAL | T3a | Payee record | Agreement F |
+| B11 | A wholesale change never changes the commission agreement; a percentage commission's amount follows `W` per commitment; the Promoter is told when Seller action is required to restore availability | §20.4 | APPROVED (G1-C) / OPEN (notice of amount changes) | Cart commitment subphase | Promoter-facing status | D13 |
 
 ## C. Buyer Terms of Sale
 
@@ -100,6 +104,9 @@ Responsible party: Monacado (seller of record) and Buyer.
 | C8 | Product warranties and remedies offered by Monacado | §17.1 (pillar 3) | LEGAL | — | — | Consumer-law review |
 | C9 | Disputes and complaints process; Monacado responds to card disputes | §23 | APPROVED | exists (TEST) | Dispute ledger | — |
 | C10 | Digital product licensing | §31 | LEGAL | Digital delivery (open) | Entitlement records | A16 |
+| C11 | Cart terms: a cart lasts exactly 60 minutes from creation and is never extended by activity; prices are held for items in an unexpired cart and for a checkout begun before expiry within its payment window; tax and destination-dependent shipping are determined at checkout | §20.2–§20.6 | APPROVED (G1-C) / LEGAL (disclosure wording) | Cart commitment subphase | Cart and commitment records | D16 |
+| C12 | A payment completed outside an authorized checkout commitment does not form a sale; the Buyer is refunded or the case reviewed | §20.5 | APPROVED (G1-C) / OPEN (default handling) | Cart commitment subphase | Late-payment exception record | D16 |
+| C13 | Unavailable items are shown as "Unavailable" without confidential wholesale or commission details | §20.4, §20.7 | APPROVED (G1-C) | 1.46B / Cart commitment subphase | Public reason allowlist | — |
 
 ## D. Seller Fulfillment and Shipping Terms
 

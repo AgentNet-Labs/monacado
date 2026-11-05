@@ -1,5 +1,13 @@
 # Buyer Checkout, Order, and Post-Sale Foundation — Phase `0M.9`
 
+> **G1-C (2026-11-05).** Commercial terms are now frozen when an item is
+> committed to a 60-minute cart, not at Order placement, and checkout consumes
+> those commitments (Contract §20.2–§20.5). The single-Listing checkout entry
+> and the in-transaction re-read of the current Listing version described here
+> are superseded; design in
+> [`CART_COMMERCIAL_COMMITMENT_DESIGN.md`](CART_COMMERCIAL_COMMITMENT_DESIGN.md)
+> (phase CART-1, not implemented).
+
 **Status:** implemented. The first phase that creates an actual commercial
 transaction.
 

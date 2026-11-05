@@ -1,5 +1,9 @@
 # Listing Capsule Projection Shape (Phase 0M.4B)
 
+> **G1-C (2026-11-05).** Live purchasability (including "Unavailable" from a
+> wholesale-commission conflict, Contract §20.4) is read from Monacado, not from
+> the capsule. Whether capsules carry a coarse availability fact is open (D15).
+
 > **G1-D1 (2026-11-05).** Promoter-set prices, the promoter spread, margin
 > rate, and minimum viable price described here are superseded: promoted
 > Listings carry no Promoter price (Contract §15). The implementation change is

@@ -36,7 +36,7 @@ VERIFIED or LOCAL.
 | Immutable snapshot with policy, Offer, authorization, acceptance binding | §17.4 | **VERIFIED** | `TransactionEconomicSnapshot` (Phase 1.46) | — |
 | Snapshot: Seller-defined vs final price, adjustment, shipping components, economics-model marker | §17.4 | APPROVED | One retail and one shipping amount today | 1.46B (D1: model marker, Offer-version price) / T2a |
 | Monacado final-price adjustment act | §15, §17.1 | EXTERNAL (D3) → APPROVED after ruling | — | after D3 |
-| **G1-D1:** no Promoter pricing; promoted Listings inherit price from the governing Offer version; Promoter = `C`, Seller = `W − C`, Monacado = `F − W` | §15–§18 | APPROVED (rule); EXTERNAL (D12 for policy binding) | Promoter-set Listing price and spread model still implemented (deployed in Production, never exercised) | 1.46B (D1) |
+| **G1-D1:** no Promoter pricing; promoted Listings inherit price from the governing Offer version; Promoter = `C`, Seller = `W − C`, Monacado = `F − W` | §15–§18 | APPROVED (rule; policy binding by G1-C) | Promoter-set Listing price and spread model still implemented (deployed in Production, never exercised) | 1.46B (D1) |
 | Seller price locus (Product profile vs Listing) | §15 | EXTERNAL (D2) | Listing | — |
 | Per-party payables recorded at sale | §17.5 | **VERIFIED** (TEST) | `ProceedsObligation` per party, `PENDING` | — |
 | Participant activation prerequisites reachable in Production | §5, §7 | **LOCAL** | 1.46A routes, `/account` steps 1–3 and 5, `operator:activation-decide`, `ParticipantReadinessAct` | 1.46A-R keeps |
@@ -90,8 +90,12 @@ G1 (docs)
 | **TAX-1 / TAX-2** | Tax-payable records (with T2a); later filing / remittance integration | Tax adviser; filing-partner evaluation | gated |
 
 **The first Stripe TEST promoted sale needs 1.46A Revision and 1.46B only** —
-1.46B now including the G1-D1 pricing work (and therefore a D12 ruling), since
-the deployed promoted path still prices from a Promoter-entered Listing price.
+1.46B now including the G1-D1 pricing work, since the deployed promoted path
+still prices from a Promoter-entered Listing price. **Superseded by G1-C:** the
+first TEST promoted sale also needs **CART-1** (cart commercial commitment),
+because Contract §20.3–§20.5 now fix the commercial terms at cart acceptance and
+forbid any older path from bypassing that authority (see
+[G1-C below](#g1-c--cart-commercial-commitment) and D17).
 It does not wait for T2, shipping, or tax filing work. It proves checkout,
 payment confirmation, the snapshot, and `PENDING` obligations. It is **not** a
 reconciled, released, or disbursed transaction (Contract §32), and no custody,
@@ -117,20 +121,20 @@ migrates; local and test databases do.
 | `W` = 92.5% of the Seller-defined price − $1.00 | The Offer stores a **Seller-entered** `wholesalePriceMinorUnits`; no Seller retail price exists anywhere | **No** — the Offer needs a Seller price; `W` becomes derived |
 | Promoter compensation = `C` | `promoterNet = (A − W) + C` | **No** — spread removed |
 | Price inherited from the Offer | Checkout quotes `placement.retail` (Promoter's price, `checkout-service.ts:437`) | **No** |
-| Policy binding of `W` | Snapshot binds the policy at the quote; the Offer binds none | **Open — D12** |
+| Policy binding of `W` | Snapshot binds the policy at the quote; the Offer binds none | **No** — G1-C: frozen on the cart item commitment, not the Offer (resolves D12) |
 
 ### Replacement formulas
 
 ```
 P  = Seller-defined price from the governing Offer version
      (standing: normal price; promotional version: promotional price)
-W  = P − (⌊(P × bp + 5000) / 10000⌋ + fixed)      commercial policy (D12 binding)
+W  = P − (⌊(P × bp + 5000) / 10000⌋ + fixed)      wholesale terms frozen on the cart item commitment (G1-C)
 C  = ⌊(W × commissionBp + 5000) / 10000⌋  or  fixedCommission (≤ W)
 F  = P   (no Monacado adjustment until D3)
 
 sellerNet = W − C      promoterCompensation = C      monacadoSpread = F − W
 identity:  sellerNet + promoterCompensation + monacadoSpread = F
-validity:  W ≥ 0, 0 ≤ C ≤ W   (checked at Offer authoring, re-asserted at sale)
+validity:  W ≥ 0, 0 ≤ C ≤ W   (checked at Offer authoring and at every cart commitment; G1-C)
 ```
 
 Equivalently, the existing promoted calculation with the Offer wholesale fixed
@@ -140,8 +144,10 @@ reconciler must assert rather than merely compute.
 ### Schema (new migrations; applied files never edited)
 
 - `OfferSourceRecordVersionRow`: add the Seller-defined price (minor units,
-  currency); derive `wholesalePriceMinorUnits` from it; if D12 = freeze, add the
-  commercial policy id / version used. Existing versions without a price are
+  currency); `W` is **not** frozen on the Offer (G1-C): it is derived at
+  each cart commitment under the wholesale terms then in force, so
+  `wholesalePriceMinorUnits` becomes a non-authoritative authoring preview (or
+  is retired) and no policy id is added to the Offer. Existing versions without a price are
   **not** back-filled by inverting the formula (that would invent a Seller
   term); they become non-promotable (`OFFER_PRICE_MISSING`) until the Seller
   revises.
@@ -159,7 +165,7 @@ reconciler must assert rather than merely compute.
 ### Application
 
 - Contracts: `promoted-listing.ts` (drop `retail` inputs, `SetPromotedListingPriceInput`, the `RETAIL_ECONOMICS_BLOCKERS`; add `OFFER_PRICE_MISSING`); `listing-source.ts` (`PackagePromotedPlacement` without `retail`; retire `calculatePromotedListingEconomics` spread terms, `minimumViablePromotedRetailPrice`, margin rate, `NEGATIVE_PROMOTER_PROCEEDS`; add a D1 calculator); `offer-source.ts` (`PaidOfferPrice` → Seller price + derived `W`; `calculateOfferEconomics` from the price); `transaction-accounting.ts` and mapper (model marker, D1 identity); `proceeds-obligation.ts` (PROMOTER = `C`); `listing.capsule.ts` / `listing.projection.ts` (promoted price projected from the governing Offer version — the price Monacado offers — never a Promoter price); `offer.capsule.ts` (drop "retail set by the Promoter"); `storefront-source.ts` (`canSetPromotedListingPrice` → permanently refused).
-- Services: `promoted-listing-service.ts` (remove `setPromotedListingPrice`, draft price, viability, `promoterEconomicsView`; panel shows Seller terms and `C`); `checkout-service.ts` (promoted quote = Offer-version `P`); `transaction-accounting-service.ts` (`computeEconomics` package-promoted branch from the Offer version, policy per D12); `listing-service.ts:getEffectivePrice` for promoted; `offer-service.ts` (author price, derive `W`, refuse `C > W`); `promotable-catalog-read-service.ts` (show price, `W`, `C`).
+- Services: `promoted-listing-service.ts` (remove `setPromotedListingPrice`, draft price, viability, `promoterEconomicsView`; panel shows Seller terms and `C`); `checkout-service.ts` (promoted quote = Offer-version `P`); `transaction-accounting-service.ts` (`computeEconomics` package-promoted branch from the cart item commitment (G1-C)); `listing-service.ts:getEffectivePrice` for promoted; `offer-service.ts` (author price, derive `W`, refuse `C > W`); `promotable-catalog-read-service.ts` (show price, `W`, `C`).
 - Legacy (pre-1.45) promoted path stays refused; its fixtures keep a price only as legacy history.
 
 ### UI and API
@@ -187,3 +193,36 @@ key refused, schema CHECK); checkout quotes the Offer price; snapshot identity
 under D1 with spread zero; percentage and fixed `C`; `C > W` refused at
 authoring; pre-D1 snapshots read under their marker unchanged; Offer version
 without a price is not promotable.
+
+---
+
+## G1-C — Cart commercial commitment
+
+Contract §20.2–§20.7 (G1-C, 2026-11-05). Design and verified current-state
+findings: [`CART_COMMERCIAL_COMMITMENT_DESIGN.md`](CART_COMMERCIAL_COMMITMENT_DESIGN.md).
+**Approved architecture; nothing implemented.**
+
+| Requirement | Contract | Implemented today | Phase |
+| --- | --- | --- | --- |
+| 60-minute cart, immutable server timestamps, secure guest identity | §20.2 | **No** — no cart exists | CART-1 |
+| Atomic item commitment freezing eligibility, authority, wholesale terms, amounts | §20.3 | **No** — terms are frozen at Order placement | CART-1 |
+| Wholesale terms prospective; Seller-specific agreements | §20.4 | Partly — policy versions are prospective; no Seller-specific agreement | CART-1 (resolver hook); agreements later |
+| `C > W` → Listing "Unavailable", existing commitments stand, Seller notice | §20.4, §20.7 | **No** | CART-1 |
+| Checkout consumes commitments; non-commercial re-checks only | §20.5 | **No** — `prepareCheckout` re-reads current versions twice | CART-1 |
+| Bounded, single-use checkout window; no renewal | §20.5 | **No** — no `expires_at`; Phase 1.1 forbids `expiresAt` | CART-1 |
+| Payment outside the window never forms a sale; recorded and refunded / reviewed | §20.5 | **No** — 409 loop, no exception record | CART-1 (D16) |
+| Shipping frozen at commitment; tax at checkout | §20.6 | Tax yes (pre-Order); shipping hard-coded 0 | CART-1 (FREE / FIXED); D6 for reimbursement |
+
+**Sequence.** 1.46A Revision → 1.46B (Connect removal + G1-D1 pricing) →
+**CART-1** (cart, commitment, checkout from cart, window, late-payment handling,
+unavailable presentation; one item per cart per D14) → first Stripe TEST
+promoted sale → T2a … . CART-1 depends on 1.46B because the commitment freezes
+the D1 economics (Offer-version `P`, derived `W`, `C`). The label CART-1 is
+provisional.
+
+**The cart commitment must precede the first promoted sale.** Running the sale
+through the current Listing → Order path would exercise exactly the older path
+§20.5 forbids, freeze terms at the wrong moment, and leave late payments in the
+409 loop; the evidence would not prove the governed flow. A recorded TEST-only
+exception is possible only by owner ruling (D17).
+

@@ -178,8 +178,10 @@ current standard policy:
 There is one wholesale figure: the **wholesale acquisition price `W`**, derived
 from the Seller-defined price under the versioned commercial policy. The Seller
 does not enter a separate wholesale price; it sets the price and the
-commission. Whether an Offer version freezes the policy version used to derive
-`W` is open (Contract D12).
+commission. Under G1-C (Contract §20.4) `W` is resolved
+when an item is committed to a cart, from the wholesale agreement then in force
+(platform default or Seller-specific), and frozen on that commitment; the Offer
+version does not freeze it.
 
 ### Promoter compensation
 

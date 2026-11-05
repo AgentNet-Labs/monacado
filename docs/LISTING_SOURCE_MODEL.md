@@ -1,5 +1,10 @@
 # Authoritative Listing Source Model (Phase 0M.4A)
 
+> **G1-C (2026-11-05).** A promoted Listing whose Offer commission exceeds the
+> wholesale acquisition price under current wholesale terms is **unavailable**
+> for new carts; the Listing is never removed, rewritten, or repriced (Contract
+> §20.4).
+
 > **Authority status (Documentation Governance 2B).** Remains **governing
 > detail** for Listing authority and retail price authority
 > ([`DOCUMENT_AUTHORITY.md`](DOCUMENT_AUTHORITY.md) §3). Where it conflicts with

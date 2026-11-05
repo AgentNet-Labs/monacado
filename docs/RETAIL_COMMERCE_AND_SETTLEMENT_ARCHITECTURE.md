@@ -107,6 +107,29 @@ The commission is inside `W`; nothing is charged twice, Monacado's retention is
 taken once, and promotion never reduces Monacado's spread. The pre-G1-D1
 Promoter retail-spread model (`(A − W) + C`) is superseded.
 
+### 2.4 When the economics are fixed (Contract §20.2–§20.7, G1-C)
+
+Price, wholesale, and commission are fixed **per cart item commitment** when
+Monacado accepts an item into a cart — not per Offer version, and not at
+payment:
+
+- `P` comes from the exact Offer version (promoted) or the Seller's price
+  (seller-direct) in force at that instant; `W` from the wholesale agreement in
+  force (Seller-specific, else platform default); `C` from the accepted
+  commission terms applied to that `W`.
+- The commitment is immutable; the cart lives exactly 60 minutes; checkout and
+  the transaction snapshot consume the frozen amounts and never recompute them
+  from newer terms.
+- A prospective wholesale change affects only later commitments. If it makes
+  `C > W` (possible only for a fixed commission, or if `W` would be negative),
+  the Listing is unavailable for new carts until the Seller revises the
+  commission; existing commitments stand.
+- Sales tax and destination-dependent shipping are never frozen at the cart;
+  they are bound at the checkout commitment.
+
+The ledger (§7) posts from the snapshot, which carries the commitment's frozen
+amounts, so ledger, snapshot, and cart agree by construction.
+
 ## 3. Title and control
 
 - Listing publication and Product activation transfer nothing.
@@ -449,8 +472,9 @@ described as a settled or disbursed transaction (Contract §32).
 
 ## 14. What this document does not decide
 
-D2–D12 (Contract Appendix; D1 is resolved by G1-D1): the seller-direct
-price locus; Offer-version policy binding (D12); final-price adjustment governance; recovery grounds;
+D2–D16 (Contract Appendix; D1 is resolved by G1-D1 and D12 by G1-C): the seller-direct
+price locus; final-price adjustment governance; recovery grounds; Promoter notice of
+wholesale changes (D13); and the cart-specific decisions D14–D16;
 Settlement Policy values; the Model A reimbursement basis; the bona fide sale
 instant; Buyer return-policy authority; the Chargeback Fee under pillar 3; the
 underwriting process; and the removal path for Connect tables.

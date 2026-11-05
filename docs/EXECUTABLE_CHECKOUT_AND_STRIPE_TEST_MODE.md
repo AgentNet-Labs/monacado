@@ -1,5 +1,9 @@
 # Executable Checkout and Stripe Test Mode — Phase `1.0`
 
+> **G1-C (2026-11-05).** The Checkout Session must carry a bounded, single-use
+> payment window (`expires_at`), and a payment outside it never completes a sale
+> (Contract §20.5). Not implemented (phase CART-1).
+
 > **Governance G1 (G1-14).** Buyer checkout on Monacado's own Stripe account
 > stands (Contract §31.1). Its Stripe Connect sections are historical:
 > participant Connect accounts are not required (Contract §31.7).

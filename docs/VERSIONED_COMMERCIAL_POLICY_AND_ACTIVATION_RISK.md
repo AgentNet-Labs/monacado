@@ -9,8 +9,7 @@
 >
 > **G1-D1.** The policy is applied to the **Seller-defined** price; on a
 > promoted sale the result is the Offer's wholesale acquisition price `W`, from
-> which the commission is computed. Whether an Offer version freezes the policy
-> version used is open (Contract D12).
+> which the commission is computed. **G1-C:** the policy (or a Seller-specific wholesale agreement) is resolved and frozen per cart item commitment, never per Offer version (Contract §20.4; D12 resolved).
 
 Status: **binding** for the 0M marketplace track, subordinate to
 [`CDD_ARCHITECTURE_DECISIONS.md`](CDD_ARCHITECTURE_DECISIONS.md),

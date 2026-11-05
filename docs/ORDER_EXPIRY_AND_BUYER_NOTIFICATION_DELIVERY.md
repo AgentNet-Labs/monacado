@@ -1,5 +1,14 @@
 # Order Expiry and Buyer Notification Delivery — Phase `1.1`
 
+> **G1-C (2026-11-05) — conflict recorded.** This phase's rule that the
+> payment path has no `expiresAt`, sweeper, or timer is superseded by Contract
+> §20.2 and §20.5: a cart expires 60 minutes after creation (server-enforced)
+> and a checkout commitment has a bounded payment window. Its test asserting the
+> absence of `expiresAt` must be revised in phase CART-1. Provider-driven expiry
+> (`checkout.session.expired` → `CANCELLED`) and the notification design stand.
+> A success for a `CANCELLED` Order must become a recorded exception, not a
+> retried 409.
+
 **Status:** implemented. The second operational phase.
 
 `1.0` made a purchase executable. It left two things a real marketplace cannot
