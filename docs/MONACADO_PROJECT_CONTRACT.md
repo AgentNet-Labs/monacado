@@ -6,8 +6,9 @@ economic, authority, lifecycle, and compliance rules.
 (Phase 1.36 accepted in Production).
 **Amended:** Governance G1 — authoritative retail commerce, settlement, and
 disbursement (owner product decision of 2026-11-04), against local `8a7ccf4`
-with Production at `affd0fb`. G1 rulings and the sections they amend are listed
-in the Appendix.
+with Production at `affd0fb`; and Governance G1-D1 — final Promoter pricing
+authority (owner ruling of 2026-11-05), against local `48019a2`. Rulings and the
+sections they amend are listed in the Appendix.
 **Companion:** [`DOCUMENT_AUTHORITY.md`](DOCUMENT_AUTHORITY.md) classifies every
 other document under this Contract.
 
@@ -248,7 +249,8 @@ under its creator's authority.
 
 **Product semantic truth does not own:**
 
-- buyer-facing retail price (§15);
+- buyer-facing retail price — the final price is Monacado's, and the
+  Seller-defined price is a Seller commercial term, not semantic content (§15);
 - promoter commission (§16);
 - payment data;
 - Storefront placement (§13);
@@ -508,39 +510,76 @@ Promotion Authorization are separate requirements.** None implies another.
 
 ### §15 Price authority
 
-- **Retail price belongs to the Listing placement**, not to Product semantic truth.
-- The **Seller** sets the seller-direct retail price.
-- The **Promoter** sets the promoted retail price.
-- A private seller-direct **draft may be unpriced.**
-- **An unpriced Listing cannot become commercially ACTIVE.**
+**Final ruling D1 (G1-D1).** Promoters have **no pricing authority** and promote
+Products only under the Seller's established commercial terms. Monacado holds
+**exclusive** final retail pricing authority as retailer and Merchant of Record.
+This supersedes every earlier rule that let a Promoter establish or change a
+retail price (Governance 2A ruling M as to promoted prices; §18 before G1-D1;
+[`MONACADO_MOR_BUSINESS_MODEL.md`](MONACADO_MOR_BUSINESS_MODEL.md) §D before
+G1-D1; [`LISTING_SOURCE_MODEL.md`](LISTING_SOURCE_MODEL.md) §5, §6, §8).
 
-**Listed price and final price (G1-1).** The price the Seller or Promoter sets
-above is the **listed price** — the participant-defined price, including an
-authorized Seller scheduled-sale price where one governs. **Monacado holds final
-authority over the price charged to the Buyer** (§17.1):
+**The Seller** establishes, in its authoritative Product and Offer records:
 
-- Monacado ordinarily adopts the listed price as the **final retail price**.
-- Monacado may independently raise or lower the final retail price. It keeps any
-  resulting increase in margin and bears any resulting reduction or loss.
+- the **normal price**;
+- any **authorized promotional price**;
+- the applicable **Offer terms**, including **Promoter compensation**;
+- the other contractual conditions of promotion.
+
+Together the normal or authorized promotional price is the **Seller-defined
+price** — the basis of the wholesale acquisition price (§17.2).
+
+- **Seller-direct.** The Seller sets the price of its own placement. A private
+  seller-direct **draft may be unpriced**; an unpriced seller-direct Listing
+  **cannot become commercially `ACTIVE`**. Whether that price lives on the
+  Product record or the seller-direct Listing is open (D2, narrowed).
+- **Promoted.** A promoted Listing **carries no price**. It **inherits** the
+  Seller-defined price and all commercial economics from the **exact governing
+  Offer version** (§16): the standing version binds the normal price, and a
+  promotional version binds the authorized promotional price. Price, wholesale
+  acquisition price, and commission are therefore one accepted package (§16,
+  §19).
+
+**The Promoter** may discover eligible Products, request and hold Promotion
+Authorization (§16.1), accept the Offer package (§16), create promotional
+presentation and marketing content, publish approved promoted Listings, and earn
+the compensation the Seller's terms establish. **The Promoter may not:**
+
+- set a retail price, or change the Seller's price;
+- propose a different price as a binding commercial term;
+- create a discount the Seller has not authorized;
+- modify wholesale economics or commission terms;
+- establish any additional pricing spread;
+- override Monacado's final retail price.
+
+No Promoter price-proposal mechanism exists or is to be built.
+
+**Monacado** alone has final authority over the retail price offered to Buyers
+(§17.1):
+
+- Monacado ordinarily adopts the Seller-defined normal or promotional price as
+  the **final retail price**.
+- Monacado may independently raise or lower the final retail price. **Any
+  resulting margin increase or decrease belongs entirely to Monacado.**
 - A Monacado adjustment is a **governed, attributable Monacado act bound to the
-  Order**. It never rewrites the listed price, never changes a participant's
-  source version, and **never changes Seller or Promoter economics**, which are
-  computed from the listed price only (§17.2, §17.3).
-- Monacado never automatically changes a participant's listed price.
+  Order**. It never rewrites the Seller-defined price, never changes a source
+  version, and **never changes Seller or Promoter compensation** (§17.3).
+- Monacado never automatically changes a Seller-defined price.
 
-Unresolved by G1 and recorded for ruling (§34, Appendix): **D1** whether the
-G1 retailer model retains the Promoter's promoted listed-price authority and
-retail spread (this section, §18) — retained until ruled; **D2** whether the
-Seller-defined price moves from the Listing to the Product profile, as G1
-describes — the Listing remains the locus until ruled; **D3** who may make a
-final-price adjustment, and under what limits and disclosure.
+Still open (§34, Appendix): **D2** — the seller-direct price locus; **D3** — who
+may make a final-price adjustment, within what limits, and with what
+disclosure (none may be made until ruled); **D12** — whether an Offer version
+freezes the commercial-policy version from which its wholesale acquisition
+price is derived.
 
 ### §16 Offer authority
 
 - An **Offer** is the **Seller-controlled upstream commercial terms** for a
   Product.
-- **Wholesale price, availability, commission, and Offer lifecycle belong to the
-  Offer.**
+- **The Seller-defined price for promoted commerce, the wholesale acquisition
+  price derived from it, availability, commission, and Offer lifecycle belong to
+  the Offer** (G1-D1). The Seller sets the price and the commission; the
+  wholesale acquisition price is **derived** from the price under versioned
+  commercial policy (§17.2) — it is not a separately entered Seller figure.
 - A promoted Listing **binds an accepted Offer version** — one exact immutable
   version, not "the current Offer".
 - **A Promoter accepts the Offer's commercial package, all or nothing**
@@ -555,8 +594,10 @@ final-price adjustment, and under what limits and disclosure.
   presents the exact terms and never characterizes promotional terms relative
   to the standard ones.
 - The Offer answers: **"What commercial terms govern permitted third-party resale
-  of this Product?"** It may contain the wholesale amount, commission,
-  lifecycle / availability terms, and other governed promotional economics.
+  of this Product?"** It contains the Seller-defined price, the derived wholesale
+  acquisition price, the commission, lifecycle / availability terms, and other
+  governed promotional economics. **A promoted Listing takes all of them from the
+  Offer and supplies none** (§15).
 - **An Offer does not by itself authorize any particular Promoter.** Offer
   availability does not authorize every Promoter.
 - **Product resale availability and Offer lifecycle / availability are separate.**
@@ -643,6 +684,11 @@ A promoted transaction requires, **at minimum, all of**:
    a promotional version P in force only by an accepted {S, P};
 8. **all other applicable readiness gates.**
 
+A promoted transaction is priced **only** from the governing Offer version
+(and any Monacado final-price act, §15). **A Promoter-entered price is never a
+commercial input** to checkout, the Order, or the transaction snapshot
+(G1-D1).
+
 **Product-level resale availability does not automatically authorize every
 Promoter, and neither does Offer availability.**
 
@@ -678,7 +724,7 @@ Promoter, and neither does Offer availability.**
   and implementation must support that commercial substance.
 - **Seller and Promoter amounts are commercial obligations of Monacado**, not
   pass-through Buyer funds (§17.5).
-- The **current standard retention model is 7.5% + $1.00 of the listed price**
+- The **current standard retention model is 7.5% + $1.00 of the Seller-defined price**
   (§15, §17.2). This is **versioned commercial policy**, not an immutable
   Contract constant; future policy may change it **prospectively**.
 - **Tax and shipping are excluded** from fee and commission bases unless future
@@ -730,10 +776,12 @@ auditors, from contracts and transaction records (§17.6).
 
 #### §17.2 Wholesale acquisition
 
-- The **applicable price** of a transaction is the listed price (§15) in force
-  for it — the normal price, or an authorized Seller scheduled-sale price where
-  one governs — fixed by the exact source version bound to the Order. Later
-  changes never modify completed transaction economics.
+- The **applicable price** of a transaction is the **Seller-defined price**
+  (§15) in force for it — the normal price, or the authorized promotional price
+  where one governs — fixed by the exact source version bound to the Order (the
+  governing Offer version for a promoted sale). **No Promoter-selected price is
+  ever the applicable price** (G1-D1). Later changes never modify completed
+  transaction economics.
 - Under the current standard policy:
 
   ```
@@ -751,33 +799,54 @@ auditors, from contracts and transaction records (§17.6).
 - **Minimum price.** A price at which the wholesale amount would be negative is
   refused under that policy — never clamped, never sold at a negative wholesale
   amount. Zero is not negative.
-- The formula is not changed by G1; it is restated on the listed-price basis.
+- The formula is not changed by G1 or G1-D1; it is restated on the
+  Seller-defined price. On a promoted sale it is the governed wholesale
+  acquisition price `W` of §17.3.
 
-#### §17.3 Promoter compensation within the acquisition amount
+#### §17.3 Promoter compensation and the promoted identity
 
-- Promoter compensation is established **only** by the governed Offer,
-  Promotion Authorization, and exact-package acceptance (§16–§16.3, §19).
-- **A Monacado final-price adjustment never changes it.**
-- Four figures stay distinct and are never conflated: the **gross wholesale
-  acquisition amount**; **Seller net proceeds** after any contractually
-  authorized promotional compensation; **Promoter compensation payable**; and
-  **Monacado's independently determined retail margin**.
-- The existing promoted arrangement allocates the whole of the Promoter's
-  compensation **within** the acquisition amount, and that relationship is
-  preserved: with `A` the acquisition amount at listed price `R`, `W` the Offer
-  wholesale price, and `C` the seller-funded commission, Seller net proceeds are
-  `W − C`, Promoter compensation is `(A − W) + C`, and Seller + Promoter +
-  Monacado retained = `R` (§18). The commission is funded out of `W`; it is never
-  also charged as a cost outside `A`, and Monacado's retention is taken once.
-- Monacado's retail margin on any transaction is `final retail price − A`.
-- D1 (§15) is open: if a ruling retires the Promoter's listed price and retail
-  spread, this section is amended with it.
+**Amended by G1-D1.** The G1 text of this section preserved the Promoter
+retail-spread model (Promoter compensation `(A − W) + C`, with the Promoter's
+listed price as the basis). That model is **superseded**; no Promoter-created
+spread exists.
+
+- Promoter compensation derives **exclusively** from the Seller-authorized
+  Offer and the accepted package under a current `APPROVED` Promotion
+  Authorization (§16–§16.3, §19).
+- Let `P` be the Seller-defined applicable price, `W = P − retained(P)` the
+  governed wholesale acquisition price (§17.2), `C` the Seller-authorized
+  commission computed from `W` under the Offer's commission method (§18), and
+  `F` Monacado's final retail price (`F = P` unless a Monacado act sets
+  otherwise, §15):
+
+  | Figure | Seller-direct | Promoted |
+  | --- | --- | --- |
+  | Wholesale acquisition cost | `W` | `W` |
+  | Seller net proceeds | `W` | `W − C` |
+  | Promoter compensation | — | `C` |
+  | Monacado gross retail spread | `F − W` | `F − W` |
+  | Identity | Seller + Monacado = `F` | Seller + Promoter + Monacado = `F` |
+
+- **The commission is funded by the Seller out of `W`.** It is never also
+  charged as a cost outside `W`, and Monacado's retained amount is taken once.
+  Promotion does not reduce Monacado's spread; when `F = P`, Monacado's spread
+  equals `retained(P)` on both kinds of sale.
+- **Validity.** `W ≥ 0` (§17.2) and `0 ≤ C ≤ W`; therefore Seller net
+  proceeds and Promoter compensation are never negative. Validity is a property
+  of the Seller's Offer terms, checked when the Seller authors them — there is
+  no Promoter-side price viability.
+- **A Monacado final-price adjustment changes only `F − W`.** `W`, `C`, and
+  Seller net proceeds are unchanged.
+- Four figures stay distinct and are never conflated: wholesale acquisition
+  cost, Seller net proceeds, Promoter compensation, and Monacado's spread.
 
 #### §17.4 Immutable transaction economics
 
-Every qualifying transaction preserves, immutably: the listed price and its
-governing source version (normal or scheduled-sale); the final Monacado retail
-price; any Monacado price adjustment and its authority; the wholesale
+Every qualifying transaction preserves, immutably: the Seller-defined price and
+its governing source version (normal or promotional; the exact Offer version on
+a promoted sale); the final Monacado retail
+price; the economics model under which the snapshot was written (so pre-G1-D1
+evidence is never reinterpreted); any Monacado price adjustment and its authority; the wholesale
 acquisition amount; Seller net proceeds; Promoter compensation; the Buyer
 shipping charge; Seller shipping compensation; provider label costs, if any;
 applicable sales tax; Monacado's gross margin and its accounting components; and
@@ -800,7 +869,7 @@ checks are never weakened.**
 #### §17.6 Retailer Authority Audit
 
 Transaction records must support a **Retailer Authority Audit** of each sale:
-the pricing decision (listed price, final price, adjustment and actor); title
+the pricing decision (Seller-defined price and its source version, final price, adjustment and actor); title
 acquisition (the wholesale purchase and the title or rights event the agreement
 defines); the economic obligations created; the financial risk Monacado bore and
 any separate recovery; and the customer-care record. The audit reads
@@ -808,21 +877,29 @@ authoritative records; it never relies on declarations.
 
 ### §18 Promoter economics
 
-- **Commission is calculated on wholesale, not retail.**
-- A **fixed commission cannot exceed wholesale.**
-- The Promoter sets the promoted retail price (§15). There is **no general MAP,
-  minimum resale price, or suggested-price requirement.**
-- **Monacado's retained amount is removed before the promoter spread** is
-  computed.
-- **Promoter benefit = acquisition amount − wholesale + commission**, where the
-  acquisition amount is the listed retail price less Monacado's retained amount
-  (§17.2). A Monacado final-price adjustment never changes it (§17.3).
-- Promoter benefit **may be zero, never negative.**
+**Amended by G1-D1.** The pre-G1-D1 rules that the Promoter sets the promoted
+retail price, that Promoter benefit is `acquisition − wholesale + commission`,
+and that the Promoter earns a retail spread are **superseded** and are kept only
+as historical provenance (Appendix).
+
+- **Promoter compensation is the Seller-authorized commission `C`** and nothing
+  else (§17.3).
+- **Commission is calculated on the wholesale acquisition price `W`**, never on
+  retail, by the Offer's commission method (percentage of `W`, or a fixed
+  amount).
+- A **fixed commission cannot exceed `W`**; a percentage cannot exceed 100%.
+- **Promoters have no pricing authority** (§15). There is no Promoter price,
+  spread, margin rate, or minimum viable promoted price.
+- There is **no general MAP, minimum resale price, or suggested-price
+  requirement** on Monacado's final price.
+- Neither a Monacado final-price adjustment nor any Promoter act changes `C`.
 - **All commercial arithmetic uses integer minor units.**
 
 ### §19 Material Offer changes
 
-- **Wholesale and commission changes are material.**
+- **Seller-defined price, wholesale, and commission changes are material**
+  (G1-D1: the price determines `W`, and `W` determines a percentage
+  commission).
 - A material change to Offer economics **invalidates prior Promoter acceptance.**
 - The affected promoted Listing **stops selling until explicit reacceptance.**
   Acknowledgement alone never reactivates it.
@@ -1392,9 +1469,10 @@ names still binds.
 | **Automatic participant reversal (G1-12).** The implemented reversal path (`recordFullReversalInTx`, Phases 1.2–1.12) reverses Seller and Promoter obligations automatically on every full refund and chargeback. That behavior implements the superseded §25.1 text and contradicts §22 and §25.1 as amended; it is Stripe TEST only and has never touched a real obligation. Its replacement by contractual recovery events is open on D4 | §22, §25.1 |
 | **Partial refunds and partial disputes.** Only full reversals can be expressed | §22, §23 |
 | **Stripe Connect retirement (G1-14).** Payment readiness still gates participant activation approval, Product activation and continuity (`ProductActivation.basisPaymentEnabledSince`, NOT NULL), Offer activation and terms changes, Storefront activation, promoted Listing activation and checkout (`PAYMENT_NOT_READY`), and the risk gate (`requireSellerPaymentReadiness`, bootstrapped `true`). The Connect adapter, `ParticipantPaymentAccount` / `ParticipantPaymentRequirementRow`, the onboarding service, the Phase 1.46A operator payment commands and `participant:payment-account` capability, and the `/account` payment step remain. Removal of schema needs a migration path that the Production migration user (no `DROP`) cannot perform as-is | §5, §11, §31.7 |
-| **Listed price versus final price (G1-1).** The snapshot records one `commercialRetailAmountMinorUnits`; no Monacado final-price adjustment, adjustment authority, or separate final price exists. Locus and promoted basis are open (D1–D3) | §15, §17.2–§17.4 |
+| **Seller-defined price versus final price (G1-1, G1-D1).** The snapshot records one `commercialRetailAmountMinorUnits`; no Monacado final-price adjustment, adjustment authority, or separate final price exists. Locus and promoted basis are open (D1–D3) | §15, §17.2–§17.4 |
 | **Shipping economics (G1).** The snapshot records one `shippingAmountMinorUnits` treated as pass-through; no Seller fulfillment facts beyond the FREE / FIXED shipping policy, no shipping reimbursement payable, no label model, label expense, or provider integration exist | §20.1 |
 | **Retailer Authority Audit (G1).** No title-acquisition event, wholesale purchase record, or audit read model exists | §17.1, §17.6 |
+| **Promoter pricing removal (G1-D1).** The deployed promoted path still implements the superseded model: a Promoter-entered price on the package-promoted Listing (`POST /api/promoted-listings/{listingRef}/price`, optional draft price, `/promote` price form) is the checkout quote and the snapshot's commercial retail basis; Promoter compensation is computed as spread + commission (`calculatePromotedListingEconomics`); economics blockers (`RETAIL_PRICE_MISSING`, `NEGATIVE_PROMOTER_PROCEEDS`, `RETAIL_ECONOMICS_NOT_VIABLE`) gate activation and checkout; the promoted Listing capsule publishes the Promoter's price. The Offer stores a Seller-entered wholesale price and **no Seller-defined price**. Never exercised in Production (no participants). Replacement is scheduled with Phase 1.46B and needs D12 | §15–§19 |
 | **Tax payable, filing, and remittance records (G1)**, and **wholesale resale documentation** | §21.1, §21.2 |
 | Digital delivery | §31 |
 | Live Stripe mode | §32 |
@@ -1527,11 +1605,11 @@ retail commerce, settlement, and disbursement):
 
 | Ruling | Subject | Section |
 | --- | --- | --- |
-| G1-1 | Monacado final retail-price authority; listed price versus final price; participant economics computed from the listed price only | §15, §17.1 |
+| G1-1 | Monacado final retail-price authority; participant-defined ("listed") price versus final price; participant economics computed from the participant-defined price only — **narrowed by G1-D1** to the Seller-defined price | §15, §17.1 |
 | G1-2 | Monacado is an independent retailer, not a payment intermediary; the four retailer pillars | §17, §17.1 |
 | G1-3 | Just-in-time acquisition; title or resale rights acquired on a bona fide sale before transfer to the Buyer; genuine control | §17.1 |
-| G1-4 | Wholesale = listed applicable price × 0.925 − $1.00, half-up, integer minor units, versioned; negative wholesale refused; formula unchanged | §17.2 |
-| G1-5 | Promoter compensation set by Offer, authorization, and acceptance; allocated within the acquisition amount; unaffected by Monacado adjustment; no double-count | §17.3, §18 |
+| G1-4 | Wholesale = applicable price (Seller-defined under G1-D1) × 0.925 − $1.00, half-up, integer minor units, versioned; negative wholesale refused; formula unchanged | §17.2 |
+| G1-5 | Promoter compensation set by Offer, authorization, and acceptance; allocated within the acquisition amount; unaffected by Monacado adjustment; no double-count. **Spread formula superseded by G1-D1** (Promoter compensation = `C`) | §17.3, §18 |
 | G1-6 | Immutable transaction economics, including final price, adjustment, and shipping components | §17.4 |
 | G1-7 | Seller and Promoter amounts are Monacado's own commercial payables; gross / net subject to accounting review | §17.5 |
 | G1-8 | Seller-defined shipping; Monacado shipping authority; Model A / Model B labels; provider-neutral; separate shipping records | §20.1 |
@@ -1550,8 +1628,8 @@ interim rule is the pre-G1 rule or the absence of any authority to act:
 
 | Open | Question | Interim rule until ruled |
 | --- | --- | --- |
-| D1 | Does the retailer model keep the Promoter's promoted listed-price authority and retail spread (§15, §18, MoR model §D), or does a Seller-defined price become the promoted basis as G1's formula literally reads? | Kept: the Promoter's listed price is the promoted applicable price |
-| D2 | Does the Seller-defined price live in the Product profile (as G1 describes) or on the seller-direct Listing (§15)? | The Listing |
+| D1 | Does the retailer model keep the Promoter's promoted listed-price authority and retail spread? | **Resolved by G1-D1 (2026-11-05):** no. Promoters have no pricing authority; promoted Listings inherit the Seller-defined price from the governing Offer version |
+| D2 | Where does the Seller-defined price live? **Narrowed by G1-D1:** for promoted commerce the exact governing Offer version binds it. Still open: whether the seller-direct price lives on the Product record or the seller-direct Listing, and whether one Seller price must govern both channels | Seller-direct: the Listing |
 | D3 | Who may adjust the final retail price, within what limits (including below wholesale), with what disclosure, and at what scope (Order, Listing, campaign)? | No adjustment may be made; none is implemented |
 | D4 | On what contractual grounds is a Seller payable or Promoter compensation reduced after a refund, return, or chargeback (defect, non-delivery, Seller-attributable dispute, the Seller's bound refund policy, fraud)? | No automatic reduction; implemented automatic reversal is a TEST-only gap (§34) |
 | D5 | Settlement Policy values: hold period, reserve rate and period, release conditions, minimum disbursement, stale-check period | None set; nothing is released |
@@ -1561,3 +1639,11 @@ interim rule is the pre-G1 rule or the absence of any authority to act:
 | D9 | Whether the Monacado Chargeback Fee (§25.2) is compatible with pillar 3, and its contractual basis | §25.2 unchanged; TEST only |
 | D10 | The underwriting process (identity, business verification, sanctions) behind Monacado commerce approval, and whether `ParticipantCommerceApproval` is its decision of record | Commerce approval is the decision of record for Stripe test mode only |
 | D11 | Removing obsolete Connect schema needs `DROP`, which the Production migration user lacks: approve a privileged migration path, or retain the empty tables as inert history | Tables retained; no code may rely on them after Phase 1.46B |
+| D12 | Raised by G1-D1. A promoted Offer's `W` (and a percentage `C`) is derived from the Seller-defined price under the commercial policy. Does an Offer version freeze the policy version in force when the Seller authored it — so a later policy applies only to new Offer versions — or does `W` follow the policy in force at each sale, which would change accepted terms without a new version (§19)? | Recommended: freeze. Until ruled, promoted pricing under D1 is not implemented |
+
+Governance G1-D1 ruling (owner ruling, 2026-11-05 — final Promoter pricing
+authority):
+
+| Ruling | Subject | Section |
+| --- | --- | --- |
+| G1-D1 | Promoters have no pricing authority; the Seller establishes normal and promotional prices, Offer terms, and Promoter compensation; promoted Listings inherit price and economics from the governing Offer version; Monacado alone sets the final retail price and keeps or bears the difference; wholesale = 92.5% of the Seller-defined price − $1.00; Seller net `W − C`, Promoter `C`, Monacado `F − W`. **Supersedes** Governance 2A ruling M (as to the Promoter's promoted price), ruling O's spread terms (§18), G1-5's spread formula (§17.3), and the MoR model's "settled commercial ruling" on two-component Promoter compensation | §9, §15, §16, §16.3, §17.2–§17.4, §18, §19, §34 |

@@ -11,10 +11,18 @@
 > and a paid entitlement. The body below is not yet reconciled.
 >
 > **Governance G1 (G1-14, G1-1).** The payment-`ENABLED` gate on Storefront
-> activation is superseded (Contract §11, §31.7). The rule that Monacado never
-> automatically changes a Promoter's retail price stands: Monacado's final
-> retail price is a separate fact that never rewrites the listed price
-> (Contract §15).
+> activation is superseded (Contract §11, §31.7). Monacado's final retail price
+> is a separate fact that never rewrites the Seller-defined price (Contract
+> §15).
+>
+> **Superseded in part by G1-D1 (Promoter pricing authority, 2026-11-05).** The
+> pricing-authority table assigning "the buyer-facing retail price" to the
+> Promoter, the Promoter-economics spread formula, and the Promoter repricing
+> rules under "Future pricing authority, and who controls what" and the
+> flow-through rules are **superseded** (struck through below; kept as
+> provenance). The Seller sets the price; Promoters set none; Monacado alone
+> sets the final price (Contract §15). Commission computed from
+> Seller-controlled facts alone still stands.
 
 Status: **binding** for the Storefront track. Subordinate to
 [`TRANSACTIONAL_TRUTH_AND_CAPSULE_PROJECTION_ADR.md`](TRANSACTIONAL_TRUTH_AND_CAPSULE_PROJECTION_ADR.md)
@@ -127,10 +135,11 @@ reading**:
 | Controlled by | Facts |
 | --- | --- |
 | **Creator**, on the Offer | wholesale price · commercial availability · commission method · commission rate or fixed commission amount |
-| **Promoter**, on the Listing | the buyer-facing retail price |
+| ~~**Promoter**, on the Listing~~ | ~~the buyer-facing retail price~~ — *superseded by G1-D1: the Seller sets the price, Monacado the final price* |
 
-**The creator does not control the Promoter's final retail price.**
-There is no creator-enforced minimum resale price.
+~~**The creator does not control the Promoter's final retail price.**
+There is no creator-enforced minimum resale price.~~ *(Superseded by G1-D1:
+Promoters set no price.)*
 
 ### Commission
 
@@ -139,8 +148,9 @@ The creator selects one commission method:
 - **`PERCENT_OF_WHOLESALE`** — `commission = wholesalePrice × commissionRate`
 - **`FIXED_AMOUNT`** — `commission = fixedCommissionAmount`
 
-**The Promoter's retail price does not change the commission due.** Commission is
-computed from creator-controlled facts alone.
+~~**The Promoter's retail price does not change the commission due.**~~ *(Moot
+under G1-D1: there is no Promoter price.)* Commission is computed from
+creator-controlled facts alone.
 
 Before Offer activation the creator must see and approve: the wholesale price;
 the commission method; the rate or fixed amount;
@@ -153,6 +163,9 @@ disclosure when what a creator wants to know is what they receive per sale.
 > correction phase before any settlement implementation.**
 
 ### Promoter economics
+
+*Superseded by G1-D1 — historical only. Promoter compensation is exactly the
+commission (Contract §17.3, §18).*
 
 ```
 promoterGrossEarnings = commission + (promoterRetailPrice − wholesalePrice)
@@ -217,7 +230,9 @@ sales over it would punish them for the creator's decision.
   non-sellable and enter a future price-review-required state. The Promoter must
   explicitly review and reconfirm the retail price; reactivation is explicit, and
   **acknowledgement alone does not reactivate**.
-  **Monacado never automatically changes a Promoter's retail price.**
+  ~~**Monacado never automatically changes a Promoter's retail price.**~~
+  *(Superseded by G1-D1: there is no Promoter price; Monacado never
+  automatically changes a Seller-defined price, Contract §15.)*
 - **Commission change (rate, fixed amount, or method):** Listings remain sellable,
   no deactivation occurs, the new exact commission is computed from the new Offer
   version, projected earnings update, and repricing is **optional**.

@@ -13,6 +13,16 @@
 > (`PRODUCT_PERSISTENCE.md`); the `AcceptedOfferDependency` / `accepted*` model
 > below is **not** reconciled with it, and no Listing consults it — that is
 > Phase 1.45.
+>
+> **Superseded in part by G1-D1 (Promoter pricing authority, 2026-11-05).**
+> Promoters have no pricing authority. Every rule here that a Promoter sets or
+> changes a promoted retail price, earns a retail spread or margin, or is bound
+> by a minimum viable promoted price — §2 (promoter price), §5, §6, §8, the
+> price-review parts of §11–§12, and the promoted derived fields of §14 — is
+> **superseded** and historical only. A promoted Listing carries no price; it
+> inherits the Seller-defined price and economics from the governing Offer
+> version (Contract §15, §16.3, §17.3, §18). Seller-direct pricing, scheduled
+> sales, and draft pricing (§2a–§4) stand, subject to D2.
 
 The authoritative transactional record for the buyer-facing placement of a
 Product in a Storefront, plus the immutable source versions a later Capsule
@@ -299,7 +309,7 @@ reach. `SELLER_SALE_ISOLATED_FROM` records the list executably and
 `sellerSaleForcesPromoterReview()` returns literal `false`, so the promise is
 testable rather than merely written down.
 
-## 5. Promoter retail-price autonomy
+## 5. Promoter retail-price autonomy — *superseded by G1-D1; historical*
 
 A promoter sets and changes their retail price independently. A change:
 
@@ -347,7 +357,7 @@ commission terminology is unchanged.
 - **promoter margin / margin rate** — the same amount as a share of commercial
   retail; presentational
 
-## 6. Non-negative promoted economics
+## 6. Non-negative promoted economics — *superseded by G1-D1; historical*
 
 Monacado is the **Merchant of Record**. It does not charge the promoter a
 platform fee on the side; it acquires the item at the moment of sale and its
@@ -400,7 +410,7 @@ in this phase — they belong to `0M.R`, which may supply a different or
 risk-adjusted policy through this same input. The caller resolves which policy
 applies and hands it in already chosen.
 
-## 8. Minimum viable promoted retail price
+## 8. Minimum viable promoted retail price — *superseded by G1-D1; historical*
 
 `minimumViablePromotedRetailPrice` returns the lowest commercial retail price at
 which promoter net proceeds are not negative:

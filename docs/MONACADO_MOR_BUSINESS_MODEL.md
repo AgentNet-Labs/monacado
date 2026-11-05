@@ -12,14 +12,15 @@
 > **Governance G1.** Updated under §L for changes to settlement architecture,
 > tax treatment, shipping treatment, and fulfillment responsibility. Monacado
 > is an independent retailer with four pillars (Contract §17.1). The
-> "applicable commercial retail price" below is the **listed** price set under
-> Contract §15; Monacado's final Buyer price never changes the acquisition
+> "applicable commercial retail price" below is the **Seller-defined** price set
+> under Contract §15; Monacado's final Buyer price never changes the acquisition
 > amount or any participant's economics (§17.2–§17.3, G1-1). Shipping (§H), tax
 > (§G), fulfillment (§F), and settlement (§D "Deferred") are elaborated by
 > Contract §20.1, §21–§21.2, §31 and
 > [`RETAIL_COMMERCE_AND_SETTLEMENT_ARCHITECTURE.md`](RETAIL_COMMERCE_AND_SETTLEMENT_ARCHITECTURE.md).
-> Whether the promoted model keeps the Promoter's listed price and spread is
-> open (D1); this document's §D governs until ruled.
+> **G1-D1 (2026-11-05):** Promoters have no pricing authority; the
+> "applicable commercial retail price" is the **Seller-defined** price, and §D
+> is rewritten accordingly (Seller `W − C`, Promoter `C`, Monacado `F − W`).
 
 **Status:** authoritative commercial and operational architecture reference.
 
@@ -123,105 +124,80 @@ creates no acknowledgement, review, or notification obligation toward a promoter
 
 ## D. Promoted transaction
 
-A promoter resells another party's product under an Offer, at a retail price the
-promoter controls. Three parties and three layers meet.
+> **Rewritten by Governance G1-D1 (2026-11-05).** The earlier text of this
+> section — a Promoter-controlled retail price, a "promoter retail spread"
+> (`acquisition − offer wholesale`), two-component Promoter compensation
+> described as a "settled commercial ruling", and two differently named
+> "wholesale" amounts — is **superseded** and is historical only (commit history
+> before `G1-D1`; Contract Appendix). It is no longer a rule.
+
+A Promoter markets another party's Product under the Seller's Offer. **The
+Promoter has no pricing authority** (Contract §15).
 
 **Roles**
 
 | Party | Role |
 | --- | --- |
 | Buyer | purchases from Monacado |
-| Monacado | retailer and Merchant of Record; acquires at the moment of sale |
-| Seller (creator) | supplies the product; contracted an Offer wholesale price |
-| Promoter | controls the buyer-facing retail price; earns the spread and any seller-funded commission |
+| Monacado | retailer and Merchant of Record; sets the final retail price; acquires at the moment of sale |
+| Seller (creator) | sets the normal and authorized promotional price and the Offer terms, including the commission; supplies the Product |
+| Promoter | presents and markets the Product under an `APPROVED` Promotion Authorization and an accepted Offer package; earns the commission |
 
-**Economics**
-
-```
-monacadoRetained     = retained(R)
-acquisition      A   = R − retained(R)
-
-sellerProceeds       = offerWholesalePrice − sellerFundedCommission
-promoterRetailSpread = A − offerWholesalePrice
-promoterNetProceeds  = promoterRetailSpread + sellerFundedCommission
-```
-
-The reconciliation identity holds exactly, and is enforced at runtime:
+**Economics** — `P` the Seller-defined applicable price bound by the governing
+Offer version, `F` Monacado's final retail price (`F = P` unless Monacado acts):
 
 ```
-sellerProceeds + promoterNetProceeds + monacadoRetained = R
+W  = P − retained(P)              wholesale acquisition price (§B)
+C  = commission(W, Offer terms)   percentage of W, or a fixed amount ≤ W
+
+sellerNetProceeds    = W − C
+promoterCompensation = C
+monacadoGrossSpread  = F − W
 ```
 
-Worked example — $100.00 retail, $50.00 Offer wholesale, $10.00 seller-funded
-commission, current standard policy:
-
-| Party | Amount |
-| --- | --- |
-| Monacado retained | $8.50 |
-| Monacado acquisition amount | $91.50 |
-| Seller proceeds ($50.00 − $10.00) | $40.00 |
-| Promoter retail spread ($91.50 − $50.00) | $41.50 |
-| Promoter net proceeds ($41.50 + $10.00) | $51.50 |
-| **Total to buyer's commercial price** | **$100.00** |
-
-### Two different "wholesale" amounts, deliberately named apart
-
-| Term | Meaning |
-| --- | --- |
-| **Offer wholesale price** | The fixed amount the seller contracted to be owed. Seller-set. The basis for the seller-funded promoter commission. |
-| **MoR wholesale acquisition amount** | What Monacado pays the supply side, derived from the buyer-facing retail price. The pool the seller and promoter are paid from. |
-
-They are different economic layers and are never called by the same name in code
-or in documentation.
-
-**Monacado's retention is taken exactly once**, inside the acquisition amount.
-The promoter is **not** additionally charged a platform fee.
-
-### Promoter compensation has two components — by design
-
-This is a **settled commercial ruling**, not an artefact of the arithmetic. On a
-promoted transaction the promoter may earn **both**:
-
-1. the **seller-funded Offer commission**, and
-2. the **promoter retail spread**.
+The identity holds exactly:
 
 ```
-promoterNetProceeds = morWholesaleAcquisitionAmount
-                    − offerWholesalePrice
-                    + sellerFundedCommission
+sellerNetProceeds + promoterCompensation + monacadoGrossSpread = F
 ```
 
-The two components answer to different parties and move independently:
+Worked example — Seller-defined price $100.00, commission 10% of wholesale,
+current standard policy:
 
-- **The Offer commission is based exclusively on Offer wholesale economics.** The
-  seller sets it, funds it out of the amount they contracted to be owed, and it is
-  computed from the Offer wholesale price — never from retail. A promoter cannot
-  change it.
-- **The retail spread is the promoter's own.** Raising or lowering the retail
-  price changes the spread, and therefore the promoter's total compensation. It
-  **does not** change the Offer commission, amend the Offer, or alter the
-  seller's contracted economics in any way.
+| | `F` = $100.00 | `F` = $95.00 (Monacado discount) |
+| --- | --- | --- |
+| Wholesale acquisition `W` | $91.50 | $91.50 |
+| Commission `C` (10% of `W`) | $9.15 | $9.15 |
+| Seller net (`W − C`) | $82.35 | $82.35 |
+| Promoter compensation | $9.15 | $9.15 |
+| Monacado spread (`F − W`) | $8.50 | $3.50 |
+| **Total** | **$100.00** | **$95.00** |
 
-Consequently a promoter who raises their price earns more; a seller who offers a
-richer commission gives the promoter more; and neither decision reaches into the
-other party's number.
+### One wholesale amount
 
-**The retail-derived effective margin rate is never the contractual Offer
-commission rate.** They are separate figures with separate bases — the margin
-rate is presentational and derived from retail, the commission rate is
-contractual and derived from Offer wholesale. Conflating them in an interface, a
-report, or a settlement statement would misstate what the seller agreed to.
+There is one wholesale figure: the **wholesale acquisition price `W`**, derived
+from the Seller-defined price under the versioned commercial policy. The Seller
+does not enter a separate wholesale price; it sets the price and the
+commission. Whether an Offer version freezes the policy version used to derive
+`W` is open (Contract D12).
+
+### Promoter compensation
+
+- Promoter compensation **is** the Seller-authorized commission `C`, computed
+  from `W` — never from retail and never from any Promoter act.
+- The Seller funds it out of `W`. It is not a second cost on top of `W`, and
+  Monacado's retention is taken once: promotion does not change Monacado's
+  spread.
+- Monacado's final-price adjustment changes only Monacado's spread.
 
 ### Constraints
 
-- A promoter's retail price must not produce **negative promoter net proceeds**.
-  Zero is permitted; below zero is refused.
-- A promoter's retail-price change **never** amends the Offer, changes the
-  wholesale price, or alters the seller's contracted economics.
-- A promoted listing binds to **one exact Offer source-record version**. A
-  material upstream change (wholesale price or commission terms) puts the listing
-  into a review-required state and stops it selling until the promoter
-  **explicitly accepts** the new version. Acknowledgement alone never reactivates.
+- `W ≥ 0` and `0 ≤ C ≤ W`. Both are checked when the Seller authors the Offer
+  terms; there is no Promoter-side price viability.
+- A promoted Listing binds to **one exact Offer version** through the accepted
+  package. A material change (price, wholesale, or commission) is uncovered
+  until the Promoter **explicitly accepts** the new version. Acknowledgement
+  alone never reactivates.
 
 ### Deferred
 

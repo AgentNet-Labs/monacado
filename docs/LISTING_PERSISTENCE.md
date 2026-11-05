@@ -1,5 +1,9 @@
 # Listing Persistence (Phase 0M.7)
 
+> **G1-D1 (2026-11-05).** Persistence of a Promoter-set retail price on
+> promoted Listings is superseded (Contract §15); existing columns become
+> history in the next implementation phase.
+
 The authoritative Listing record, its immutable source-record versions, and the
 narrow service over them — the **last** missing middle stage in the marketplace's
 persistence chain.

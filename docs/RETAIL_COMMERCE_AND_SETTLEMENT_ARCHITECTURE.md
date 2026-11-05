@@ -2,7 +2,7 @@
 
 > **Authority status.** **Governing detail**
 > ([`DOCUMENT_AUTHORITY.md`](DOCUMENT_AUTHORITY.md) §3) for: the retailer
-> pillars and their evidence; listed versus final retail price; title and
+> pillars and their evidence; Seller-defined versus final retail price; title and
 > control; customer care; shipping and fulfillment economics; sales-tax
 > accounting; commercial payables; the settlement ledger; holds, reserves, and
 > release; payee records; check and ACH disbursement; recovery; reconciliation;
@@ -12,7 +12,8 @@
 > governed by [`MONACADO_MOR_BUSINESS_MODEL.md`](MONACADO_MOR_BUSINESS_MODEL.md);
 > this document refers to them and does not restate them as a second authority.
 >
-> **Installed:** Governance G1, against local `8a7ccf4` (Production `affd0fb`).
+> **Installed:** Governance G1, against local `8a7ccf4` (Production `affd0fb`);
+> amended by G1-D1 (Promoter pricing authority), against local `48019a2`.
 > Documentation only: no code, schema, migration, or Production change.
 
 This document states **architecture and rules**. It does not claim that any of
@@ -33,7 +34,7 @@ requirements, each of which needs a contract, an operation, and a record:
 
 | Pillar | Contract that must establish it | Operation | Authoritative record (future unless noted) |
 | --- | --- | --- | --- |
-| 1. Retail pricing authority | Seller Wholesale Purchase Agreement; Promoter Agreement; Buyer Terms | Monacado sets the final price; adopts the listed price by default | Listed-price source version (exists), final price and adjustment act (§2) |
+| 1. Retail pricing authority | Seller Wholesale Purchase Agreement; Promoter Agreement; Buyer Terms | Monacado sets the final price; adopts the Seller-defined price by default; Promoters set none | Seller price source version (seller-direct Listing exists; Offer-version price is future), final price and adjustment act (§2) |
 | 2. JIT acquisition and title | Seller Wholesale Purchase Agreement | A wholesale purchase per sale, before transfer to the Buyer | Wholesale purchase record and title / rights event (§3) |
 | 3. Retail risk | Buyer Terms; Wholesale Agreement (warranties, indemnities, recovery) | Monacado refunds, answers disputes, absorbs pricing losses | Refund, dispute, reversal records (exist, TEST); separate recovery records (§10) |
 | 4. Customer care | Buyer Terms; Fulfillment Terms (delegated support) | Monacado is the Buyer's counterparty and escalation point | Support and complaint records (none yet) |
@@ -44,26 +45,26 @@ document is not evidence.
 
 ---
 
-## 2. Listed price, final price, and wholesale acquisition
+## 2. Seller-defined price, final price, and wholesale acquisition
 
-### 2.1 Two prices, two authorities
+### 2.1 Two prices, two authorities (G1-1, G1-D1)
 
 | Price | Set by | Drives |
 | --- | --- | --- |
-| **Listed price** | The Seller (seller-direct, including a scheduled sale) or the Promoter (promoted), Contract §15 — subject to D1 and D2 | Wholesale acquisition, Seller proceeds, Promoter compensation |
-| **Final retail price** | Monacado (Contract §15, §17.1) — by default equal to the listed price | What the Buyer is charged; Monacado's margin; tax basis together with shipping |
+| **Seller-defined price** | The Seller only — the normal price or an authorized promotional price. For a promoted sale, bound by the exact governing Offer version (Contract §15, §16); the seller-direct locus is open (D2) | Wholesale acquisition, Seller net proceeds, Promoter commission |
+| **Final retail price** | Monacado only (Contract §15, §17.1) — by default equal to the Seller-defined price | What the Buyer is charged; Monacado's spread; tax basis together with shipping |
 
-A Monacado adjustment is a governed, attributable act bound to the Order. It
-never edits a source version and never changes participant economics.
-Monacado never automatically changes a participant's listed price — the
-Storefront model's rule ([`AUTHORITATIVE_STOREFRONT_SOURCE_MODEL.md`](AUTHORITATIVE_STOREFRONT_SOURCE_MODEL.md))
-stands, because the final price is a separate fact. No adjustment may be made
-until D3 defines who may make one, within what limits, and with what disclosure.
+**Promoters set no price** (G1-D1). A promoted Listing carries no price and
+inherits price and economics from the governing Offer version. A Monacado
+adjustment is a governed, attributable act bound to the Order; it never edits a
+source version and never changes Seller or Promoter compensation. Monacado never
+automatically changes a Seller-defined price. No adjustment may be made until
+D3 defines who may make one, within what limits, and with what disclosure.
 
 ### 2.2 Wholesale acquisition (Contract §17.2)
 
-Under the current standard policy, with `P` the listed applicable price in minor
-units:
+Under the current standard policy, with `P` the Seller-defined applicable price
+in minor units:
 
 ```
 retained(P) = ⌊(P × 750 + 5000) / 10000⌋ + 100      (7.5%, half-up, + $1.00)
@@ -76,41 +77,35 @@ wholesale amount is refused (`NEGATIVE_ACQUISITION_AMOUNT` today). Under the
 current policy the lowest valid price is $1.08 (wholesale $0.00); $1.07 is
 refused. That threshold is derived from the policy, never a constant.
 
-| Listed `P` | Retained | Wholesale |
+| Seller-defined `P` | Retained | Wholesale |
 | --- | --- | --- |
 | $100.00 | $8.50 | $91.50 |
 | $10.01 | $1.75 (75.075¢ → 75¢) | $8.26 |
 | $1.08 | $1.08 | $0.00 |
 | $1.07 | $1.08 | refused |
 
-### 2.3 Seller-direct and promoted allocation
+### 2.3 Seller-direct and promoted allocation (Contract §17.3, G1-D1)
 
-Per-sale economics are governed by the MoR model §C–§D and Contract §17.3,
-§18. The G1 effect is only that the **listed** price is the basis and the
-**final** price is Monacado's:
-
-| | Seller-direct | Promoted (`W` Offer wholesale, `C` seller-funded commission) |
+| | Seller-direct | Promoted (`C` Seller-authorized commission) |
 | --- | --- | --- |
-| Acquisition `A` | `P − retained(P)` | `P − retained(P)`, `P` = Promoter's listed price (D1) |
-| Seller net | `A` | `W − C` |
-| Promoter compensation | — | `(A − W) + C` (≥ 0) |
-| Monacado margin | `F − A` | `F − A` |
-| Identity | Seller + margin = `F` | Seller + Promoter + margin = `F` |
+| Wholesale acquisition `W` | `P − retained(P)` | `P − retained(P)`, `P` from the governing Offer version |
+| Seller net | `W` | `W − C` |
+| Promoter compensation | — | `C` (percentage of `W`, or fixed ≤ `W`) |
+| Monacado spread | `F − W` | `F − W` |
+| Identity | Seller + Monacado = `F` | Seller + Promoter + Monacado = `F` |
 
-`F` is the final retail price. When `F = P`, Monacado's margin equals the
-retained amount and every figure equals today's. Worked example — promoted,
-`P` $100.00, `W` $50.00, `C` $10.00:
+Worked example — promoted, `P` $100.00, commission 10% of `W`:
 
 | | `F` = $100.00 | `F` = $95.00 | `F` = $105.00 |
 | --- | --- | --- | --- |
-| Seller net | $40.00 | $40.00 | $40.00 |
-| Promoter compensation | $51.50 | $51.50 | $51.50 |
-| Monacado margin | $8.50 | $3.50 | $13.50 |
+| Wholesale `W` | $91.50 | $91.50 | $91.50 |
+| Seller net | $82.35 | $82.35 | $82.35 |
+| Promoter compensation | $9.15 | $9.15 | $9.15 |
+| Monacado spread | $8.50 | $3.50 | $13.50 |
 
-The commission is inside `W`, and the Promoter's whole compensation is inside
-`A`: nothing is charged twice, and Monacado's retention is taken once.
-
----
+The commission is inside `W`; nothing is charged twice, Monacado's retention is
+taken once, and promotion never reduces Monacado's spread. The pre-G1-D1
+Promoter retail-spread model (`(A − W) + C`) is superseded.
 
 ## 3. Title and control
 
@@ -454,8 +449,8 @@ described as a settled or disbursed transaction (Contract §32).
 
 ## 14. What this document does not decide
 
-D1–D11 (Contract Appendix): promoted listed-price authority and spread; the
-Seller price locus; final-price adjustment governance; recovery grounds;
+D2–D12 (Contract Appendix; D1 is resolved by G1-D1): the seller-direct
+price locus; Offer-version policy binding (D12); final-price adjustment governance; recovery grounds;
 Settlement Policy values; the Model A reimbursement basis; the bona fide sale
 instant; Buyer return-policy authority; the Chargeback Fee under pillar 3; the
 underwriting process; and the removal path for Connect tables.

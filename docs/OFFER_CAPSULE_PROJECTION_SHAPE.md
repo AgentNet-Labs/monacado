@@ -1,5 +1,8 @@
 # Offer Capsule Projection Shape (Phase 0M.2B, corrected by 0M.2C)
 
+> **G1-D1 (2026-11-05).** References to a Promoter retail price or spread are
+> superseded (Contract §15, §18).
+
 Status: **binding** for the Offer projection. Subordinate to
 [`TRANSACTIONAL_TRUTH_AND_CAPSULE_PROJECTION_ADR.md`](TRANSACTIONAL_TRUTH_AND_CAPSULE_PROJECTION_ADR.md)
 (ADR §12) and [`AUTHORITATIVE_OFFER_SOURCE_MODEL.md`](AUTHORITATIVE_OFFER_SOURCE_MODEL.md).

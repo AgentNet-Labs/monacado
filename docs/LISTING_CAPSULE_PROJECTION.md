@@ -1,5 +1,10 @@
 # Listing Capsule Projection Shape (Phase 0M.4B)
 
+> **G1-D1 (2026-11-05).** Promoter-set prices, the promoter spread, margin
+> rate, and minimum viable price described here are superseded: promoted
+> Listings carry no Promoter price (Contract §15). The implementation change is
+> scheduled with Phase 1.46B.
+
 The deterministic public projection of an authoritative Listing source version,
 on the terms 0M.2B and 0M.3B established for the Offer and the Storefront.
 

@@ -6,6 +6,11 @@
 > §31.7). The wholesale-acquisition policy described here is unchanged and is
 > applied to the **listed** price (Contract §17.2). The body below is not yet
 > reconciled.
+>
+> **G1-D1.** The policy is applied to the **Seller-defined** price; on a
+> promoted sale the result is the Offer's wholesale acquisition price `W`, from
+> which the commission is computed. Whether an Offer version freezes the policy
+> version used is open (Contract D12).
 
 Status: **binding** for the 0M marketplace track, subordinate to
 [`CDD_ARCHITECTURE_DECISIONS.md`](CDD_ARCHITECTURE_DECISIONS.md),

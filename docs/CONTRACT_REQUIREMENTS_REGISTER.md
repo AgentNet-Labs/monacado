@@ -7,6 +7,8 @@
 > [`MONACADO_PROJECT_CONTRACT.md`](MONACADO_PROJECT_CONTRACT.md) or a governing
 > detail document, and where they conflict, they control.
 >
+> Amended by **G1-D1** (Promoter pricing authority).
+>
 > **This is a requirements specification, not a contract.** It is the brief for
 > drafting and legal review. Nothing here is legal advice, and nothing here
 > states that any agreement has been drafted, reviewed, approved, or signed, or
@@ -46,15 +48,15 @@ Responsible party: Monacado (buyer) and Seller (supplier).
 | ID | Requirement | Rule | Status | Control | Validation / audit | Dependencies |
 | --- | --- | --- | --- | --- | --- | --- |
 | A1 | Monacado is an independent retailer purchasing for resale, not the Seller's agent or payment collector | §17, §17.1 | APPROVED | — | Retailer Authority Audit | G1 accounting review |
-| A2 | The Seller sets normal and scheduled-sale (promotional) listed prices; these form the wholesale basis | §15, §17.2 | APPROVED | exists (Listing source versions) | Snapshot binds exact version | D2 (locus) |
-| A3 | Monacado has final Buyer-price authority; adjustments never change the Seller's wholesale price | §15, §17.1 | APPROVED | 1.46B+ (adjustment act) | Snapshot: listed vs final | D3 |
-| A4 | Wholesale = applicable listed price × 0.925 − $1.00, half-up to the cent, versioned and changeable prospectively; excludes shipping and tax; negative wholesale not sold | §17.2 | APPROVED | exists (`CommercialPolicy`, snapshot) | Snapshot policy version | — |
+| A2 | The Seller alone sets the normal and authorized promotional prices; they form the wholesale basis; for promoted sales the governing Offer version binds them | §15, §16, §17.2 | APPROVED (G1-D1) | seller-direct: exists (Listing source versions); promoted: D1 implementation | Snapshot binds exact version | D2 (seller-direct locus), D12 |
+| A3 | Monacado has final Buyer-price authority; adjustments never change the Seller's wholesale price | §15, §17.1 | APPROVED | 1.46B+ (adjustment act) | Snapshot: Seller-defined vs final | D3 |
+| A4 | Wholesale = applicable Seller-defined price × 0.925 − $1.00, half-up to the cent, versioned and changeable prospectively; excludes shipping and tax; negative wholesale not sold | §17.2 | APPROVED | exists (`CommercialPolicy`, snapshot) | Snapshot policy version | — |
 | A5 | Just-in-time purchase on a defined bona fide sale; no transfer on listing or activation | §17.1 | APPROVED (intent) / LEGAL (definition) | T2a (purchase record) | Wholesale purchase record per Order | D7 |
 | A6 | Sequence of title / resale rights, control, and risk of loss, Seller → Monacado → Buyer; genuine control | §17.1 | LEGAL | T2a | Audit: title event per sale | D7; UCC / digital-rights review |
 | A7 | Product representations and warranties (conformity, legality, IP, safety, accurate content) | §17.1 (pillar 3) | LEGAL | — | — | Product-category rules |
 | A8 | Seller fulfillment obligations on Monacado's behalf; service standards | §20.1, §17.1 (pillar 4) | APPROVED (intent) / LEGAL | SHIP | Tracking / delivery evidence | Agreement D |
 | A9 | Shipping compensation per Agreement D; no duplicate reimbursement when Monacado supplies the label | §20.1 | APPROVED | SHIP | Ledger invariant | D6 |
-| A10 | Promotional compensation: Seller-set Offer wholesale `W` and seller-funded commission `C`; Seller net `W − C` on promoted sales; Promotion Authorization and Promoter acceptance govern | §16–§16.3, §17.3, §18 | APPROVED | exists | Snapshot: Offer version, authorization, acceptance | D1 |
+| A10 | Promotional compensation: the Seller sets the commission `C` (percentage of `W` or fixed ≤ `W`) and funds it out of the wholesale acquisition price `W`; Seller net `W − C`; Promotion Authorization and Promoter acceptance govern; no Promoter pricing | §15–§16.3, §17.3, §18 | APPROVED (G1-D1) | authorization and acceptance exist; D1 economics: implementation phase | Snapshot: Offer version, authorization, acceptance | D12 |
 | A11 | Returns, defects, recalls, and supplier remedies; Monacado bears the Buyer remedy, and recovery from the Seller requires a stated contractual ground | §17.1 (pillar 3), §22, §25.1 | OPEN / LEGAL | T3c (recovery events) | Recovery journal cites the clause | D4, D8 |
 | A12 | Chargeback recovery and indemnity, if any, as separate contractual events; never automatic | §25.1 | OPEN / LEGAL | T3c | — | D4, D9 |
 | A13 | Monacado Chargeback Fee, if retained | §25.2, §26 | LEGAL | exists (assessment, TEST) | Fee policy version | D9 |
@@ -72,8 +74,9 @@ Responsible party: Monacado and Promoter.
 | --- | --- | --- | --- | --- | --- | --- |
 | B1 | Promoter is an independent marketer, not an employee, agent of the Buyer, or seller of record | §17, §18 | LEGAL | — | — | Worker-classification review |
 | B2 | Promotion requires Seller Promotion Authorization `APPROVED` and acceptance of the exact Offer package | §16–§16.3, §19 | APPROVED | exists | Snapshot: authorization and acceptance ids | — |
-| B3 | Compensation = `(A − W) + C` on the Promoter's listed price, never negative; commission on Offer wholesale, not retail | §17.3, §18 | APPROVED | exists | Snapshot reconciliation identity | D1 |
-| B4 | Monacado final-price adjustments never change Promoter compensation | §15, §17.3 | APPROVED | 1.46B+ | Snapshot listed vs final | D3 |
+| B3 | Compensation is exactly the Seller-authorized commission `C`, computed on `W`, never on retail; no retail spread | §17.3, §18 | APPROVED (G1-D1) | D1 implementation (today's code still computes a spread) | Snapshot identity Seller + Promoter + Monacado = `F` | D12 |
+| B4 | Monacado final-price adjustments never change Promoter compensation | §15, §17.3 | APPROVED | 1.46B+ | Snapshot Seller-defined vs final | D3 |
+| B4a | **The Promoter has no pricing authority**: it may not set, change, or propose a binding price, create an unauthorized discount, alter wholesale or commission, create a spread, or override Monacado's price; it may present and market the Product | §15 | APPROVED (G1-D1) | D1 implementation (remove Promoter price fields and route) | No writable Promoter price field | — |
 | B5 | Commission payment terms, holds, reserves, restrictions — by reference to Agreement E | §31.3–§31.5 | APPROVED (structure) | T2b, T3a | — | D5 |
 | B6 | Prohibited marketing conduct (deceptive claims, spam, trademark misuse, price misrepresentation, self-dealing) | §14, §8 | LEGAL | exists (restrictions); later enforcement | Restriction records | — |
 | B7 | Required advertising and affiliate disclosures | — | LEGAL / EXTERNAL | — | — | Advertising-law review |
@@ -166,7 +169,7 @@ documents, not an assertion.
 
 ## Coverage check
 
-Every G1 decision maps to at least one requirement: pricing (A2–A4, B3–B4, C2),
+Every G1 decision maps to at least one requirement: pricing (A2–A4, B3–B4a, C2),
 title (A5–A6, C4), risk (A11–A13, B8, C8), care (C6, D-10), shipping (A9,
 D-1–D-9), tax (A15, F2, F8, G6), payables and settlement (A14, B5, E1–E12),
 identity and privacy (F1–F9), external review (G1–G10).

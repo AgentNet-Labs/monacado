@@ -16,6 +16,16 @@
 > superseded by Monacado underwriting and commerce approval (Contract §5,
 > §31.7). Offer wholesale and commission authority are unchanged (Contract
 > §17.3).
+>
+> **Superseded in part by G1-D1 (Promoter pricing authority, 2026-11-05).** The
+> Offer now binds the **Seller-defined price** for promoted commerce, and the
+> wholesale acquisition price `W` is **derived** from it under commercial
+> policy (92.5% − $1.00) rather than entered by the Seller (§4, §7). Commission
+> is computed on that `W`. The Promoter retail-price and spread formulas
+> ("Promoter economics (future Listing)" in §8, the header note, and Promoter
+> repricing in §8c) are **superseded**: Promoter compensation is exactly the
+> commission (Contract §17.3, §18). Whether an Offer version freezes the policy
+> version is open (D12).
 
 Status: **binding** for the Offer track. Subordinate to
 [`TRANSACTIONAL_TRUTH_AND_CAPSULE_PROJECTION_ADR.md`](TRANSACTIONAL_TRUTH_AND_CAPSULE_PROJECTION_ADR.md)
@@ -277,7 +287,7 @@ make a dead one live.
 A later projection may derive a public ended state from authoritative lifecycle
 data. **That projection is not defined here.**
 
-## 7. Wholesale price (corrected in 0M.2C)
+## 7. Wholesale price (corrected in 0M.2C) — *Seller-entered wholesale superseded by G1-D1: `W` is derived from the Seller-defined price*
 
 A strict discriminated union on `type`:
 
@@ -345,7 +355,7 @@ separately disclosed fees" means exactly that; folding a fee in would make the
 creator's disclosed number quietly wrong. Those belong to future checkout and
 settlement phases.
 
-### Promoter economics (future Listing)
+### Promoter economics (future Listing) — *superseded by G1-D1; historical*
 
 ```
 promoterGrossEarnings = calculatedCommission + (promoterRetailPrice − wholesalePrice)

@@ -1,5 +1,10 @@
 # Offer Persistence (Phase 0M.6; Seller acts in Phase 1.42)
 
+> **G1-D1 (2026-11-05).** The Offer will carry the Seller-defined price for
+> promoted commerce and derive the wholesale acquisition price from it
+> (Contract §16); the Seller-entered wholesale price described here is
+> superseded as a rule.
+
 The authoritative Offer record, its immutable source-record versions, and the
 narrow service layer over them — the middle stage that was missing between the
 `0M.2A` source model and the `0M.2B` capsule projection.

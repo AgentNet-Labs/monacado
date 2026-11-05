@@ -1,5 +1,10 @@
 # MoR Transaction Accounting Foundation — Phase `0M.T1`
 
+> **G1-D1 (2026-11-05).** The promoted snapshot arm's spread and "promoter net
+> = spread + commission" fields record the superseded model. New promoted sales
+> record Promoter compensation = commission and no spread (Contract
+> §17.3–§17.4); existing rows are never rewritten.
+
 **Status:** implemented. The first half of `0M.T`, and the last cross-cutting
 foundation `0M.9` requires.
 
