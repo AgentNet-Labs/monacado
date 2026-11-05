@@ -1,5 +1,9 @@
 # MoR Transaction Accounting Foundation — Phase `0M.T1`
 
+> **G1-M (2026-11-05).** Snapshots and Proceeds obligations become **per Order
+> line**, written atomically for the whole Order on payment (Contract §20.5,
+> §20.8). Not implemented (phase CART-1).
+
 > **G1-C (2026-11-05).** The snapshot will record the cart item commitments
 > whose frozen amounts it carries (Contract §17.4, §20.5) instead of recomputing
 > from the Listing and policy versions bound at Order placement. Not implemented

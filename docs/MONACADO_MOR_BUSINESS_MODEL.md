@@ -148,7 +148,8 @@ Offer version, `F` Monacado's final retail price (`F = P` unless Monacado acts):
 
 ```
 W  = P − retained(P)              wholesale acquisition price (§B)
-C  = commission(W, Offer terms)   percentage of W, or a fixed amount ≤ W
+C  = commission(Offer version)    fixed, or a percentage of a basis amount the
+                                  Offer version states (D18); ≤ W at commitment
 
 sellerNetProceeds    = W − C
 promoterCompensation = C
@@ -161,8 +162,9 @@ The identity holds exactly:
 sellerNetProceeds + promoterCompensation + monacadoGrossSpread = F
 ```
 
-Worked example — Seller-defined price $100.00, commission 10% of wholesale,
-current standard policy:
+Worked example — Seller-defined price $100.00, commission 10% on a basis equal to
+the wholesale amount when the Offer version was authored ($91.50; the D18
+recommendation), current standard policy:
 
 | | `F` = $100.00 | `F` = $95.00 (Monacado discount) |
 | --- | --- | --- |
@@ -185,8 +187,10 @@ version does not freeze it.
 
 ### Promoter compensation
 
-- Promoter compensation **is** the Seller-authorized commission `C`, computed
-  from `W` — never from retail and never from any Promoter act.
+- Promoter compensation **is** the Seller-authorized commission `C`, fixed by
+  the governing Offer version on the basis it states — never from Monacado's
+  retail price, never from any Promoter act, and **never changed by a wholesale
+  change** (G1-M, Contract §18, §20.4).
 - The Seller funds it out of `W`. It is not a second cost on top of `W`, and
   Monacado's retention is taken once: promotion does not change Monacado's
   spread.

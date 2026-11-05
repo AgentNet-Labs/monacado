@@ -1,5 +1,10 @@
 # Buyer Checkout, Order, and Post-Sale Foundation — Phase `0M.9`
 
+> **G1-M (2026-11-05).** An Order becomes a header with **many lines** —
+> multiple Products, Sellers, Promoters, and quantities — paid by one payment and
+> shipped to **one** destination (Contract §20.8–§20.9). The single-Listing
+> Order described here is the legacy shape. Not implemented (phase CART-1).
+
 > **G1-C (2026-11-05).** Commercial terms are now frozen when an item is
 > committed to a 60-minute cart, not at Order placement, and checkout consumes
 > those commitments (Contract §20.2–§20.5). The single-Listing checkout entry

@@ -1,5 +1,10 @@
 # Authoritative Offer Source Model (Phase 0M.2A, corrected by 0M.2C; Seller authority in Phase 1.42)
 
+> **G1-M (2026-11-05).** The Offer version states the commission basis, and
+> its commission amount is fixed by that version alone — a wholesale change
+> never alters it (Contract §18, §20.4). Which basis a percentage applies to is
+> open (D18); until ruled only fixed commissions are computed.
+
 > **Authority status (Documentation Governance 2B).** Remains **governing
 > detail** for Offer authority and terms
 > ([`DOCUMENT_AUTHORITY.md`](DOCUMENT_AUTHORITY.md) §3). Where it conflicts with

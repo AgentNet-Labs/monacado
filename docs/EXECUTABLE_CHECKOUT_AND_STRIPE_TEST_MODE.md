@@ -1,5 +1,10 @@
 # Executable Checkout and Stripe Test Mode — Phase `1.0`
 
+> **G1-M (2026-11-05).** The session carries one line item per Order line and
+> a 30-minute `expires_at`; shipping countries are `US` only and the currency
+> USD only (Contract §8.1, §20.5, §20.8). The default shipping allow-list
+> (`US, CA, GB, IE, AU, NZ`) conflicts with §8.1 and is corrected in CART-1.
+
 > **G1-C (2026-11-05).** The Checkout Session must carry a bounded, single-use
 > payment window (`expires_at`), and a payment outside it never completes a sale
 > (Contract §20.5). Not implemented (phase CART-1).

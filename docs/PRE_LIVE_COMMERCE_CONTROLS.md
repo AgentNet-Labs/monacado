@@ -1,5 +1,11 @@
 # Pre-Live Commerce Controls — Phase `1.2`
 
+> **G1-M (2026-11-05).** The checkout risk gate (§4) is extended by Contract
+> §8.2–§8.4: action-specific Risk Policies with `ALLOW` / `VERIFY` / `REVIEW` /
+> `DENY`, trusted network-origin evidence, and persisted decisions (phase
+> MER-1b). The rule that tax is **never** sourced from an IP address stands, as
+> does the refusal to trust a client-supplied address header.
+
 > **Authority status (Documentation Governance 2B).** Remains **governing
 > detail** for live-commerce gates, the transaction risk gate, the payout hold,
 > and digital-delivery policy ([`DOCUMENT_AUTHORITY.md`](DOCUMENT_AUTHORITY.md)

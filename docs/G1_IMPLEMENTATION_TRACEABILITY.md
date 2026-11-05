@@ -7,7 +7,8 @@
 > (G1 rulings, Appendix) and
 > [`RETAIL_COMMERCE_AND_SETTLEMENT_ARCHITECTURE.md`](RETAIL_COMMERCE_AND_SETTLEMENT_ARCHITECTURE.md).
 >
-> **State as of:** local `HEAD` `8a7ccf4` plus the G1 documentation commit;
+> **State as of:** local `HEAD` `8a7ccf4` plus the G1 documentation commit
+> (G1-D1, G1-C, and G1-M sections against `48019a2`, `056b8b4`, `02fb8d0`);
 > Production `affd0fb` (deployment `dpl_6M8b8CexscbV6GdibdXHJ9ey2H4s`, 52
 > migrations). Stripe is TEST only (`STRIPE_MODES = ["TEST"]`).
 
@@ -68,11 +69,16 @@ VERIFIED or LOCAL.
 ## Phase sequence and dependencies
 
 ```
-G1 (docs)
- └→ 1.46A Revision ──→ 1.46B ──→ [first Stripe TEST promoted sale]
+G1, G1-D1, G1-C, G1-M (docs)
+ └→ 1.46A Revision ──→ 1.46B ──→ CART-1 ──→ [first Stripe TEST promoted sale]
+                         │         └→ MER-1b (network risk) ──→ [LIVE gate]
                          └→ T2a ──→ T2b ──→ T2c ──→ T3a ──→ T3b
                                      └────────────────→ T3c (needs D4)
 ```
+
+Superseded in this diagram (G1-M): 1.46B → first sale directly. See
+[G1-M](#g1-m--multi-item-commerce-market-eligibility-and-network-risk) for
+CART-1 and MER-1.
 
 | Phase | Scope | Needs | Production effect |
 | --- | --- | --- | --- |
@@ -129,7 +135,9 @@ migrates; local and test databases do.
 P  = Seller-defined price from the governing Offer version
      (standing: normal price; promotional version: promotional price)
 W  = P − (⌊(P × bp + 5000) / 10000⌋ + fixed)      wholesale terms frozen on the cart item commitment (G1-C)
-C  = ⌊(W × commissionBp + 5000) / 10000⌋  or  fixedCommission (≤ W)
+C  = ⌊(B × commissionBp + 5000) / 10000⌋  or  fixedCommission   B = basis amount
+     stated by the Offer version (D18; interim: W at Offer authoring) — G1-M:
+     C is fixed per Offer version and never follows the commitment's W
 F  = P   (no Monacado adjustment until D3)
 
 sellerNet = W − C      promoterCompensation = C      monacadoSpread = F − W
@@ -210,12 +218,13 @@ findings: [`CART_COMMERCIAL_COMMITMENT_DESIGN.md`](CART_COMMERCIAL_COMMITMENT_DE
 | `C > W` → Listing "Unavailable", existing commitments stand, Seller notice | §20.4, §20.7 | **No** | CART-1 |
 | Checkout consumes commitments; non-commercial re-checks only | §20.5 | **No** — `prepareCheckout` re-reads current versions twice | CART-1 |
 | Bounded, single-use checkout window; no renewal | §20.5 | **No** — no `expires_at`; Phase 1.1 forbids `expiresAt` | CART-1 |
-| Payment outside the window never forms a sale; recorded and refunded / reviewed | §20.5 | **No** — 409 loop, no exception record | CART-1 (D16) |
+| Payment outside the window never forms a sale; recorded and automatically refunded (G1-M) | §20.5 | **No** — 409 loop, no exception record | CART-1 |
 | Shipping frozen at commitment; tax at checkout | §20.6 | Tax yes (pre-Order); shipping hard-coded 0 | CART-1 (FREE / FIXED); D6 for reimbursement |
 
 **Sequence.** 1.46A Revision → 1.46B (Connect removal + G1-D1 pricing) →
 **CART-1** (cart, commitment, checkout from cart, window, late-payment handling,
-unavailable presentation; one item per cart per D14) → first Stripe TEST
+unavailable presentation; ~~one item per cart per D14~~ — **superseded by G1-M:
+multi-item, multi-quantity from launch**) → first Stripe TEST
 promoted sale → T2a … . CART-1 depends on 1.46B because the commitment freezes
 the D1 economics (Offer-version `P`, derived `W`, `C`). The label CART-1 is
 provisional.
@@ -225,4 +234,158 @@ through the current Listing → Order path would exercise exactly the older path
 §20.5 forbids, freeze terms at the wrong moment, and leave late payments in the
 409 loop; the evidence would not prove the governed flow. A recorded TEST-only
 exception is possible only by owner ruling (D17).
+
+---
+
+## G1-M — Multi-item commerce, market eligibility, and network risk
+
+Contract §8.1–§8.4, §15, §17.1, §17.3, §18–§20.9, §28 (G1-M, 2026-11-05).
+**Approved architecture; nothing implemented.** Cart and Order design:
+[`CART_COMMERCIAL_COMMITMENT_DESIGN.md`](CART_COMMERCIAL_COMMITMENT_DESIGN.md)
+(revised for G1-M). Findings below verified against `02fb8d0`.
+
+### Requirement matrix
+
+| Requirement | Contract | Implemented today | Phase |
+| --- | --- | --- | --- |
+| Commission fixed per Offer version, never follows `W` | §18, §20.4 | **No** — the deployed promoted calculation applies the rate to the per-sale wholesale amount; the Offer stores no basis amount | 1.46B (D18 for percentage) |
+| `C > W` resolved only by a new Offer version; no restore over unrelated blocks | §20.4 | **No** | CART-1 |
+| Multi-item, multi-Seller, multi-Promoter, multi-quantity cart; one payment | §20.8 | **No** — Order binds one Listing; Stripe sends one `quantity: 1` line named "Monacado order" (`stripe-buyer-payment-adapter.ts:94, 261-271`) | CART-1 |
+| Commitment lots; LIFO reductions | §20.3 | **No** | CART-1 |
+| Multi-line Order; atomic completion; no partial `PAID` | §20.5, §20.8 | **No** — snapshot, PurchaseEvidence, OrderBuyerSnapshot, OrderTaxEvidence, OrderTaxTransaction, OrderRefund, OrderTaxReversal each `orderId` UNIQUE | CART-1 |
+| One destination per checkout; multi-origin shipment groups | §20.1, §20.9 | Partly — one ship-to per Order exists; no shipment, origin, weight, or dimension model | CART-1 (destination, grouping); SHIP |
+| 30-minute window; automatic refund; recoverable refund failures | §20.5 | **No** | CART-1 |
+| Per-line shipping and tax | §20.6 | **No** — one tax line item, `quantity: 1` (`stripe-tax-adapter.ts:235-247`) | CART-1 |
+| USD only, explicit ISO 4217 | §8.1 | **Yes in substance** — `SUPPORTED_RETAIL_CURRENCIES = ["USD"]`, `OFFER_SUPPORTED_CURRENCIES = ["USD"]`, currency columns everywhere, no FX; but `"USD"` is hard-coded at several call sites (`checkout-route-handler.ts:419`, `listing-checkout-view.ts:73`, `commercial-policy.ts:301`, `chargeback-fee.ts:91`) | CART-1 (cart / checkout sites); MER-1a (policy) |
+| US-only destinations | §8.1 | **No** — Stripe shipping allow-list defaults to `US, CA, GB, IE, AU, NZ` (`stripe-runtime-config.ts:41`, env-overridable); billing country unrestricted | **CART-1** (must ship US-only) |
+| US-based Sellers and Promoters; US origins | §8.1 | **No** — no participant, Product, or origin country field | 1.46B (eligibility basis) / MER-1a |
+| Territories and military addresses explicit | §8.1 | **No** handling | MER-1a (D19) |
+| Market Eligibility Policy (versioned) | §8.1, §28 | **No** | MER-1a |
+| Trusted client IP capture | §8.2 | **No** — nothing reads a client address; `x-forwarded-*` only in an outbound denylist (`registrar-transport.ts:90-108`); IP appears only in "never on this record" lists (`order.ts:466-474`) | MER-1b |
+| Geolocation, anonymizer detection, secondary probe | §8.2 | **No** | MER-1b (vendor: D21) |
+| Action-specific Risk Policies `ALLOW` / `VERIFY` / `REVIEW` / `DENY` | §8.3 | Partly — versioned `RiskPolicy` exists (`schema.prisma:4580-4659`) for **checkout only**, outcomes `ALLOW` / `DENY` (`transaction-risk.ts:109`), fails closed; activation consults none | MER-1b (D20) |
+| Risk decision evidence persisted; retention governed | §8.4 | **No** — decisions are not persisted (`transaction-risk-service.ts:14-18`) | MER-1b (D21) |
+
+### Impact analysis
+
+**1.46B (expanded).**
+- Commission: the Offer version gains a commission basis; `C` is computed once
+  per Offer version, not per sale. For percentage commissions this needs D18.
+  Until D18 is ruled, 1.46B builds fixed commissions and refuses percentage
+  terms at authoring, so no basis is invented. Existing Offers carry no Seller
+  price and are already non-promotable until revised (G1-D1 section above).
+- Participant eligibility: Monacado-governed eligibility gains a US-residence /
+  US-business fact for Sellers and Promoters, and a US origin on the Product
+  version. Its verification is part of underwriting (D10).
+- The commercial-policy and checkout code that applies the rate to the sale's
+  `W` (`computeEconomics` promoted branch, `calculatePromotedEconomics`) changes
+  in the same phase.
+
+**CART-1 (expanded; migration-bearing, multi-step).**
+- **Schema:** Cart, CartLine, CartCommitmentLot, CartLotReduction, OrderLine,
+  OrderLineLot, and OrderPaymentException. Order gains a cart reference, the
+  window, and the destination. The snapshot becomes per line (`orderLineId`).
+  Per-Order evidence tables stay per Order with line-level children, which
+  avoids changing any unique index. Each table has a primary key and no `DROP`
+  is needed; validate against the emulated Production user (CLAUDE.md).
+- **Services:**
+  - lot pricing;
+  - LIFO reduction;
+  - destination enforcement;
+  - shipment grouping;
+  - per-line tax (one Stripe Tax calculation with N line items);
+  - multi-line Stripe session, whose total must equal the Order total;
+  - atomic multi-line completion;
+  - exception and refund worker.
+- **Must also ship:**
+  - the Stripe shipping allow-list restricted to `US`;
+  - a US billing country check;
+  - a refusal of non-USD;
+  - the Listing → checkout path removed.
+
+  These ensure no international checkout can succeed before MER-1a's policy
+  exists.
+- **Refunds and disputes:** full-Order refund only, so partial-line refunds stay
+  refused. Disputes resolve to the Order and are then attributed to lines by
+  amount.
+- **Ordering inside CART-1:** it is large enough to split into CART-1a (schema,
+  cart, lots, add / remove, unavailable state) and CART-1b (multi-line Order,
+  checkout, Stripe, tax, completion, late payment). Both must land before the
+  first TEST promoted sale.
+
+**MER-1a — market eligibility policy (deterministic).**
+- What it covers:
+  - the versioned Market Eligibility Policy (countries, participant types,
+    origins, destinations, currencies);
+  - territory and military treatment (D19);
+  - replacement of the hard-coded `"USD"` and the env-configured shipping
+    countries as authority.
+- Sequence: with or immediately after CART-1. CART-1's hard US / USD gates hold
+  until it lands.
+
+**MER-1b — network-origin risk.**
+- What it covers:
+  - trusted-proxy configuration (Vercel: use the platform-set client address, never a raw `X-Forwarded-For` chain);
+  - the IP observation record;
+  - a provider-neutral IP-intelligence port;
+  - anonymizer signals;
+  - optional disclosed STUN probe;
+  - Risk Policy outcomes extended to `VERIFY` / `REVIEW`;
+  - per-action evaluation;
+  - a persisted, retention-governed decision record;
+  - verification and review workflows.
+- Interaction with existing code:
+  - IP stays off the Order (the existing `NEVER_ON_ORDER` rule stands);
+  - evidence lives in a separate, access-controlled risk record;
+  - the existing "tax never from IP" rule stands (Contract §8.2).
+- Needs: vendor selection (D21, external), Risk Policy content (D20), and
+  privacy review (Register F10).
+- Sequence: before LIVE commerce and public launch, **not** before the first
+  Stripe TEST sale.
+
+**UDP / STUN feasibility.**
+- **What a browser can do:**
+  - a page can open an `RTCPeerConnection` to a Monacado-operated STUN server and collect the server-reflexive candidate (the public address seen over UDP);
+  - if that differs from the HTTP-observed address, the HTTP path is likely a proxy or VPN that doesn't carry UDP.
+- **Limitations:**
+  - modern browsers hide host candidates behind mDNS;
+  - enterprise networks and many VPNs block UDP, so a probe fails;
+  - a full-tunnel VPN reports its own exit address on both paths;
+  - users can disable WebRTC.
+- **Conclusion:** a probe yields corroboration, never location. Its failure is a suspect signal (Contract §8.2), never proof. It must be disclosed, and it must not use any fingerprinting surface beyond the candidate exchange.
+
+### Conflicts requiring later correction (existing code / schema)
+
+1. **Stripe shipping allow-list:** `DEFAULT_SHIPPING_COUNTRIES` includes CA, GB, IE, AU and NZ, which contradicts §8.1. Fix in CART-1. This is code-only and non-migration, but it changes Production behavior when pushed.
+2. **Billing country:** it is unrestricted. A US billing check is needed (CART-1).
+3. **Commission basis:** commission is computed on the per-sale `W`. That conflicts with §18 as amended (1.46B).
+4. **One-row-per-Order uniques:** the single-line Order, the snapshot and the evidence uniques conflict with §20.8 (CART-1).
+5. **Single Stripe line:** the single "Monacado order" Stripe line and the single tax line conflict with per-line attribution (CART-1).
+6. **Risk outcomes:** `RISK_DECISIONS = ["ALLOW","DENY"]` lacks `VERIFY` / `REVIEW`, and decisions are not persisted (MER-1b).
+7. **No-IP stance:** `sign-in-abuse-protection.ts:44-52` and `PRE_LIVE_COMMERCE_CONTROLS.md` hold that the repository has no trustworthy network identity. That stays true until MER-1b adds trusted capture. Their rule against using an untrusted header stands; the "never from an IP" rule for tax stands.
+8. **Phase 1.1's "no `expiresAt`" test:** carried over from G1-C (CART-1).
+
+### Tests and acceptance criteria (in addition to the design doc §8)
+
+- **Market eligibility:**
+  - USD-only, with a non-USD amount refused at every boundary;
+  - Seller, Promoter, origin and destination must be US, with each non-US case refused under its own reason;
+  - an international checkout is refused before a Stripe session exists;
+  - a territory or military address is refused until D19.
+- **Network evidence:**
+  - a trusted platform address is captured, and a forged `X-Forwarded-For` / `X-Real-IP` is ignored;
+  - geolocation is recorded with confidence and provider version;
+  - VPN, proxy, Tor and hosting signals are recorded with their source.
+- **Probes:**
+  - each outcome yields its own reason code: success, timeout, blocked, refused, unsupported, inconsistent;
+  - a failure raises risk and never reads as `ALLOW` by default.
+- **Risk decisions:**
+  - action-specific `ALLOW` / `VERIFY` / `REVIEW` / `DENY` per policy version;
+  - the same signal is allowed for browsing and denied for checkout under a policy that says so;
+  - a risk refusal at checkout leaves every lot, `C`, `W` and the cart expiry unchanged.
+- **Evidence and privacy:**
+  - the decision record holds the §8.4 fields;
+  - retention expiry removes it;
+  - access is limited to its role;
+  - no IP appears on the Order, in capsules or in public projections.
 

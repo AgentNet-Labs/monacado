@@ -1,5 +1,9 @@
 # Production Tax Integration (Phase 1.6)
 
+> **G1-M (2026-11-05).** Tax is calculated at checkout with one line item per
+> Order line (and shipping), from the checkout's single destination, attributed
+> per line, in USD (Contract §8.1, §20.6). Not implemented (phase CART-1).
+
 > **Governance G1.** Monacado is responsible for determining, collecting,
 > reporting, and remitting retail sales tax (Contract §21); collected tax is a
 > liability with dedicated records and is never subject to participant holds

@@ -7,8 +7,9 @@
 > [`MONACADO_PROJECT_CONTRACT.md`](MONACADO_PROJECT_CONTRACT.md) or a governing
 > detail document, and where they conflict, they control.
 >
-> Amended by **G1-D1** (Promoter pricing authority) and **G1-C** (cart
-> lifetime and commercial commitment).
+> Amended by **G1-D1** (Promoter pricing authority), **G1-C** (cart
+> lifetime and commercial commitment), and **G1-M** (multi-item commerce, US /
+> USD market eligibility, network-origin risk, commission basis).
 >
 > **This is a requirements specification, not a contract.** It is the brief for
 > drafting and legal review. Nothing here is legal advice, and nothing here
@@ -23,7 +24,7 @@
 | --- | --- |
 | **APPROVED** | An owner-approved business term (Contract, G1). Drafting must express it; legal review may still change its form or reveal that it cannot be expressed lawfully, which returns it for a ruling |
 | **LEGAL** | The business intent is approved, but the term's content, enforceability, or form needs legal review |
-| **OPEN** | Needs a business decision first (D1–D11, Contract Appendix) |
+| **OPEN** | Needs a business decision first (open D-numbers, Contract Appendix) |
 | **EXTERNAL** | Needs a bank, processor, accountant, tax adviser, or regulator |
 
 **Control** names the application or ledger control that will enforce or evidence
@@ -57,7 +58,7 @@ Responsible party: Monacado (buyer) and Seller (supplier).
 | A7 | Product representations and warranties (conformity, legality, IP, safety, accurate content) | §17.1 (pillar 3) | LEGAL | — | — | Product-category rules |
 | A8 | Seller fulfillment obligations on Monacado's behalf; service standards | §20.1, §17.1 (pillar 4) | APPROVED (intent) / LEGAL | SHIP | Tracking / delivery evidence | Agreement D |
 | A9 | Shipping compensation per Agreement D; no duplicate reimbursement when Monacado supplies the label | §20.1 | APPROVED | SHIP | Ledger invariant | D6 |
-| A10 | Promotional compensation: the Seller sets the commission `C` (percentage of `W` or fixed ≤ `W`) and funds it out of the wholesale acquisition price `W`; Seller net `W − C`; Promotion Authorization and Promoter acceptance govern; no Promoter pricing | §15–§16.3, §17.3, §18 | APPROVED (G1-D1) | authorization and acceptance exist; D1 economics: implementation phase | Snapshot: Offer version, authorization, acceptance; cart commitment | — |
+| A10 | Promotional compensation: the Seller sets the commission `C` (fixed, or a percentage of a basis amount stated by the Offer version) and funds it out of the wholesale acquisition price `W`; the amount is fixed by the Offer version and never changes with wholesale terms; `C ≤ W` at commitment; Seller net `W − C`; Promotion Authorization and Promoter acceptance govern; no Promoter pricing | §15–§16.3, §17.3, §18 | APPROVED (G1-D1, G1-M) / OPEN (percentage basis) | authorization and acceptance exist; D1 economics: 1.46B | Snapshot: Offer version, authorization, acceptance; cart commitment lot | D18 |
 | A11 | Returns, defects, recalls, and supplier remedies; Monacado bears the Buyer remedy, and recovery from the Seller requires a stated contractual ground | §17.1 (pillar 3), §22, §25.1 | OPEN / LEGAL | T3c (recovery events) | Recovery journal cites the clause | D4, D8 |
 | A12 | Chargeback recovery and indemnity, if any, as separate contractual events; never automatic | §25.1 | OPEN / LEGAL | T3c | — | D4, D9 |
 | A13 | Monacado Chargeback Fee, if retained | §25.2, §26 | LEGAL | exists (assessment, TEST) | Fee policy version | D9 |
@@ -68,6 +69,7 @@ Responsible party: Monacado (buyer) and Seller (supplier).
 | A18 | Underwriting, commerce approval, restrictions, suspension, termination, and their effect on payables (held, never erased) | §5, §8, §31 | APPROVED (rules) / LEGAL | 1.46B, T2b | Restriction records | D10 |
 | A19 | Wholesale terms: Monacado may change the platform-default formula or a Seller-specific wholesale agreement **prospectively**; changes apply only to new cart commitments; an existing commitment keeps its terms | §20.4 | APPROVED (G1-C) / LEGAL (notice period) | Cart commitment subphase (platform default); Seller-specific agreements later | Commitment freezes agreement and policy version | D13 |
 | A20 | Wholesale / commission conflict (`C > W`): the Listing becomes unavailable for new carts, not removed; the Seller is told why and what revision is needed; only the Seller revises commission | §20.4 | APPROVED (G1-C) | Cart commitment subphase | Notice record; distinct reason code | — |
+| A21 | Seller must be US-based and ship only from authorized US origins; USD only | §8.1 | APPROVED (G1-M) | Market / risk phase | Participant country; origin on Product version | D19 |
 
 ## B. Promoter Agreement
 
@@ -77,7 +79,7 @@ Responsible party: Monacado and Promoter.
 | --- | --- | --- | --- | --- | --- | --- |
 | B1 | Promoter is an independent marketer, not an employee, agent of the Buyer, or seller of record | §17, §18 | LEGAL | — | — | Worker-classification review |
 | B2 | Promotion requires Seller Promotion Authorization `APPROVED` and acceptance of the exact Offer package | §16–§16.3, §19 | APPROVED | exists | Snapshot: authorization and acceptance ids | — |
-| B3 | Compensation is exactly the Seller-authorized commission `C`, computed on `W`, never on retail; no retail spread | §17.3, §18 | APPROVED (G1-D1) | D1 implementation (today's code still computes a spread) | Snapshot identity Seller + Promoter + Monacado = `F` | D13 |
+| B3 | Compensation is exactly the Seller-authorized commission `C`, on the basis explicitly agreed in the Offer, never on Monacado's retail price; no retail spread | §17.3, §18 | APPROVED (G1-D1, G1-M) | 1.46B (today's code still computes a spread) | Snapshot identity Seller + Promoter + Monacado = `F` | D18 |
 | B4 | Monacado final-price adjustments never change Promoter compensation | §15, §17.3 | APPROVED | 1.46B+ | Snapshot Seller-defined vs final | D3 |
 | B4a | **The Promoter has no pricing authority**: it may not set, change, or propose a binding price, create an unauthorized discount, alter wholesale or commission, create a spread, or override Monacado's price; it may present and market the Product | §15 | APPROVED (G1-D1) | D1 implementation (remove Promoter price fields and route) | No writable Promoter price field | — |
 | B5 | Commission payment terms, holds, reserves, restrictions — by reference to Agreement E | §31.3–§31.5 | APPROVED (structure) | T2b, T3a | — | D5 |
@@ -86,7 +88,8 @@ Responsible party: Monacado and Promoter.
 | B8 | Commission treatment on refunds, returns, and chargebacks: not erased automatically; any reduction on a stated ground | §22, §25.1 | OPEN | T3c | Recovery journal | D4 |
 | B9 | Self-promotion and common-principal prohibition | §14 | APPROVED | exists (partial) | Authorization refusal | Principal linkage (§34) |
 | B10 | Tax reporting (payee documentation, information returns) and termination consequences | §31.4 | LEGAL / EXTERNAL | T3a | Payee record | Agreement F |
-| B11 | A wholesale change never changes the commission agreement; a percentage commission's amount follows `W` per commitment; the Promoter is told when Seller action is required to restore availability | §20.4 | APPROVED (G1-C) / OPEN (notice of amount changes) | Cart commitment subphase | Promoter-facing status | D13 |
+| B11 | A wholesale change never changes the commission — neither its agreement nor its amount; only the Seller revises it through a new Offer version with notice and acceptance; the Promoter is told when Seller action is required to restore availability | §18, §19, §20.4 | APPROVED (G1-C, G1-M) | CART-1 | Promoter-facing status | — |
+| B12 | Promoter must be US-based; no cross-border activity | §8.1 | APPROVED (G1-M) | Market / risk phase | Participant country | — |
 
 ## C. Buyer Terms of Sale
 
@@ -104,9 +107,12 @@ Responsible party: Monacado (seller of record) and Buyer.
 | C8 | Product warranties and remedies offered by Monacado | §17.1 (pillar 3) | LEGAL | — | — | Consumer-law review |
 | C9 | Disputes and complaints process; Monacado responds to card disputes | §23 | APPROVED | exists (TEST) | Dispute ledger | — |
 | C10 | Digital product licensing | §31 | LEGAL | Digital delivery (open) | Entitlement records | A16 |
-| C11 | Cart terms: a cart lasts exactly 60 minutes from creation and is never extended by activity; prices are held for items in an unexpired cart and for a checkout begun before expiry within its payment window; tax and destination-dependent shipping are determined at checkout | §20.2–§20.6 | APPROVED (G1-C) / LEGAL (disclosure wording) | Cart commitment subphase | Cart and commitment records | D16 |
-| C12 | A payment completed outside an authorized checkout commitment does not form a sale; the Buyer is refunded or the case reviewed | §20.5 | APPROVED (G1-C) / OPEN (default handling) | Cart commitment subphase | Late-payment exception record | D16 |
+| C11 | Cart terms: a cart lasts exactly 60 minutes from creation and is never extended by activity; it may hold many Products, Sellers, and quantities; prices are held for units in an unexpired cart and for a checkout begun before expiry within its 30-minute payment window; tax and destination-dependent shipping are determined at checkout | §20.2–§20.8 | APPROVED (G1-C, G1-M) / LEGAL (disclosure wording) | CART-1 | Cart and commitment-lot records | — |
+| C12 | A payment completed outside an authorized checkout commitment does not form a sale; the Buyer is refunded automatically | §20.5 | APPROVED (G1-C, G1-M) | CART-1 | Payment exception and refund records | — |
 | C13 | Unavailable items are shown as "Unavailable" without confidential wholesale or commission details | §20.4, §20.7 | APPROVED (G1-C) | 1.46B / Cart commitment subphase | Public reason allowlist | — |
+| C14 | One checkout ships to exactly one Buyer-designated destination; several Sellers may ship separately to it; a Buyer needing several destinations checks out separately | §20.9 | APPROVED (G1-M) | CART-1 | Order destination snapshot | — |
+| C15 | Sales are to US Buyers only, in USD only, to authorized US destinations; territories and military addresses only as policy states | §8.1 | APPROVED (G1-M) / LEGAL (wording) | Market / risk phase | Market Eligibility Policy version on the decision | D19 |
+| C16 | Network and risk evidence (IP address, network signals, any disclosed secondary probe) is collected for fraud prevention and eligibility; a refusal may follow when required evidence is unavailable | §8.2–§8.4 | APPROVED (G1-M) / LEGAL (privacy notice) | Market / risk phase | Risk decision record | D20, D21 |
 
 ## D. Seller Fulfillment and Shipping Terms
 
@@ -122,6 +128,8 @@ Responsible party: Monacado (seller of record) and Buyer.
 | D-8 | Loss, damage, delay, and carrier claims allocation | §17.1 (pillar 3), §20.1 | LEGAL | SHIP | Claim records | D4 |
 | D-9 | Returns and reverse logistics; return-to-Seller and its credit, if any | §22 | OPEN / LEGAL | SHIP, T3c | — | D4, D8 |
 | D-10 | Fulfillment service standards (handling time, cancellation) | §17.1 (pillar 4) | LEGAL / ops | — | — | — |
+| D-11 | Multi-origin shipments to one destination; shipment grouping; no assumption of one shipment per unit | §20.1, §20.9 | APPROVED (G1-M) | CART-1 (grouping), SHIP | Shipment group on Order line | — |
+| D-12 | How the Seller-defined charge applies across units and lines of one shipment | §20.1 | OPEN | CART-1 / SHIP | Shipping charge record | D22 |
 
 ## E. Participant Payment and Reserve Terms
 
@@ -153,6 +161,8 @@ Responsible party: Monacado (seller of record) and Buyer.
 | F7 | Retention and deletion obligations | §32 | LEGAL | — | — | Privacy review |
 | F8 | Applicable information reporting (forms and thresholds) | §32 | EXTERNAL | T3a | Filing evidence | Tax adviser |
 | F9 | Supersede the "never persist legal name, address, tax ID, bank data" rule of `PAYMENT_PROVIDER_ONBOARDING_AND_ACTIVATION.md` §5 for payee records, with replacement controls | §31.7 | APPROVED (supersession) | T3a | — | F6, F7 |
+| F10 | Network-origin and risk evidence: what is collected, why, who may access it, how long it is kept; disclosure of any secondary probe; no undisclosed fingerprinting | §8.2–§8.4 | APPROVED (rule) / LEGAL / OPEN (periods) | Market / risk phase | Access audit; retention jobs | D21; privacy review |
+| F11 | Market eligibility evidence for participants (residence, business location) | §8.1, §8.2 | APPROVED (rule) / EXTERNAL (verification) | Market / risk phase, 1.46B (decision of record) | Participant eligibility record | D10 |
 
 ## G. Banking, Processor, and Regulatory Review Materials
 
@@ -179,4 +189,6 @@ documents, not an assertion.
 Every G1 decision maps to at least one requirement: pricing (A2–A4, B3–B4a, C2),
 title (A5–A6, C4), risk (A11–A13, B8, C8), care (C6, D-10), shipping (A9,
 D-1–D-9), tax (A15, F2, F8, G6), payables and settlement (A14, B5, E1–E12),
-identity and privacy (F1–F9), external review (G1–G10).
+identity and privacy (F1–F11), external review (G1–G10). G1-C and G1-M:
+cart and checkout (A19–A20, B11, C11–C14, D-11–D-12), market eligibility
+(A21, B12, C15, F11), network risk and privacy (C16, F10).

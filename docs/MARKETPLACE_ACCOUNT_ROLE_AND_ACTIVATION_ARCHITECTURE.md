@@ -1,5 +1,9 @@
 # Marketplace Account, Role, Activation, and Review Authority Architecture (Phase 0M.1)
 
+> **G1-M (2026-11-05).** Seller and Promoter activation requires US-based
+> eligibility; no cross-border participant activity (Contract §8.1). Activation
+> may also be governed by an action-specific Risk Policy (§8.3). Not implemented.
+
 > **Authority status (Documentation Governance 2B).** Remains **governing
 > detail** for accounts, participants, roles, activation, and review authority
 > ([`DOCUMENT_AUTHORITY.md`](DOCUMENT_AUTHORITY.md) §3). Where it conflicts with

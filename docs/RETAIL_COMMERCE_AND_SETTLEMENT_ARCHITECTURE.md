@@ -13,14 +13,16 @@
 > this document refers to them and does not restate them as a second authority.
 >
 > **Installed:** Governance G1, against local `8a7ccf4` (Production `affd0fb`);
-> amended by G1-D1 (Promoter pricing authority), against local `48019a2`.
+> amended by G1-D1 (Promoter pricing authority), against local `48019a2`; by
+> G1-C (cart commitment), against `056b8b4`; and by G1-M (multi-item commerce,
+> one destination, commission basis, US / USD market), against `02fb8d0`.
 > Documentation only: no code, schema, migration, or Production change.
 
 This document states **architecture and rules**. It does not claim that any of
 it is built; [`G1_IMPLEMENTATION_TRACEABILITY.md`](G1_IMPLEMENTATION_TRACEABILITY.md)
 records what exists. It asserts **no** legal, regulatory, licensing, banking,
 card-network, processor, tax, or accounting approval (Contract §32). Open
-decisions are cited as **D1–D11** (Contract Appendix) and are never resolved
+decisions are cited by their Contract Appendix numbers and are never resolved
 here.
 
 ---
@@ -90,11 +92,11 @@ refused. That threshold is derived from the policy, never a constant.
 | --- | --- | --- |
 | Wholesale acquisition `W` | `P − retained(P)` | `P − retained(P)`, `P` from the governing Offer version |
 | Seller net | `W` | `W − C` |
-| Promoter compensation | — | `C` (percentage of `W`, or fixed ≤ `W`) |
+| Promoter compensation | — | `C`: fixed, or a percentage of a basis amount stated by the Offer version (D18); fixed per Offer version; `≤ W` at commitment |
 | Monacado spread | `F − W` | `F − W` |
 | Identity | Seller + Monacado = `F` | Seller + Promoter + Monacado = `F` |
 
-Worked example — promoted, `P` $100.00, commission 10% of `W`:
+Worked example — promoted, `P` $100.00, commission 10% on a basis equal to `W` under the terms in force when the Offer version was authored ($91.50, so `C` = $9.15; the D18 recommendation — until ruled only fixed commissions are computed):
 
 | | `F` = $100.00 | `F` = $95.00 | `F` = $105.00 |
 | --- | --- | --- | --- |
@@ -107,25 +109,34 @@ The commission is inside `W`; nothing is charged twice, Monacado's retention is
 taken once, and promotion never reduces Monacado's spread. The pre-G1-D1
 Promoter retail-spread model (`(A − W) + C`) is superseded.
 
-### 2.4 When the economics are fixed (Contract §20.2–§20.7, G1-C)
+### 2.4 When the economics are fixed (Contract §20.2–§20.9, G1-C, G1-M)
 
-Price, wholesale, and commission are fixed **per cart item commitment** when
-Monacado accepts an item into a cart — not per Offer version, and not at
-payment:
+Price and wholesale are fixed **per cart commitment lot** when Monacado accepts
+units into a cart — not per Offer version, and not at payment. The commission is
+fixed by the Offer version itself (G1-M):
 
 - `P` comes from the exact Offer version (promoted) or the Seller's price
   (seller-direct) in force at that instant; `W` from the wholesale agreement in
-  force (Seller-specific, else platform default); `C` from the accepted
-  commission terms applied to that `W`.
+  force (Seller-specific, else platform default); `C` from the accepted Offer
+  version, independent of `W` (Contract §18). A wholesale change never changes
+  `C`.
+- **Quantities are lots.** Units added later are a new lot at the terms then in
+  force; earlier units are never repriced; removals are recorded reductions.
+- **Many lines, one payment.** A checkout may combine Products, Sellers,
+  Promoters, and seller-direct and promoted items; each Order line carries its
+  own economics and obligations, and the identity holds per line. One payment
+  completes all lines atomically.
 - The commitment is immutable; the cart lives exactly 60 minutes; checkout and
   the transaction snapshot consume the frozen amounts and never recompute them
   from newer terms.
 - A prospective wholesale change affects only later commitments. If it makes
-  `C > W` (possible only for a fixed commission, or if `W` would be negative),
-  the Listing is unavailable for new carts until the Seller revises the
-  commission; existing commitments stand.
+  `C > W` (for any commission method, since `C` no longer follows `W`; or if `W`
+  would be negative), the Listing is unavailable for new carts until the Seller
+  issues a new Offer version and every other condition passes; existing lots
+  stand.
 - Sales tax and destination-dependent shipping are never frozen at the cart;
-  they are bound at the checkout commitment.
+  they are bound at the checkout commitment, attributed per Order line, from the
+  checkout's **one** shipping destination.
 
 The ledger (§7) posts from the snapshot, which carries the commitment's frozen
 amounts, so ledger, snapshot, and cart agree by construction.
@@ -192,6 +203,18 @@ shipping tax. Monacado keeps a positive difference between the Buyer charge and
 its fulfillment obligation and bears a negative one. Changes after the Order
 are adjustment records, never edits.
 
+### 5.4 One destination, many origins (Contract §20.1, §20.9, G1-M)
+
+- A checkout has exactly one physical destination; a line can never carry its
+  own. Digital lines need none but remain US-Buyer-only (Contract §8.1).
+- Physical lines are grouped into **shipment groups** by Seller and origin;
+  each group carries its origin, package facts, fulfillment responsibility, and
+  costs. A multi-quantity line is not assumed to be one shipment per unit.
+- Shipping records (§5.3) are kept per shipment group and attributed to lines
+  for tax and accounting. How a Seller-defined charge applies across units and
+  lines of one group is D22.
+- Origins and destinations must be authorized US locations (Contract §8.1).
+
 ---
 
 ## 6. Sales tax (Contract §21–§21.2)
@@ -207,6 +230,9 @@ are adjustment records, never edits.
   follows the filing calendar, and its funding is reconciled independently.
 - Shipping taxability follows the jurisdiction; the actual Buyer shipping charge
   is the relevant amount.
+- **Per-line tax (G1-M).** Tax is calculated at checkout on the actual taxable
+  lines and shipping, from the one destination, and attributed per Order line;
+  it is never frozen at Add to Cart. Every tax amount is USD (Contract §8.1).
 - Wholesale purchases are distinct transactions. Resale certificates or
   equivalent documentation are kept where appropriate, including interstate,
   drop-ship, and digital cases. No universal exemption is assumed.
@@ -472,9 +498,12 @@ described as a settled or disbursed transaction (Contract §32).
 
 ## 14. What this document does not decide
 
-D2–D16 (Contract Appendix; D1 is resolved by G1-D1 and D12 by G1-C): the seller-direct
-price locus; final-price adjustment governance; recovery grounds; Promoter notice of
-wholesale changes (D13); and the cart-specific decisions D14–D16;
+The open decisions of the Contract Appendix (D1 is resolved by G1-D1, D12 by
+G1-C, and D13, D14, D16 by G1-M): the seller-direct price locus; final-price
+adjustment governance; recovery grounds; capsule availability (D15); the TEST
+sale ordering (D17); the percentage-commission basis (D18); territories and
+military addresses (D19); Risk Policy content (D20); risk-evidence retention and
+vendor (D21); the multi-unit shipping charge basis (D22);
 Settlement Policy values; the Model A reimbursement basis; the bona fide sale
 instant; Buyer return-policy authority; the Chargeback Fee under pillar 3; the
 underwriting process; and the removal path for Connect tables.

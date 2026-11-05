@@ -1,5 +1,9 @@
 # Versioned Commercial Policy and Activation Risk (Phase 0M.R1)
 
+> **G1-M (2026-11-05).** The commission no longer follows `W`: it is fixed per
+> Offer version (Contract §18). Market Eligibility and action-specific Risk
+> Policies join the versioned policies (Contract §8.1, §8.3, §28).
+
 > **Governance G1.** Holds, reserves, holdbacks, and payout-method eligibility
 > are now governed by Contract §31.3–§31.5 as versioned Settlement Policy, not
 > deferred to 0M.R2; payment readiness as a risk input is superseded (Contract

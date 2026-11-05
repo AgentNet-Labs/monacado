@@ -9,7 +9,10 @@ disbursement (owner product decision of 2026-11-04), against local `8a7ccf4`
 with Production at `affd0fb`; Governance G1-D1 — final Promoter pricing
 authority (owner ruling of 2026-11-05), against local `48019a2`; and Governance
 G1-C — cart lifetime and commercial commitment, resolving D12 (owner ruling of
-2026-11-05), against local `056b8b4`. Rulings and the sections they amend are
+2026-11-05), against local `056b8b4`; and Governance G1-M — consolidated
+multi-item commerce, geographic and currency eligibility, network-origin risk,
+and commercial authority, resolving D13, D14, and D16 (owner ruling of
+2026-11-05), against local `02fb8d0`. Rulings and the sections they amend are
 listed in the Appendix.
 **Companion:** [`DOCUMENT_AUTHORITY.md`](DOCUMENT_AUTHORITY.md) classifies every
 other document under this Contract.
@@ -239,6 +242,103 @@ MarketplaceParticipant — the only identity one participant sees of another.
 - Future **administrative termination** requires a separate, explicit design.
 - Reconsideration and reversal of any restriction or suspension must remain
   **governed and auditable**.
+
+#### §8.1 Authorized markets and currency (G1-M)
+
+- **The initial authorized market is the United States.** At launch only
+  US-based Sellers, US-based Promoters, US Buyer transactions, authorized US
+  shipping origins, and authorized US shipping destinations are permitted. There
+  are **no international retail sales and no cross-border participant
+  activity.**
+- **Digital Products remain subject to US Buyer eligibility** even when no
+  shipping address is needed.
+- **US territories, possessions, and military addresses (APO / FPO / DPO) are
+  not implicitly authorized.** Each requires explicit policy treatment (D19);
+  until ruled, none is authorized.
+- **USD is the only authorized currency.** Every retail price, wholesale amount,
+  commission, shipping charge, tax, Order, settlement obligation, and
+  disbursement is in USD. **No currency conversion is authorized.**
+- Currency is always **explicit**: an ISO 4217 code with integer minor units on
+  every monetary record. Code must not assume that every future transaction is
+  USD; USD-only is enforced as policy, not as an implicit default.
+- Eligibility is governed by a versioned, database-backed **Market Eligibility
+  Policy** that names the permitted countries, participant types, shipping
+  origins, destinations, and currencies (§28). No value is compiled into code
+  as the authority.
+- **Expansion** to another market or currency requires an explicit owner ruling
+  and documented readiness in legal and regulatory compliance, tax, payment
+  processing, participant identity and underwriting, shipping and fulfillment,
+  customer care, fraud prevention, financial settlement, and, where needed,
+  foreign-exchange operations. **A provider's support for a country or currency
+  never by itself authorizes it.** No international capability is built now.
+- Geographic eligibility is evaluated so that **no unauthorized international
+  transaction can reach a successful checkout** (§20.5).
+
+#### §8.2 Network-origin evidence (G1-M)
+
+- Monacado captures and evaluates the **public client IP address visible to its
+  trusted application infrastructure**, using trusted-proxy and forwarded-header
+  configuration. **An arbitrary client-supplied IP header is never trusted.** The
+  observation and its source are preserved as evidence.
+- **IP geolocation** (provider-neutral) assesses the likely country of network
+  origin, interpreted with its confidence and provenance. **A US-geolocated IP
+  does not prove that a person is in the United States**, and an IP address is
+  never the tax jurisdiction (§21).
+- Available indicators of **commercial VPNs, public and residential proxies,
+  Tor exit nodes, hosting / datacenter networks, and other anonymizing
+  services** are evaluated, preserving signal type, source, confidence, and
+  observation time.
+- Where network-origin evidence is obscured or insufficient, Monacado may
+  require **supplementary network-origin verification**, such as a
+  browser-supported UDP / STUN technique or another technically appropriate
+  method. A probe is **disclosed**, uses only authorized browser capabilities,
+  never circumvents browser privacy protections, and is never undisclosed device
+  fingerprinting. **A probe result never conclusively establishes physical
+  location.**
+- **A failed or unavailable secondary probe is a suspect risk signal** —
+  timeout, network blocking, client refusal, unsupported functionality,
+  technical failure, or inconsistent results, each distinguished where it can be
+  determined reliably. It may raise assessed risk and lead to verification,
+  review, or denial. It is **not** proof of fraud or of foreign location.
+  **Monacado is not obliged to authorize a sensitive action when evidence its
+  policy requires cannot be obtained.** No rule treats unavailable probe evidence
+  as automatically neutral.
+- Network evidence is evaluated **together with** billing country, shipping
+  destination, participant residence or business eligibility, identity
+  verification, payment-risk information, account history, and other compliance
+  evidence. **A US-issued card alone does not establish US eligibility.**
+
+#### §8.3 Action-specific Risk Policies (G1-M)
+
+- Risk decisions are made by **deterministic, versioned Risk Policies** (§28)
+  for the specific requested action. The outcomes are **`ALLOW`, `VERIFY`,
+  `REVIEW`, and `DENY`**.
+- Policies may differ by action: browsing, account registration, cart creation,
+  Add to Cart, checkout, Seller activation, Promoter activation, sensitive
+  profile changes, mailing-address changes, and financial disbursement
+  operations. **The same signal may suffice for browsing and not for checkout or
+  activation.** A secondary probe is not a prerequisite for browsing unless the
+  governing policy says so.
+- **Cart interaction.** Commercial terms are frozen at Add to Cart (§20.3).
+  Network-risk eligibility may be re-evaluated at checkout; a later refusal may
+  prevent checkout but **never changes the frozen wholesale amount, Seller
+  compensation, Promoter commission, or Monacado margin**, and never changes the
+  cart's expiration (§20.2).
+- Confidential fraud rules and private commercial information are **never
+  disclosed to Buyers**; refusals are neutral in public and specific in the
+  record (§20.7).
+
+#### §8.4 Risk evidence, privacy, and retention (G1-M)
+
+Every material risk decision preserves, as applicable: the requested action;
+the observed public IP and its trusted source; the geolocation result; the
+anonymizer signals; the secondary probe outcome; the intelligence provider and
+version; observation timestamps; confidence and reason codes; the effective
+Risk Policy version; the decision; and the required verification or review
+outcome. Personal and network data are protected by least-privilege access,
+governed retention, privacy disclosure, and appropriate security controls.
+**Sensitive evidence is not retained indefinitely**; retention periods are
+governed policy (D21). No risk vendor is selected by this Contract.
 
 ---
 
@@ -566,6 +666,7 @@ No Promoter price-proposal mechanism exists or is to be built.
   Order**. It never rewrites the Seller-defined price, never changes a source
   version, and **never changes Seller or Promoter compensation** (§17.3).
 - Monacado never automatically changes a Seller-defined price.
+- **No autonomous retail repricing engine is authorized** (G1-M).
 
 Still open (§34, Appendix): **D2** — the seller-direct price locus; **D3** — who
 may make a final-price adjustment, within what limits, and with what
@@ -776,7 +877,9 @@ disbursement). Contractual requirements:
 
 Each pillar must be **independently demonstrable** to Sellers, Promoters,
 Buyers, acquiring banks, card networks and payment processors, regulators, and
-auditors, from contracts and transaction records (§17.6).
+auditors, from contracts, application controls, transaction records, and audit
+evidence (§17.6). **Retailer status is never represented as established by a
+contractual label alone** (G1-M).
 
 #### §17.2 Wholesale acquisition
 
@@ -821,7 +924,8 @@ spread exists.
 - Let `P` be the Seller-defined applicable price, `W = P − retained(P)` the
   governed wholesale acquisition price under the wholesale agreement frozen on
   the cart item commitment (§17.2, §20.4), `C` the Seller-authorized
-  commission computed from `W` under the Offer's commission method (§18), and
+  commission fixed by the governing Offer version under its commission method
+  (§18; never by the wholesale agreement, §20.4), and
   `F` Monacado's final retail price (`F = P` unless a Monacado act sets
   otherwise, §15):
 
@@ -894,10 +998,16 @@ as historical provenance (Appendix).
 
 - **Promoter compensation is the Seller-authorized commission `C`** and nothing
   else (§17.3).
-- **Commission is calculated on the wholesale acquisition price `W`**, never on
-  retail, by the Offer's commission method (percentage of `W`, or a fixed
-  amount).
-- A **fixed commission cannot exceed `W`**; a percentage cannot exceed 100%.
+- **The commission uses the compensation basis explicitly agreed in the Seller's
+  Offer** (G1-M): a fixed amount, or a percentage of a basis amount stated by the
+  governing Offer version. **The commission amount of an Offer version is
+  determined by that Offer version alone.** It is never computed on Monacado's
+  final retail price, and **it never fluctuates because Monacado changes a
+  wholesale formula or agreement** (§20.4). This supersedes the G1-D1 reading
+  that a percentage applies to the `W` of each sale. Which basis amount a
+  percentage applies to is open (D18).
+- A **commission cannot exceed `W`** at commitment (§20.4); a percentage cannot
+  exceed 100%.
 - **Promoters have no pricing authority** (§15). There is no Promoter price,
   spread, margin rate, or minimum viable promoted price.
 - There is **no general MAP, minimum resale price, or suggested-price
@@ -909,9 +1019,10 @@ as historical provenance (Appendix).
 
 - **Seller-defined price and commission changes are material** (G1-D1). A
   change to Monacado's wholesale agreement is **not** an Offer change and
-  requires no Promoter reacceptance; it applies only to new cart commitments and
-  can make a Listing unavailable (§20.4). Notice to Promoters of such a change
-  is open (D13).
+  requires no Promoter reacceptance and never changes the commission (§18); it
+  applies only to new cart commitments and can make a Listing unavailable
+  (§20.4). Only the Seller initiates a commission change, through a new Offer
+  version with the required notice and acceptance (D13 resolved by G1-M).
 - A material change to Offer economics **invalidates prior Promoter acceptance.**
 - The affected promoted Listing **stops selling until explicit reacceptance.**
   Acknowledgement alone never reactivates it.
@@ -945,6 +1056,11 @@ as historical provenance (Appendix).
   checkout consumes those frozen terms and re-verifies only non-commercial
   requirements (§20.5). An Order and its transaction snapshot reference the cart
   item commitments that governed them (G1-C).
+- **One checkout may hold many items** — multiple Products, Sellers, Promoters,
+  and quantities, seller-direct and promoted together — paid by **one Buyer
+  payment** (§20.8, G1-M).
+- **One checkout has exactly one Buyer-designated physical shipping
+  destination** (§20.9, G1-M).
 
 #### §20.1 Shipping and fulfillment
 
@@ -985,6 +1101,13 @@ as historical provenance (Appendix).
   the Order.** A later change is an auditable adjustment, never a rewrite.
 - The reimbursement amount owed under Model A (whether it equals the
   Seller-defined charge) is set by the fulfillment terms and is open (D6, §34).
+- **Multi-origin shipping (G1-M).** Several Sellers may ship from different
+  authorized US origins to the checkout's single destination (§20.9). The
+  shipping model supports shipment grouping, origin-specific costs, package
+  dimensions and weight, and fulfillment responsibility per shipment. **A
+  multi-quantity cart is never assumed to need one shipment per unit.** How a
+  Seller-defined charge applies across units and lines of one shipment is open
+  (D22).
 
 #### §20.2 Cart lifetime (G1-C)
 
@@ -1036,7 +1159,23 @@ where applicable (§20.6); its authoritative creation time and the parent cart's
 expiration; and the economics model version and provenance.
 
 **A commitment is immutable.** Any item-level commercial revision is a new
-commitment that supersedes the old one; historical economics are never mutated.
+commitment; historical economics are never mutated.
+
+**Quantities and commitment lots (G1-M; resolves D14).** Every unit in a cart is
+covered by authoritative commitment evidence. A cart line may hold several
+**commitment lots**, each with its own quantity and frozen economic basis:
+
+- adding units creates a new lot evaluated under the commercial terms in force
+  when those units are added; **units already committed are never repriced**;
+- removing units never deletes or rewrites a lot: a removal is a recorded act
+  that reduces the units eligible for purchase, applied by a deterministic
+  allocation rule defined in the implementation design;
+- a lot's commercial terms are unchanged while it remains valid by any later
+  change to the wholesale policy, a Seller-specific wholesale agreement, the
+  Seller's Offer, the Promoter commission, or Promotion Authorization
+  commercial terms. New additions use newly effective terms;
+- every lot expires with its parent cart unless a valid bounded checkout
+  commitment already binds it (§20.5).
 
 #### §20.4 Wholesale agreements and commission independence (G1-C; resolves D12)
 
@@ -1054,10 +1193,12 @@ commitment that supersedes the old one; historical economics are never mutated.
   its method, rate, or fixed amount. Only the Seller initiates a revision of its
   commission terms, through the governed Offer revision process with the
   required notice and acceptance (§16, §19).
-- A percentage commission's **amount** is computed from the `W` of each
-  commitment, so it follows the wholesale terms in force; its **rate** is the
-  agreement and does not change. Whether a Promoter must be notified when a
-  wholesale change alters that amount is open (D13).
+- **The commission does not follow the wholesale terms** (G1-M). Its amount is
+  fixed by the governing Offer version (§18), so a wholesale change alters
+  neither a fixed nor a percentage commission. This supersedes the G1-C rule
+  that a percentage commission's amount follows each commitment's `W`, and
+  makes D13 moot. A wholesale change never requires invalidating an unexpired
+  cart commitment.
 - **Wholesale / commission conflict.** If, under the wholesale terms that would
   govern a new commitment, the current commission exceeds the wholesale
   acquisition amount (`C > W`) — or the wholesale amount would be negative
@@ -1075,8 +1216,12 @@ commitment that supersedes the old one; historical economics are never mutated.
   - the Buyer never sees wholesale or commission details;
   - other independently eligible Products and Listings are unaffected.
 
-  Purchasing eligibility returns only when every required authorization,
-  notice, acceptance, commerce, and risk condition passes again.
+  The Seller resolves the conflict only through a new governed Offer version,
+  with the required notice and acceptance (§19); eligibility is then
+  re-evaluated. Purchasing eligibility returns only when every required
+  authorization, notice, acceptance, commerce, compliance, and risk condition
+  passes again — **a resolved conflict never restores eligibility that an
+  unrelated restriction still blocks.**
 
 #### §20.5 Checkout boundary (G1-C)
 
@@ -1095,10 +1240,20 @@ commitment that supersedes the old one; historical economics are never mutated.
   expiration but inside that authorized window, the frozen terms govern the
   sale. **An expired cart never starts a new checkout**, and there is no other
   grace period.
+- **The payment window is 30 minutes** (G1-M; resolves D16), set as the payment
+  session's provider expiry and recorded on the checkout commitment, subject to
+  the provider's actual limits. A session is never renewed.
 - **A payment that succeeds outside an authorized checkout commitment never
-  silently completes a sale.** It is recorded as an exception and resolved
-  through a governed path (refund or explicit review); it never creates `PAID`
-  under expired authority.
+  silently completes a sale** — after the payment window, or against a
+  cancelled or failed Order. It becomes a **durable payment exception** and
+  triggers **controlled automatic refund processing** (G1-M; resolves D16). It
+  never creates `PAID`. Webhook processing is idempotent; the provider is not
+  left retrying indefinitely; **a refund failure remains visible and
+  recoverable** until resolved.
+- **Payment completion is atomic across the checkout** (§20.8): it establishes
+  every Order line's financial records together, or none. There is no partially
+  recorded paid Order and no orphaned participant obligation. Idempotency and
+  replay protection hold per checkout and per line.
 - The Order and its immutable transaction economic snapshot reference the
   governing cart item commitments, and the snapshot's amounts are those
   commitments' frozen amounts (§17.4).
@@ -1116,6 +1271,10 @@ commitment that supersedes the old one; historical economics are never mutated.
   the checkout commitment.
 - A destination-dependent change at checkout never alters the frozen product
   economics (price, wholesale, commission).
+- **Shipping and sales tax are attributed per Order line** (G1-M), and tax is
+  calculated on the actual taxable transaction, destination, and rules. Collected
+  tax is a liability, never Seller or Promoter proceeds, and is separate from
+  wholesale, shipping reimbursement, commission, and reserves (§21.1).
 
 #### §20.7 Commercial versus non-commercial restrictions (G1-C)
 
@@ -1129,6 +1288,35 @@ commitment that supersedes the old one; historical economics are never mutated.
   reasons — never collapsed into one generic "unavailable" that loses the
   evidence of why purchase was blocked. Public presentation may show one
   neutral word; the records do not.
+
+#### §20.8 Multi-item cart and multi-line Orders (G1-M)
+
+- **From initial launch** a cart and a checkout support multiple Products,
+  multiple Sellers, multiple Promoters, multiple quantities, and seller-direct
+  and promoted items together, in **one combined Buyer checkout** and **one
+  payment**. The one-item, quantity-one restriction recommended under D14 is
+  **rejected**; multi-item capability is not a later enhancement.
+- An Order may have **many lines**. Each line preserves its Seller, Product,
+  Listing, Promoter (if any), quantity, frozen retail price, wholesale
+  acquisition amount, commission, Seller net proceeds, shipping and tax
+  attribution, governing commercial versions, and the cart commitment lots it
+  consumes (§20.3).
+- **Commercial commitments and financial obligations are line-level and
+  independent.** Each line's Seller and Promoter obligations arise from that
+  line alone; the identity of §17.3 holds per line.
+
+#### §20.9 One shipping destination per checkout (G1-M)
+
+- A checkout has **exactly one Buyer-designated physical shipping
+  destination.** Multiple Sellers, origins, and fulfillment shipments are
+  permitted; every physical shipment goes to that destination.
+- **No Product, Order line, Seller, or Promoter may assign another destination**
+  within the checkout. A Buyer who needs several destinations completes separate
+  checkouts.
+- Digital Products may be in the same checkout without a physical shipment;
+  they remain subject to US Buyer eligibility (§8.1).
+- Any earlier reading permitting several destinations in one checkout is
+  superseded.
 
 ### §21 Tax
 
@@ -1399,6 +1587,9 @@ Each allocation **preserves**:
 - Versions **1.1.0 and 1.2.0 are intermediate drafts.**
 - The next intended **active** version is a **reconciled 1.3.0 or later.**
 - An older version is **never activated merely to preserve sequence.**
+- The **Market Eligibility Policy** (§8.1) and the action-specific **Risk
+  Policies** (§8.3) are versioned, database-backed policies under the same
+  discipline (G1-M).
 
 ### §29 Email transport
 
@@ -1637,6 +1828,12 @@ names still binds.
 | **Checkout window and late payment (G1-C).** The Stripe session sets no `expires_at`; a success for a `CANCELLED` or `PAYMENT_FAILED` Order is answered 409 indefinitely with no exception record or refund | §20.5 |
 | **Seller-specific wholesale agreements and conflict handling (G1-C).** Only a platform-wide Commercial Policy exists; no `C > W` availability state, Seller notice, or Promoter "Seller action required" status | §20.4 |
 | **Shipping charge at checkout (G1-C).** Checkout hard-codes shipping to 0 and does not read the Seller's FREE / FIXED policy | §20.1, §20.6 |
+| **Multi-line Orders and commitment lots (G1-M).** The Order, snapshot, purchase evidence, buyer snapshot, tax evidence and transaction, refund, and tax reversal are each unique per Order and bind one Listing; Proceeds obligations are unique per snapshot and party; the Stripe session and tax calculation send one `quantity: 1` line; refunds are full-only (`PARTIAL_LINE_REFUND_NOT_SUPPORTED`); disputes bind one snapshot | §20.3, §20.5, §20.8 |
+| **US-only / USD-only enforcement (G1-M).** Currency is explicit and allow-listed to USD, but the Stripe Checkout shipping allow-list defaults to `US, CA, GB, IE, AU, NZ` (env-overridable); no participant, Product, or shipping-origin country exists; no Market Eligibility Policy; no territory or military-address treatment; `"USD"` is hard-coded in several call sites | §8.1 |
+| **Network-origin risk (G1-M).** No client IP is read or persisted anywhere; no trusted-proxy configuration, geolocation, anonymizer detection, or secondary probe exists | §8.2, §8.4 |
+| **Action-specific Risk Policies (G1-M).** The versioned `RiskPolicy` evaluates checkout only, with outcomes `ALLOW` / `DENY` and no Buyer, device, network, or velocity signal; decisions are not persisted; activation consults no risk policy | §8.3, §8.4 |
+| **Commission basis (G1-M).** The Offer stores a commission rate or fixed amount but no basis amount; the deployed promoted calculation applies the rate to the per-sale wholesale amount | §18, D18 |
+| **Shipments (G1-M).** No shipment, package, weight, dimension, origin, or tracking model exists | §20.1, §20.9 |
 | **Tax payable, filing, and remittance records (G1)**, and **wholesale resale documentation** | §21.1, §21.2 |
 | Digital delivery | §31 |
 | Live Stripe mode | §32 |
@@ -1804,11 +2001,16 @@ interim rule is the pre-G1 rule or the absence of any authority to act:
 | D10 | The underwriting process (identity, business verification, sanctions) behind Monacado commerce approval, and whether `ParticipantCommerceApproval` is its decision of record | Commerce approval is the decision of record for Stripe test mode only |
 | D11 | Removing obsolete Connect schema needs `DROP`, which the Production migration user lacks: approve a privileged migration path, or retain the empty tables as inert history | Tables retained; no code may rely on them after Phase 1.46B |
 | D12 | Raised by G1-D1: does an Offer version freeze the Commercial Policy version from which its wholesale acquisition price is derived? | **Resolved by G1-C (2026-11-05):** no. The cart item commitment freezes the wholesale agreement and policy version; changes are prospective (§20.4) |
-| D13 | When a prospective wholesale change alters the **amount** of a percentage commission (the rate is unchanged), must the Promoter be notified, and with what lead time? | No notice mechanism; the change applies only to new commitments |
-| D14 | Multi-item carts: the Order is single-line today. Does the first cart implementation hold one item (Order-line model later), and does a quantity change re-price at current terms (new commitment) or keep the frozen unit terms? | Recommended: one item per cart initially; a quantity change is a new commitment at current terms |
+| D13 | When a prospective wholesale change alters the amount of a percentage commission, must the Promoter be notified? | **Resolved by G1-M (2026-11-05):** moot — a wholesale change never alters a commission (§18, §20.4) |
+| D14 | Multi-item carts and quantity semantics | **Resolved by G1-M (2026-11-05):** full multi-item, multi-Seller, multi-Promoter, multi-quantity cart from launch; one payment; quantities in commitment lots (§20.3, §20.8). The one-item recommendation is rejected |
 | D15 | Should public AgentNet capsules carry a coarse availability fact, or must agents read live purchasability from Monacado? | Capsules carry none (only purchasable Listings project) |
-| D16 | A payment completed outside an authorized checkout commitment: automatic full refund, or operator review first? And the payment-session window (Stripe allows 30 minutes to 24 hours) | Recommended: automatic recorded refund; 30-minute window |
+| D16 | Late payment handling and the payment-session window | **Resolved by G1-M (2026-11-05):** 30-minute window; durable payment exception and controlled automatic refund; refund failures visible and recoverable (§20.5) |
 | D17 | May the first Stripe TEST promoted sale run before the cart commitment subphase, as a recorded TEST-only exception to §20.3–§20.5? | No — recommended order is cart commitment first |
+| D18 | A percentage commission applies to which basis amount stated by the Offer version — the Seller-defined price `P`, or a reference wholesale amount computed when the Offer version is authored? (Either way the amount is fixed by the Offer version, §18) | No percentage commission is computed; fixed commissions only. Recommended ruling: the reference wholesale amount computed at Offer-version authoring, recorded on the version (closest to the pre-G1-M "percentage of `W`" text) |
+| D19 | US territories, possessions, and military addresses (APO / FPO / DPO): which are authorized, for which participant types and destinations? | None authorized (§8.1) |
+| D20 | Risk Policy content per action: which signals, thresholds, and evidence (including when a secondary probe is required) lead to `ALLOW` / `VERIFY` / `REVIEW` / `DENY`, and what `VERIFY` and `REVIEW` workflows are | No network-risk policy exists; LIVE commerce is not authorized until defined (§32) |
+| D21 | Retention periods, access roles, and privacy disclosures for network and risk evidence; IP-intelligence vendor selection | Not collected beyond present behavior; no vendor selected |
+| D22 | How a Seller-defined shipping charge applies across multiple units and lines in one shipment (per unit, per line, per shipment group) | No basis is invented: until ruled, a FIXED Seller charge is not applied across units or lines, and only FREE-shipping and digital items are purchasable through the cart |
 
 Governance G1-D1 ruling (owner ruling, 2026-11-05 — final Promoter pricing
 authority):
@@ -1823,9 +2025,34 @@ commitment):
 | Ruling | Subject | Section |
 | --- | --- | --- |
 | G1-C1 | A cart lives exactly 60 minutes from instantiation; server-set, immutable, never extended by Buyer activity; items share it; server-enforced; secure guest cart identity | §20.2 |
-| G1-C2 | Commercial eligibility and economics are decided and frozen in an atomic item commitment when Monacado accepts an item into the cart; no client prices; revisions supersede | §20.3 |
-| G1-C3 | Wholesale terms (platform default or Seller-specific) change only prospectively, per new commitment; commission agreements are independent and revised only by the Seller; **resolves D12** | §16, §17.2, §17.3, §19, §20.4 |
+| G1-C2 | Commercial eligibility and economics are decided and frozen in an atomic item commitment when Monacado accepts an item into the cart; no client prices; revisions supersede — **quantities as commitment lots by G1-M** | §20.3 |
+| G1-C3 | Wholesale terms (platform default or Seller-specific) change only prospectively, per new commitment; commission agreements are independent and revised only by the Seller; **resolves D12** — **percentage-amount-follows-`W` superseded by G1-M** | §16, §17.2, §17.3, §19, §20.4 |
 | G1-C4 | `C > W` makes a promoted Listing unavailable for new carts without removing it; existing commitments stand; Seller notified; Buyer sees no confidential terms | §20.4 |
 | G1-C5 | Checkout consumes frozen commitments and re-verifies only non-commercial requirements; bounded, single-use checkout commitment; no grace period; payments outside it never complete a sale | §20, §20.5 |
 | G1-C6 | Shipping terms frozen at commitment; destination-dependent shipping and all tax determined at checkout | §20.6 |
 | G1-C7 | Commercial and non-commercial restrictions are distinct, each with its own recorded reason | §20.7 |
+
+Governance G1-M rulings (owner ruling, 2026-11-05 — consolidated multi-item
+commerce, geographic and currency eligibility, network-origin risk, and
+commercial authority). Superseded: the one-item cart recommendation (D14); any
+multi-destination checkout reading; any linkage between wholesale changes and
+Promoter commissions (G1-D1 §18 "percentage of `W`" as applied per sale; G1-C
+§20.4 amount-follows-`W`); any requirement to invalidate unexpired commitments
+on a wholesale change; any treatment of unavailable probe evidence as neutral.
+
+| Ruling | Subject | Section |
+| --- | --- | --- |
+| G1-M1 | Retailer pillars demonstrable through contracts, controls, records, and audit evidence, never by label alone; no autonomous repricing engine | §15, §17.1 |
+| G1-M2 | Commission basis explicitly agreed in the Offer; amount fixed by the Offer version; never fluctuates with wholesale changes; only the Seller revises it; resolves D13 | §17.3, §18, §19, §20.4 |
+| G1-M3 | `C > W` conflict resolved only by a new Offer version; eligibility never restored while an unrelated restriction remains | §20.4 |
+| G1-M4 | Full multi-item, multi-Seller, multi-Promoter, multi-quantity cart and one payment from launch; line-level commitments and obligations; resolves D14 | §20, §20.8 |
+| G1-M5 | Quantities as immutable commitment lots; additions at current terms; removals recorded, never rewriting | §20.3 |
+| G1-M6 | One physical shipping destination per checkout; multi-origin, multi-shipment; digital alongside | §20, §20.1, §20.9 |
+| G1-M7 | Multi-line Orders; atomic payment completion; no partial `PAID`; idempotent | §20.5, §20.8 |
+| G1-M8 | 30-minute payment window; late or cancelled-Order payment → durable exception and automatic refund; refund failures recoverable; resolves D16 | §20.5 |
+| G1-M9 | Per-line shipping and tax attribution; tax on the actual taxable transaction | §20.6 |
+| G1-M10 | US-only, USD-only launch; explicit ISO 4217 currency; governed Market Eligibility Policy; territories and military addresses need explicit treatment; expansion only by ruling and readiness | §8.1, §28 |
+| G1-M11 | Trusted IP capture, geolocation with confidence, anonymizer signals, disclosed secondary probes; a failed probe is a suspect signal | §8.2 |
+| G1-M12 | Deterministic versioned action-specific Risk Policies (`ALLOW` / `VERIFY` / `REVIEW` / `DENY`); risk refusal never changes frozen economics or cart expiry | §8.3, §28 |
+| G1-M13 | Risk evidence preserved; privacy, least privilege, governed retention | §8.4 |
+
