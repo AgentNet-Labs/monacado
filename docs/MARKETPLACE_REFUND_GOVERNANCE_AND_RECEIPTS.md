@@ -8,6 +8,13 @@
 > pending"** status — under Contract §28, 1.1.0 is an intermediate draft that is
 > not activated merely for sequence; the next intended active version is a
 > reconciled 1.3.0 or later. The body below is not yet reconciled.
+>
+> **Governance G1 (G1-12).** Monacado bears Buyer refunds as retailer; a refund
+> does not automatically reverse a Seller or Promoter payable. Recovery or
+> set-off "under Monacado's settlement rules" means a separate contractual
+> recovery event (Contract §22, §25.1) under the settlement architecture of
+> Contract §31 and
+> [`RETAIL_COMMERCE_AND_SETTLEMENT_ARCHITECTURE.md`](RETAIL_COMMERCE_AND_SETTLEMENT_ARCHITECTURE.md).
 
 `1.9` built the machinery that returns a buyer's money and settled every rule
 governing it — who declares the terms, which version governs a purchase, what

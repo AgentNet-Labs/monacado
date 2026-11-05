@@ -8,6 +8,18 @@
 > "not designed here")** is now governed by Contract §22–§27. The §B retention
 > figure is current **versioned** commercial policy (Contract §17). The body
 > below is not yet reconciled.
+>
+> **Governance G1.** Updated under §L for changes to settlement architecture,
+> tax treatment, shipping treatment, and fulfillment responsibility. Monacado
+> is an independent retailer with four pillars (Contract §17.1). The
+> "applicable commercial retail price" below is the **listed** price set under
+> Contract §15; Monacado's final Buyer price never changes the acquisition
+> amount or any participant's economics (§17.2–§17.3, G1-1). Shipping (§H), tax
+> (§G), fulfillment (§F), and settlement (§D "Deferred") are elaborated by
+> Contract §20.1, §21–§21.2, §31 and
+> [`RETAIL_COMMERCE_AND_SETTLEMENT_ARCHITECTURE.md`](RETAIL_COMMERCE_AND_SETTLEMENT_ARCHITECTURE.md).
+> Whether the promoted model keeps the Promoter's listed price and spread is
+> open (D1); this document's §D governs until ruled.
 
 **Status:** authoritative commercial and operational architecture reference.
 
@@ -214,9 +226,13 @@ report, or a settlement statement would misstate what the seller agreed to.
 ### Deferred
 
 Settlement mechanics — *when* and *how* each party is actually paid, in what
-order, on what schedule, and against what ledger — are **not established by the
-current contracts**. They belong to `0M.T` and `0M.9`. This document describes
-what each party is economically entitled to per sale, not the payment operation.
+order, on what schedule, and against what ledger — were not established by the
+pre-G1 contracts. **Governance G1** now governs them: Contract §31.1–§31.7 and
+[`RETAIL_COMMERCE_AND_SETTLEMENT_ARCHITECTURE.md`](RETAIL_COMMERCE_AND_SETTLEMENT_ARCHITECTURE.md)
+(Monacado's own Stripe account, a double-entry ledger, versioned holds and
+reserves, mailed checks first, ACH later; none of it built). This document
+still describes what each party is economically entitled to per sale, not the
+payment operation.
 
 ---
 

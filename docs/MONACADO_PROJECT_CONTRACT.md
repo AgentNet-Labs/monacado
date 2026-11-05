@@ -4,6 +4,10 @@
 economic, authority, lifecycle, and compliance rules.
 **Installed:** Documentation Governance 2A, against `main` at `e717985`
 (Phase 1.36 accepted in Production).
+**Amended:** Governance G1 — authoritative retail commerce, settlement, and
+disbursement (owner product decision of 2026-11-04), against local `8a7ccf4`
+with Production at `affd0fb`. G1 rulings and the sections they amend are listed
+in the Appendix.
 **Companion:** [`DOCUMENT_AUTHORITY.md`](DOCUMENT_AUTHORITY.md) classifies every
 other document under this Contract.
 
@@ -137,16 +141,24 @@ An eligible **Promoter** may, under private marketplace identity:
 - create one included private Storefront, if desired (§11);
 - prepare permitted private promoter state.
 
-Private drafting **does not require** Stripe underwriting, payment readiness, or
-public AgentNet identity.
+Private drafting **does not require** Monacado underwriting and commerce
+approval (§5), payout eligibility (§31.4), or public AgentNet identity.
 
 ### §5 Public marketplace identity
 
 **Public marketplace identity** requires:
 
 1. private marketplace identity (§4);
-2. successful **Stripe underwriting and approval**;
+2. successful **Monacado underwriting and commerce approval** — a governed,
+   attributable Monacado decision (G1-14). Seller and Promoter Stripe accounts,
+   Stripe underwriting, and provider payment readiness are **not** required
+   (§31.7). The identity, business-verification, and sanctions-screening
+   process behind the decision is an external dependency (§32);
 3. the applicable Monacado activation and readiness gates.
+
+**Payout eligibility is independent of commerce activation** (§31.4). An
+activated participant that cannot yet be paid accrues payables that are held,
+never erased (§31).
 
 For a **Seller**, public marketplace identity permits binding to a governed
 public **Creator** identity where appropriate. For a **Promoter**, it permits
@@ -175,8 +187,8 @@ MarketplaceParticipant — the only identity one participant sees of another.
 - **Issued atomically when the MarketplaceParticipant is first created** — in
   the same transaction, so every newly created participant receives exactly one
   mName and none exists without one. It is marketplace identity, not commerce
-  readiness: it is not issued or gated by activation, payment readiness, or
-  Stripe underwriting, which remain independent, so preparatory acts that may
+  readiness: it is not issued or gated by activation, Monacado underwriting, or
+  payout eligibility, which remain independent, so preparatory acts that may
   precede commerce readiness (§16.1) can identify the participant.
 - **A missing mName is an invariant violation** for any participant created
   under this rule. The refusal for a missing mName (§16.1) is a defensive
@@ -193,8 +205,9 @@ MarketplaceParticipant — the only identity one participant sees of another.
 - Bot-operated Sellers and Promoters use **the same participant model** as
   human-operated participants.
 - **Automation creates no separate authority class.**
-- A bot does **not** bypass verified-email identity, Stripe underwriting, payment
-  readiness, Storefront rules, publication rules, or commercial policy.
+- A bot does **not** bypass verified-email identity, Monacado underwriting and
+  commerce approval, payout eligibility, Storefront rules, publication rules, or
+  commercial policy.
 - **A bot acts through an accountable MarketplaceParticipant**, which bears every
   obligation the participant would bear if it acted directly.
 
@@ -249,6 +262,7 @@ transaction snapshot. Detail:
 [`PRODUCT_COMPLETENESS_PROFILE.md`](PRODUCT_COMPLETENESS_PROFILE.md) §5.1.
 
 **Seller KYC and underwriting are gates on activation, not Product content.**
+Underwriting is Monacado's (§5), never a payment provider's.
 
 #### §9.1 Product lifecycle
 
@@ -428,8 +442,9 @@ Rules:
   automatically created object.**
 - **More than one Storefront requires all of:**
   1. public marketplace identity (§5);
-  2. payment readiness;
-  3. the applicable **paid additional-Storefront entitlement**.
+  2. the applicable **paid additional-Storefront entitlement**.
+
+  Provider payment readiness is no longer a prerequisite (G1-14, §31.7).
 - Storefront entitlement is **separate** from Product library capacity (§10) and
   **separate** from Listing capacity (§13).
 
@@ -498,6 +513,27 @@ Promotion Authorization are separate requirements.** None implies another.
 - The **Promoter** sets the promoted retail price.
 - A private seller-direct **draft may be unpriced.**
 - **An unpriced Listing cannot become commercially ACTIVE.**
+
+**Listed price and final price (G1-1).** The price the Seller or Promoter sets
+above is the **listed price** — the participant-defined price, including an
+authorized Seller scheduled-sale price where one governs. **Monacado holds final
+authority over the price charged to the Buyer** (§17.1):
+
+- Monacado ordinarily adopts the listed price as the **final retail price**.
+- Monacado may independently raise or lower the final retail price. It keeps any
+  resulting increase in margin and bears any resulting reduction or loss.
+- A Monacado adjustment is a **governed, attributable Monacado act bound to the
+  Order**. It never rewrites the listed price, never changes a participant's
+  source version, and **never changes Seller or Promoter economics**, which are
+  computed from the listed price only (§17.2, §17.3).
+- Monacado never automatically changes a participant's listed price.
+
+Unresolved by G1 and recorded for ruling (§34, Appendix): **D1** whether the
+G1 retailer model retains the Promoter's promoted listed-price authority and
+retail spread (this section, §18) — retained until ruled; **D2** whether the
+Seller-defined price moves from the Listing to the Product profile, as G1
+describes — the Listing remains the locus until ruled; **D3** who may make a
+final-price adjustment, and under what limits and disclosure.
 
 ### §16 Offer authority
 
@@ -632,19 +668,143 @@ Promoter, and neither does Offer availability.**
 
 ## Part V — Economics
 
-### §17 Merchant of Record
+### §17 Merchant of Record and independent retailer
 
 - **Monacado is the retailer and Merchant of Record.** The Buyer purchases from
   Monacado.
+- **Monacado is an independent retailer** that purchases inventory from Sellers
+  and sells it to Buyers. It is **not** an intermediary that collects payments
+  on behalf of Sellers and redistributes them (G1-2). Every governing document
+  and implementation must support that commercial substance.
 - **Seller and Promoter amounts are commercial obligations of Monacado**, not
-  pass-through Buyer funds.
-- The **current standard retention model is 7.5% of retail + $1.00.** This is
-  **versioned commercial policy**, not an immutable Contract constant; future
-  policy may change it **prospectively**.
+  pass-through Buyer funds (§17.5).
+- The **current standard retention model is 7.5% + $1.00 of the listed price**
+  (§15, §17.2). This is **versioned commercial policy**, not an immutable
+  Contract constant; future policy may change it **prospectively**.
 - **Tax and shipping are excluded** from fee and commission bases unless future
   policy explicitly changes that.
+- **Retailer status must be supported by actual contracts and operations**, not
+  by declaration. Nothing in this repository asserts that Monacado's retailer
+  status, accounting treatment, licensing position, or processor arrangement has
+  been approved by any external party (§32).
 
-Detail: [`MONACADO_MOR_BUSINESS_MODEL.md`](MONACADO_MOR_BUSINESS_MODEL.md).
+Detail: [`MONACADO_MOR_BUSINESS_MODEL.md`](MONACADO_MOR_BUSINESS_MODEL.md)
+(wholesale-acquisition and per-sale economics) and
+[`RETAIL_COMMERCE_AND_SETTLEMENT_ARCHITECTURE.md`](RETAIL_COMMERCE_AND_SETTLEMENT_ARCHITECTURE.md)
+(retailer pillars, shipping, tax accounting, payables, settlement, and
+disbursement). Contractual requirements:
+[`CONTRACT_REQUIREMENTS_REGISTER.md`](CONTRACT_REQUIREMENTS_REGISTER.md).
+
+#### §17.1 The four retailer pillars
+
+1. **Independent retail pricing authority.** Monacado has final authority over
+   the price charged to the Buyer (§15). It keeps any margin it creates and bears
+   any loss it accepts. Its adjustment changes neither Seller nor Promoter
+   contractual economics.
+2. **Just-in-time inventory acquisition and title transfer.** Monacado purchases
+   Products from Sellers on a just-in-time wholesale basis. **Listing publication
+   and Product activation transfer no ownership.** On a contractually defined
+   bona fide sale, Monacado acquires title, or the applicable transferable resale
+   rights, from the Seller before transferring them to the Buyer. The wholesale
+   agreement establishes the actual sequence of title and control transfers,
+   including risk of loss, digital rights, fulfillment, and reversal
+   consequences. **The transfer must reflect genuine commercial control**, never
+   nominal title used to support a legal characterization.
+3. **Assumption of retail transaction risk.** Monacado is primarily responsible
+   to Buyers and the payment ecosystem for refunds and returns, chargebacks and
+   payment disputes, retail pricing losses, applicable product and delivery
+   remedies, and customer-facing financial obligations. Ordinary contractual
+   warranties, indemnities, and recovery rights against Sellers are permitted;
+   they must not be structured or exercised so that this assumption of risk is
+   merely nominal (§22, §25.1).
+4. **Customer care.** Monacado is the Buyer's primary customer-service and
+   commercial counterparty: purchase support, returns and refunds, complaint and
+   dispute resolution, customer remedies, escalation, and service
+   accountability. Sellers may perform fulfillment and specialized product
+   support on Monacado's behalf; **delegation never relieves Monacado** of its
+   primary Buyer obligations.
+
+Each pillar must be **independently demonstrable** to Sellers, Promoters,
+Buyers, acquiring banks, card networks and payment processors, regulators, and
+auditors, from contracts and transaction records (§17.6).
+
+#### §17.2 Wholesale acquisition
+
+- The **applicable price** of a transaction is the listed price (§15) in force
+  for it — the normal price, or an authorized Seller scheduled-sale price where
+  one governs — fixed by the exact source version bound to the Order. Later
+  changes never modify completed transaction economics.
+- Under the current standard policy:
+
+  ```
+  WHOLESALE = applicable price − retained(applicable price)
+  retained  = round_half_up(applicable price × 7.5%) + $1.00
+  ```
+
+  that is, `WHOLESALE = (applicable price × 0.925) − $1.00`, with the percentage
+  component rounded half-up to the minor unit. Arithmetic is integer minor units.
+  The rate, the fixed amount, and the rounding rule are **versioned commercial
+  policy** bound by exact version to each sale (§28); this Contract fixes none of
+  them.
+- **Shipping and collected tax are excluded** from the applicable price.
+- **Monacado's final retail price never enters the formula** (§15).
+- **Minimum price.** A price at which the wholesale amount would be negative is
+  refused under that policy — never clamped, never sold at a negative wholesale
+  amount. Zero is not negative.
+- The formula is not changed by G1; it is restated on the listed-price basis.
+
+#### §17.3 Promoter compensation within the acquisition amount
+
+- Promoter compensation is established **only** by the governed Offer,
+  Promotion Authorization, and exact-package acceptance (§16–§16.3, §19).
+- **A Monacado final-price adjustment never changes it.**
+- Four figures stay distinct and are never conflated: the **gross wholesale
+  acquisition amount**; **Seller net proceeds** after any contractually
+  authorized promotional compensation; **Promoter compensation payable**; and
+  **Monacado's independently determined retail margin**.
+- The existing promoted arrangement allocates the whole of the Promoter's
+  compensation **within** the acquisition amount, and that relationship is
+  preserved: with `A` the acquisition amount at listed price `R`, `W` the Offer
+  wholesale price, and `C` the seller-funded commission, Seller net proceeds are
+  `W − C`, Promoter compensation is `(A − W) + C`, and Seller + Promoter +
+  Monacado retained = `R` (§18). The commission is funded out of `W`; it is never
+  also charged as a cost outside `A`, and Monacado's retention is taken once.
+- Monacado's retail margin on any transaction is `final retail price − A`.
+- D1 (§15) is open: if a ruling retires the Promoter's listed price and retail
+  spread, this section is amended with it.
+
+#### §17.4 Immutable transaction economics
+
+Every qualifying transaction preserves, immutably: the listed price and its
+governing source version (normal or scheduled-sale); the final Monacado retail
+price; any Monacado price adjustment and its authority; the wholesale
+acquisition amount; Seller net proceeds; Promoter compensation; the Buyer
+shipping charge; Seller shipping compensation; provider label costs, if any;
+applicable sales tax; Monacado's gross margin and its accounting components; and
+the governing contracts, policies, and authorization references. Actual Buyer
+consideration is reconciled against contractual obligations and Monacado's
+resulting position. **Existing Promotion Authorization and snapshot integrity
+checks are never weakened.**
+
+#### §17.5 Commercial payables
+
+- Monacado's obligations to Sellers and Promoters arise from **its own**
+  wholesale purchase, marketing, and fulfillment agreements. They are **not**
+  distributions of funds that belonged to Sellers at checkout.
+- Wholesale payables, Promoter commission payables, shipping payables, taxes,
+  and processor expenses are accounted for separately (§31.2).
+- **Gross-versus-net revenue presentation and principal-versus-agent treatment
+  are subject to professional accounting review** (§32). This Contract does not
+  decide them.
+
+#### §17.6 Retailer Authority Audit
+
+Transaction records must support a **Retailer Authority Audit** of each sale:
+the pricing decision (listed price, final price, adjustment and actor); title
+acquisition (the wholesale purchase and the title or rights event the agreement
+defines); the economic obligations created; the financial risk Monacado bore and
+any separate recovery; and the customer-care record. The audit reads
+authoritative records; it never relies on declarations.
 
 ### §18 Promoter economics
 
@@ -655,7 +815,8 @@ Detail: [`MONACADO_MOR_BUSINESS_MODEL.md`](MONACADO_MOR_BUSINESS_MODEL.md).
 - **Monacado's retained amount is removed before the promoter spread** is
   computed.
 - **Promoter benefit = acquisition amount − wholesale + commission**, where the
-  acquisition amount is retail less Monacado's retained amount.
+  acquisition amount is the listed retail price less Monacado's retained amount
+  (§17.2). A Monacado final-price adjustment never changes it (§17.3).
 - Promoter benefit **may be zero, never negative.**
 - **All commercial arithmetic uses integer minor units.**
 
@@ -692,9 +853,57 @@ Detail: [`MONACADO_MOR_BUSINESS_MODEL.md`](MONACADO_MOR_BUSINESS_MODEL.md).
   support-contact evidence** in force at the time of purchase.
 - **`PAID` is never rewritten.** Later refunds and disputes are separate records.
 
+#### §20.1 Shipping and fulfillment
+
+- **Seller-defined shipping.** The Seller sets the shipping charge in the
+  Product profile; it is the starting point for the shipping amount on the
+  Buyer's retail ticket. The Seller supplies the fulfillment facts — shipping
+  origin, weight, package dimensions, shipping options, destination
+  restrictions, handling requirements, and other applicable conditions. **The
+  Product profile is the authoritative source of the Seller's default shipping
+  terms** (§9).
+- **Monacado shipping authority.** Monacado has final authority over the
+  shipping charged to the Buyer. It may adopt, raise, lower, waive, or subsidize
+  the Seller-defined amount, keeps any positive difference, and bears any
+  negative difference against its agreed fulfillment obligations. **Its
+  adjustment never silently modifies the Seller's contractual compensation.**
+- **Two label models.**
+  - **Model A — Seller-procured labels** (the initial operational default). The
+    Seller selects and pays its carrier; Monacado owes the agreed shipping
+    reimbursement under the governing fulfillment terms; the Seller supplies
+    tracking, shipping, and delivery evidence. The Seller's actual carrier cost
+    does not by itself modify the agreed reimbursement.
+  - **Model B — Monacado-provided labels.** Monacado buys the label through an
+    integrated provider and pays the provider directly; the Seller ships with it.
+    **The Seller receives no reimbursement for a label Monacado paid for.**
+    Separately agreed packaging, handling, or other fulfillment compensation
+    remains payable.
+- **Shipping integrations are provider-neutral** and are not required for the
+  initial launch. The architecture must accommodate rate quotes, origin and
+  destination, weight and dimensional pricing, label purchase and generation,
+  label cancellation and refund, tracking and delivery events, and carrier and
+  provider reconciliation.
+- **Separate authoritative records** are kept for: the Seller-defined shipping
+  charge; the final Buyer shipping charge; the Seller shipping reimbursement;
+  Monacado label expense; packaging / handling compensation; shipping
+  adjustments; and shipping-related tax. **Duplicate compensation is prevented
+  when Monacado provides the label.**
+- **The fulfillment method and the contractual shipping economics are bound to
+  the Order.** A later change is an auditable adjustment, never a rewrite.
+- The reimbursement amount owed under Model A (whether it equals the
+  Seller-defined charge) is set by the fulfillment terms and is open (D6, §34).
+
 ### §21 Tax
 
-- **Stripe Tax** is the current provider.
+- **Monacado is responsible** for determining, collecting, reporting, and
+  remitting applicable retail sales taxes as the retailer (G1-9).
+- **Stripe Tax** is the current provider and the preferred **calculation**
+  service. Ordinary Stripe Tax calculation does **not** by itself make Stripe
+  responsible for filing or remittance; Monacado remains accountable for every
+  tax obligation. Stripe-supported filing and remittance services, including
+  integrated filing partners, may be evaluated for eventual use.
+- **No third-party merchant-of-record product** that would make a provider the
+  retailer instead of Monacado may be substituted.
 - Tax classification is **explicit**. There are **no silent defaults.**
 - Monacado accepts **no buyer exemption certificates and no VAT IDs.**
 - Where governing operating policy does not permit a sale to a destination, the
@@ -702,14 +911,51 @@ Detail: [`MONACADO_MOR_BUSINESS_MODEL.md`](MONACADO_MOR_BUSINESS_MODEL.md).
 - **Monacado does not invent nexus obligations.** Nexus, registration, filing, and
   remittance posture are operator-governed facts, never inferred by software.
 
+#### §21.1 Tax accounting and remittance
+
+- **Collected sales tax is a liability** — never Seller proceeds, Promoter
+  compensation, or Monacado retail revenue.
+- Dedicated tax-payable records carry: jurisdiction; taxable basis; product
+  classification; shipping tax treatment; the tax calculation reference; the
+  amount collected; refund adjustments; the filing period; and filing and
+  remittance evidence.
+- **Seller and Promoter holds and reserves never govern tax remittance.** Tax
+  obligations remain **independently funded and reconcilable** (§31.6).
+- **Shipping taxation follows the jurisdiction.** The actual Buyer-facing
+  shipping charge is the relevant charge, subject to the jurisdiction's rules on
+  taxable shipping and handling. Shipping is **never assumed** taxable or
+  exempt.
+- Future filing / remittance integration must support registration status,
+  jurisdictional filing obligations, returns and adjustments, remittance
+  confirmation, reconciliation to collected funds, and audit evidence.
+- **No live automatic tax filing or remittance is authorized** by documenting
+  this architecture.
+
+#### §21.2 Wholesale resale documentation
+
+- Monacado's wholesale purchases and its retail sales are **distinct commercial
+  transactions**.
+- Where appropriate, Monacado maintains resale certificates or equivalent
+  exemption documentation, with the evidence needed for interstate fulfillment,
+  drop shipping, and digital products. **Universal wholesale tax exemption is
+  never assumed.** This is separate from §21's refusal of **Buyer** exemption
+  certificates.
+
 ### §22 Refunds
 
 - Sellers maintain a **versioned refund policy.**
 - **The policy in force at purchase governs** that purchase.
 - A **Monacado, legal, or statutory override** is permitted.
-- Under the current one-line Order model, refunds are **whole-line.**
-- Refund economics **reverse participant economics according to the transaction
-  snapshot.**
+- Under the current one-line Order model, refunds are **whole-line.** Partial
+  refunds and partial disputes are explicit future requirements (§34).
+- **Monacado bears the Buyer-facing refund** as retailer (§17.1). A refund
+  generates the retail, tax, accounting, and recovery-assessment records against
+  the transaction snapshot.
+- **A Buyer refund never automatically erases a Seller or Promoter payable**
+  (G1-12). A reduction of either is a **separate contractual recovery event**
+  that requires a recovery basis in the governing agreement or the Seller's
+  bound refund policy, and takes its amounts from the transaction snapshot. The
+  grounds on which a payable is reduced are open (D4, §34).
 - **Historical sale facts are not rewritten**; a refund is new evidence about a
   sale, not a correction of it.
 
@@ -733,9 +979,9 @@ Detail: [`MONACADO_MOR_BUSINESS_MODEL.md`](MONACADO_MOR_BUSINESS_MODEL.md).
 - **The response deadline is operationally significant.**
 - An open dispute **may hold affected proceeds** under policy.
 - A **win releases** the hold.
-- A **loss** that reverses the sale by chargeback triggers **original transaction
-  economic reversal / recovery** (§25.1) and, separately, **Monacado Chargeback
-  Fee** policy (§25.2, §26).
+- A **loss** that reverses the sale by chargeback triggers the **retail
+  reversal and the separate participant recovery assessment** of §25.1 and,
+  separately, **Monacado Chargeback Fee** policy (§25.2, §26).
 
 ### §24 Dispute reason classification
 
@@ -760,9 +1006,9 @@ Rules:
   responsibility, and never automatically allocate or assess the Monacado
   Chargeback Fee** (§25.2, §26) to the Seller or the Promoter. This rule governs
   **responsibility classification and the separate Monacado Chargeback Fee
-  only.** It does **not** prevent reversal or recovery of the original Seller
-  proceeds or Promoter economic benefit when a chargeback reverses the underlying
-  sale — that reversal is independent of responsibility classification (§25.1).
+  only.** It neither creates nor prevents a **contractual** recovery of Seller
+  proceeds or Promoter compensation, which is governed separately by §25.1
+  (G1-12).
 - A reason code **guides review and evidence** but **does not by itself prove
   fault.**
 
@@ -773,35 +1019,37 @@ substitutes for, or is netted into another.
 
 | | Concept | What it is | What decides it |
 | --- | --- | --- | --- |
-| **A** | **Original transaction economic reversal / recovery** (§25.1) | Reverses the Seller and Promoter economics of a sale reversed by chargeback | The chargeback reversal itself — **not** responsibility classification |
+| **A** | **Original transaction economic reversal / recovery** (§25.1) | Monacado's retail reversal of the sale, and any separate contractual recovery of Seller or Promoter economics | The retail reversal: the chargeback itself. A participant recovery: a contractual recovery basis (G1-12) — **not** the chargeback alone, and **not** responsibility classification alone |
 | **B** | **Monacado Chargeback Fee** (§25.2, §26) | A separate, additional Monacado-imposed fee | Responsibility classification (§24) and versioned policy |
 | **C** | **Provider / network dispute fee** (§27) | A separate processor / network expense charged to Monacado | Currently borne by Monacado unless future explicit policy changes that treatment |
 
 #### §25.1 Original transaction economic reversal / recovery
 
+**Amended by G1-12.** The Governance 2A text of this section required Monacado
+to reverse or recover Seller proceeds and Promoter benefit on every chargeback,
+regardless of responsibility, and stated that Monacado does not fund participant
+economics on a chargeback-reversed sale. That rule made Monacado's assumption of
+retail risk nominal (§17.1, pillar 3) and is **superseded**. It remains the
+historical record of what Phases 1.2–1.12 implemented (§34).
+
 If a dispute results in a chargeback that reverses the sale:
 
-- Monacado **must reverse or recover the Seller proceeds** attributable to that
-  transaction.
-- Monacado **must reverse or recover any Promoter economic benefit** attributable
-  to that transaction.
-- Amounts are taken from the **immutable transaction economic snapshot that
-  governed the sale.** They are **never recomputed** from current Product, Offer,
-  Listing, or policy state.
-- **Monacado does not fund Seller or Promoter economics for a transaction reversed
-  by chargeback.**
-
-| Transaction | Reversed / recovered |
-| --- | --- |
-| **Seller-direct** | Seller proceeds |
-| **Promoted** | Seller proceeds **and** Promoter economic benefit |
-
-This applies **regardless of responsibility classification**, including
-`UNDETERMINED_REVIEW_REQUIRED`. **The chargeback reversal — not responsibility
-classification — determines whether the original participant economics are
-reversed.** §24's rule that an unknown code creates no automatic participant
-liability governs responsibility and the Monacado Chargeback Fee; it does not
-prevent this reversal.
+- **Monacado bears the chargeback** as retailer and records the retail, tax,
+  processor, and accounting consequences.
+- **A chargeback never automatically erases a Seller or Promoter payable.**
+- Monacado may reduce or recover Seller proceeds or Promoter compensation only
+  under a **valid contractual recovery or indemnity right** in the governing
+  agreement ([`CONTRACT_REQUIREMENTS_REGISTER.md`](CONTRACT_REQUIREMENTS_REGISTER.md)).
+  That recovery is a **separate, attributable contractual and accounting event**,
+  never a side effect of the chargeback.
+- Any recovered amount is taken from the **immutable transaction economic
+  snapshot that governed the sale** and is **never recomputed** from current
+  Product, Offer, Listing, or policy state.
+- An open dispute may still **hold** affected payables under policy (§23,
+  §31.3); a hold is not a recovery.
+- **Responsibility classification alone never creates recovery liability.**
+  §24's rule that an unknown code creates no automatic participant liability
+  continues to govern, and the contractual recovery grounds are open (D4, §34).
 
 #### §25.2 Monacado Chargeback Fee
 
@@ -847,8 +1095,8 @@ governing classification or policy assigns Monacado responsibility.
   the Promoter;
 - allocation requires review, a **governed responsibility determination**, or an
   **applicable versioned policy rule**;
-- it does **not** prevent reversal / recovery of the original Seller or Promoter
-  economics (§25.1).
+- it neither creates nor prevents a contractual recovery of the original Seller
+  or Promoter economics (§25.1).
 
 **Economic benefit**, for allocation on a promoted transaction, is read from the
 **same immutable transaction economic snapshot** that governed the sale — never
@@ -937,7 +1185,7 @@ Each allocation **preserves**:
   (§5) **and** a governed public Creator identity.
 - **No synthetic, placeholder, or unknown Creator Nodes.**
 
-### §31 Digital delivery and payouts
+### §31 Digital delivery, settlement, and payouts
 
 **Digital delivery**
 
@@ -947,12 +1195,105 @@ Each allocation **preserves**:
 - Current policy anticipates **five successful self-service downloads.**
 - Digital delivery **remains incomplete** (§34).
 
-**Payouts**
+**Payouts** (retained; elaborated by §31.1–§31.7, G1)
 
 - **A payout obligation is not payout execution.**
 - Payout **eligibility, holds, reserves, caps, and recovery** must be governed
   before real payouts.
 - **Payout restrictions do not erase amounts owed.**
+
+Detail:
+[`RETAIL_COMMERCE_AND_SETTLEMENT_ARCHITECTURE.md`](RETAIL_COMMERCE_AND_SETTLEMENT_ARCHITECTURE.md).
+
+#### §31.1 Payment collection
+
+- **Stripe processes Buyer payments through Monacado's own merchant account.**
+  Buyer checkout, payment confirmation, refunds, disputes, tax calculation,
+  webhook handling, and the test-mode restriction are preserved.
+- **Seller and Promoter Stripe Connect accounts are not required** (§31.7).
+- Funds are held in a **Monacado-controlled settlement arrangement**, subject to
+  legal and banking approval (§32). No custody, escrow, trust, or licensing
+  characterization is asserted here.
+
+#### §31.2 Authoritative ledger
+
+- Settlement is governed by a future **append-only, double-entry ledger** in
+  integer minor units. Every journal balances, is attributable to an
+  authoritative event, and is idempotent. Balances are derived from entries.
+- Independent accounts are kept for: processor balances; bank settlement cash;
+  wholesale payables; Promoter commission payables; shipping payables; taxes
+  payable; Monacado revenue and expenses; `HELD`, `AVAILABLE`, `RESERVE`, and
+  `HOLDBACK` participant amounts; outstanding disbursements; and receivables and
+  recoveries.
+- **Participant buckets are ledger accounts, not bank accounts.** A bucket never
+  asserts that funds sit in a separate bank account; bank and processor
+  accounts are external facts reconciled against the ledger (§31.6).
+- Postings take every amount from the immutable transaction snapshot (§17.4).
+
+#### §31.3 Holds, reserves, holdbacks, and release
+
+- **Payment capture confirmation starts the hold-period clock.**
+- Hold periods, reserve rates and periods, release conditions, minimum
+  disbursement amounts, and payout-method eligibility are **versioned Settlement
+  Policy** (§28), bound by exact version to each payable when it is created.
+  **A policy change never silently rewrites an existing obligation**; it applies
+  prospectively.
+- **Hold expiry alone never authorizes release.** Release requires the
+  applicable refund, dispute, fraud, funding, reconciliation, reserve, and
+  policy conditions.
+- **Reserves** are policy-defined; **holdbacks** are separately authorized and
+  case-specific. Each records its amount, reason, authority, effective period,
+  release conditions, and evidence.
+- Holds, reserves, and holdbacks **never change** historical retail or wholesale
+  economics, and **never govern tax remittance** (§21.1).
+- The policy values are not set by this Contract (D5, §34).
+
+#### §31.4 Payout eligibility
+
+- **Payout eligibility is independent of commerce activation** (§5).
+- Disbursement requires: payee identity and applicable tax information; an
+  approved mailing address (for checks); a sufficient `AVAILABLE` balance; no
+  blocking restriction or suspension; reserve and holdback treatment applied;
+  and a governed disbursement approval.
+
+#### §31.5 Disbursement methods
+
+- **Mailed check is the initial disbursement method.** Check issuance evidence,
+  bank clearing reconciliation, and returned, voided, stopped, stale, lost, and
+  replacement check handling are required.
+- **A check is not `PAID` when issued or mailed. `PAID` requires confirmed
+  clearing.**
+- **Mailing a check is never conclusive proof of identity or address.**
+- **ACH** becomes available only after governed qualification — which may
+  include tenure, successful check history, bank-ownership verification, risk
+  status, and other policy requirements. ACH settlement, returns, account
+  changes, suspension, and reconciliation require authoritative provider
+  evidence. **ACH is not part of the initial launch.**
+- **No live disbursement** of any kind is authorized by this Contract alone
+  (§32). A Stripe test-mode sale never simulates bank custody, check mailing, or
+  clearing as completed events.
+
+#### §31.6 Reconciliation
+
+Reconciliation runs among: Stripe payment and balance transactions; processor
+payouts and Monacado bank deposits; ledger obligations; check issuance and bank
+clearing; future ACH transactions; and sales-tax remittance evidence.
+**A discrepancy produces a finding and a governed resolution — never a silent
+ledger rewrite.**
+
+#### §31.7 Stripe Connect retirement
+
+- The requirement for participant Stripe Connect underwriting, onboarding,
+  payment-account registration, and provider payout readiness is **superseded**
+  (G1-14).
+- Obsolete Connect architecture is removed in later phases when verified
+  Production data and dependencies show it is unused; it is not kept for
+  backward compatibility alone. **Applied migration files are never rewritten**;
+  obsolete Production schema is removed by new governed migrations after row
+  counts and dependencies are verified.
+- Buyer-facing Stripe processing, tax, refunds, disputes, and reconciliation
+  evidence are preserved. Valid Phase 1.46A participant-activation work is
+  preserved.
 
 ---
 
@@ -981,6 +1322,26 @@ Each allocation **preserves**:
 - **Real Buyer funds and real Seller / Promoter obligations are permitted.**
 - Requires the applicable **payment, policy, tax, underwriting, capacity, payout,
   dispute, delivery, scheduling, monitoring, suppression, and compliance gates.**
+- **External approval gates (G1-17).** Before the applicable live operation,
+  each of the following must be verified or approved by the appropriate external
+  party. **None is claimed as obtained.**
+  - wholesale purchase and title-transfer agreements;
+  - principal-versus-agent accounting treatment;
+  - Stripe's acceptance of Monacado's actual retail business model;
+  - acquiring-bank and card-network requirements;
+  - money-transmission and other relevant regulatory analysis;
+  - banking arrangements for settlement and check issuance;
+  - sales-tax registration, reporting, and remittance;
+  - supplier resale-exemption documentation;
+  - identity, sanctions, and tax-reporting processes;
+  - privacy and data-security controls;
+  - customer-care and dispute operations;
+  - operational risk, reserves, and financial reconciliation.
+
+**Test-mode sale versus settled sale.** A successful Stripe test-mode retail
+transaction proves checkout, payment confirmation, and the recording of
+obligations. It is **not** a reconciled, released, or disbursed transaction, and
+is never reported as one.
 
 ### §33 Roadmap and phase conventions
 
@@ -1008,7 +1369,7 @@ names still binds.
 | Promoted-commerce eligibility enforcement (replaces "Product / Offer promotability enforcement"). **Narrowed by Phase 1.42:** the Offer half of §16.3(3) exists — Seller-authored promoted-resale Offers with derived lifecycle (`DRAFT` / `ACTIVE` / `PAUSED` / `WITHDRAWN` / `ENDED`), activation gated by the Seller's public marketplace identity (§5, §12), and the pure `effectiveOfferTerms` resolver. **Still open:** nothing aggregates §16.3(1)–(8); `effectiveOfferTerms` is wired into neither checkout nor Listings; Promoter acceptance of Offer terms (§16.3(7)) does not exist. **Narrowed by Phase 1.43:** Promoters can see the Offer terms in force (and a running or upcoming promotion's terms) in the Promotable Catalog; seeing terms is not accepting them. **Narrowed by Phase 1.44:** §16.3(7) exists as an append-only acceptance of an exact package ({S} or {S, P}) per Promotion Authorization cycle, and a server-only helper answers whether §16.3(1)–(4), the self-promotion part of (6), and (7) hold for the terms in force — returning the governing versions and acceptance evidence, and naming the gates it does not evaluate. **Still open:** the helper is wired into nothing; §16.3(5), the economic-principal part of (6), and (8) are not aggregated; no Listing, checkout, or Order consults acceptance. **Narrowed by Phase 1.45:** a server-only promoted-Listing helper (`readPromotedListingCommerceIn`) aggregates §16.3(1)–(5), the self-promotion part of (6), (7), Storefront authority, a Storefront not owned by the Seller, non-negative Promoter proceeds (§18) under the terms in force, and — for a transaction — the Seller's standing and Storefront exposure; it returns the exact governing versions, acceptance, and economics on a pass, and names what it does not evaluate. Promoted Listing activation consults it. **Still open:** checkout and Orders do not consult it — every promoted Listing is refused at checkout (`PROMOTED_COMMERCE_NOT_ENABLED`) until the transaction phase binds its result; the economic-principal part of (6). **Narrowed by Phase 1.46:** checkout consults it (purpose TRANSACTION, at the checkout instant, under the exact commercial policy the quote is priced with) for package-based promoted Listings, and refuses with every blocker it reports; the Order freezes the governing Promotion Authorization, acceptance, and exact Offer version at placement, and the transaction snapshot records the authorization and acceptance. Legacy promoted Listings remain refused (`PROMOTED_COMMERCE_NOT_ENABLED`). **Still open:** the economic-principal part of (6) | §14, §16.3 |
 | **Declared first / last-name identity primitive — primitive exists, enforcement open.** `Account.firstName` and `Account.lastName` now exist as declared-name primitives (Phase 1.37), and public registration requires both. They are declarations only; no KYC or name verification is implied. Pre-1.37 accounts may still have NULL declared names. **Still open:** downstream private / public marketplace identity readiness checks must require the declared names where governed; a future account / profile flow is needed if pre-existing accounts must declare or update their names; and Promotion Authorization request implementation still depends on private marketplace identity enforcement. **Narrowed by Phase 1.39:** Product activation now requires nonblank declared first and last names (never `Account.name`). **Narrowed by Phase 1.41:** a Promotion Authorization request — and its approval, re-checked — requires private marketplace identity: a verified email and nonblank declared first and last names (never `Account.name`). **Narrowed by Phase 1.43:** declared names are no longer shown to any other participant; the Seller sees a Promoter by its mName (§5.1) only, and a request also requires an mName | §4, §5, §16.1 |
 | Product lifecycle implementation (`INCOMPLETE` / `COMPLETE` / `ACTIVE` / `SUSPENDED`), including **deterministic completeness** derived from governed, versioned requirements, the fact-driven transitions, and suspension reinstatement — which requires preserving **enough suspension context to determine the Product's lifecycle state immediately before suspension**; today Products carry only an internal authoring `recordStatus`. **Narrowed by Phase 1.38:** deterministic `PRODUCT_COMPLETENESS_V1` evaluation from the current source version, Seller Product revision, and the Seller shipping-policy primitive now exist; the lifecycle states, transitions, and suspension reinstatement remain open. **Narrowed by Phase 1.39:** the four states are derived on read (nothing redundant is stored); a completeness loss derives `INCOMPLETE` and a readiness loss `COMPLETE`, permanently for that activation; governed Product suspension and reinstatement exist as a server primitive (`ProductSuspension`, recording the lifecycle and activation in effect immediately before suspension, on a new internal `product:suspend` grant). Product `taxClassification` is Monacado operator authority, assigned or changed only through the staff route `POST /api/internal/products/{productRef}/tax-classification` on a new internal `product:tax-classify` grant — never by the Seller; it is operational readiness, not Product completeness. **Still open:** an operator surface and a Seller notice for Product suspension | §9.1 |
-| Product activation as an **explicit Seller act**, including explicit reactivation after lost readiness is restored. **Narrowed by Phase 1.39:** `POST /api/products/{productRef}/activate` is the only path to `ACTIVE`, gated by one readiness evaluator (completeness, Seller authority, verified email, declared names, `ACTIVE` participant and SELLER role, payment `ENABLED`, commerce approval `APPROVED`, no participant suspension, no `product:activate` restriction, tax classification); restored readiness never re-activates. The commerce gate on `ACTIVE` (row below) remains open | §9.2 |
+| Product activation as an **explicit Seller act**, including explicit reactivation after lost readiness is restored. **Narrowed by Phase 1.39:** `POST /api/products/{productRef}/activate` is the only path to `ACTIVE`, gated by one readiness evaluator (completeness, Seller authority, verified email, declared names, `ACTIVE` participant and SELLER role, payment `ENABLED`, commerce approval `APPROVED`, no participant suspension, no `product:activate` restriction, tax classification); restored readiness never re-activates. The commerce gate on `ACTIVE` (row below) remains open. **Superseded in part by G1-14:** the payment `ENABLED` prerequisite, and the `basisPaymentEnabledSince` activation basis it feeds, now contradict §5 as amended; their replacement by Monacado underwriting and commerce approval is Phase 1.46B | §9.2 |
 | **Legacy Product `promotable` fact** — retired as a governing requirement and superseded by `resaleAvailability`; implementation use to be migrated / removed. **Narrowed by Phase 1.40:** no resale logic reads it, and the Seller UI no longer asks for or shows it (the draft form sends `false`). **Still open:** the `factPromotable` source-version column, the required `promotable` field of the draft route and Product source-record contract, and the published Product capsule `promotable` field remain as compatibility storage; removing them is a later, publication-governed change | §9.3 |
 | Product lifecycle gate on all commerce, seller-direct included | §9.1 |
 | Seller-controlled resale availability, including the `ACTIVE`-only gate on setting `AVAILABLE` and **preservation of the recorded state across lifecycle changes**. **Narrowed by Phase 1.40:** the four states exist as a Seller-authoritative Product-wide record (`ProductResaleAvailabilityAct`, default `NOT_OFFERED`, history preserved), set only through `POST /api/products/{productRef}/resale-availability` under Product authority; `AVAILABLE` is refused unless the effective lifecycle is `ACTIVE`; no lifecycle change rewrites the recorded state; resale-effectiveness (`ACTIVE` and `AVAILABLE`) is derived, never stored. Implemented transitions: `NOT_OFFERED → AVAILABLE`, `AVAILABLE → PAUSED / WITHDRAWN`, `PAUSED → AVAILABLE / WITHDRAWN`. **Still open:** re-opening a `WITHDRAWN` Product (undefined by §9.3, refused); the effect of the state on promoted commerce (below) | §9.3 |
@@ -1022,11 +1383,23 @@ names still binds.
 | **mName correction and reassignment.** No operator path exists to correct or reassign an mName with an audit record (for example, an offensive random draw); no denylist screens issued names | §5.1, §8 |
 | **mName publication.** The mName is not part of any participant capsule projection or public AgentNet identity | §5.1, §30 |
 | **Promotable Catalog scale.** The catalog is derived from authoritative records on every request and sorted in memory; no materialized read model exists | §16.3 |
-| Payout execution | §31 |
+| **Settlement ledger (G1).** No double-entry ledger exists. `TransactionSettlement` and `ProceedsObligation` record per-sale obligations; nothing advances them in Production (`advanceTransactionSettlement` and `advanceProceedsObligation` have no Production caller), and no processor fee, balance transaction, bank cash, or tax-payable account is recorded | §31.2 |
+| **Holds, reserves, holdbacks, and release (G1).** No Settlement Policy, frozen release schedule, reserve, or case-specific holdback exists; the only hold is the derived `payout:receive` / suspension / dispute / reversal refusal inside `advanceProceedsObligation` | §31.3 |
+| **Payee identity and tax information (G1).** No payee legal name, mailing address, TIN / W-9 status, or sanctions-screening record exists; the governing privacy rules of `PAYMENT_PROVIDER_ONBOARDING_AND_ACTIVATION.md` §5 forbid storing them and require reconciliation first | §31.4 |
+| Payout execution — **check disbursement** (initial method) and **ACH qualification and disbursement** (later). Neither exists | §31.5 |
+| **Processor and bank reconciliation (G1).** Reconciliation is local-row only; Stripe balance transactions, processor payouts, bank deposits, check clearing, and tax remittance are not reconciled | §31.6 |
+| **Recovery execution (G1).** Offset, receivables, and write-off are not implemented (`RECOVERY_EXECUTION_DEFERRAL`); the processor dispute fee is read and dropped | §25.1, §27, §31.2 |
+| **Automatic participant reversal (G1-12).** The implemented reversal path (`recordFullReversalInTx`, Phases 1.2–1.12) reverses Seller and Promoter obligations automatically on every full refund and chargeback. That behavior implements the superseded §25.1 text and contradicts §22 and §25.1 as amended; it is Stripe TEST only and has never touched a real obligation. Its replacement by contractual recovery events is open on D4 | §22, §25.1 |
+| **Partial refunds and partial disputes.** Only full reversals can be expressed | §22, §23 |
+| **Stripe Connect retirement (G1-14).** Payment readiness still gates participant activation approval, Product activation and continuity (`ProductActivation.basisPaymentEnabledSince`, NOT NULL), Offer activation and terms changes, Storefront activation, promoted Listing activation and checkout (`PAYMENT_NOT_READY`), and the risk gate (`requireSellerPaymentReadiness`, bootstrapped `true`). The Connect adapter, `ParticipantPaymentAccount` / `ParticipantPaymentRequirementRow`, the onboarding service, the Phase 1.46A operator payment commands and `participant:payment-account` capability, and the `/account` payment step remain. Removal of schema needs a migration path that the Production migration user (no `DROP`) cannot perform as-is | §5, §11, §31.7 |
+| **Listed price versus final price (G1-1).** The snapshot records one `commercialRetailAmountMinorUnits`; no Monacado final-price adjustment, adjustment authority, or separate final price exists. Locus and promoted basis are open (D1–D3) | §15, §17.2–§17.4 |
+| **Shipping economics (G1).** The snapshot records one `shippingAmountMinorUnits` treated as pass-through; no Seller fulfillment facts beyond the FREE / FIXED shipping policy, no shipping reimbursement payable, no label model, label expense, or provider integration exist | §20.1 |
+| **Retailer Authority Audit (G1).** No title-acquisition event, wholesale purchase record, or audit read model exists | §17.1, §17.6 |
+| **Tax payable, filing, and remittance records (G1)**, and **wholesale resale documentation** | §21.1, §21.2 |
 | Digital delivery | §31 |
 | Live Stripe mode | §32 |
-| Tax operating posture | §21 |
-| Activation / review UI. **Narrowed by Phase 1.46A:** a participant completes its own activation prerequisites on `/account` (profile checklist, Marketplace Policy acceptance, support-email verification request, submission) through session-bound routes, and an entitled operator registers and syncs payment accounts and decides activation through a confirmed CLI. **Still open:** an operator review UI; a structured profile beyond the section checklist | §5, §7 |
+| Tax operating posture | §21, §21.1 |
+| Activation / review UI. **Narrowed by Phase 1.46A:** a participant completes its own activation prerequisites on `/account` (profile checklist, Marketplace Policy acceptance, support-email verification request, submission) through session-bound routes, and an entitled operator registers and syncs payment accounts and decides activation through a confirmed CLI. **Superseded in part by G1-14:** the payment-account registration, onboarding-link, and sync commands, the `participant:payment-account` capability, and the payment step are obsolete (Phase 1.46A Revision). **Still open:** an operator review UI; a structured profile beyond the section checklist | §5, §7 |
 | Refund-request routes | §22 |
 | SMTP bounce / complaint ingestion | §29 |
 | Complete AgentNet publication readiness | §30 |
@@ -1148,3 +1521,43 @@ Phase 1.44 owner rulings:
 | 1.44-6 | Acceptance belongs to one cycle; a new cycle inherits none | §16.1, §19 |
 | 1.44-7 | First acceptance answers 201; an identical replay answers 200 with the original `acceptedAt` | §16 |
 | 1.44-8 | Promotional terms are presented exactly, never characterized as better or worse than the standard terms | §16 |
+
+Governance G1 rulings (owner product decision, 2026-11-04 — authoritative
+retail commerce, settlement, and disbursement):
+
+| Ruling | Subject | Section |
+| --- | --- | --- |
+| G1-1 | Monacado final retail-price authority; listed price versus final price; participant economics computed from the listed price only | §15, §17.1 |
+| G1-2 | Monacado is an independent retailer, not a payment intermediary; the four retailer pillars | §17, §17.1 |
+| G1-3 | Just-in-time acquisition; title or resale rights acquired on a bona fide sale before transfer to the Buyer; genuine control | §17.1 |
+| G1-4 | Wholesale = listed applicable price × 0.925 − $1.00, half-up, integer minor units, versioned; negative wholesale refused; formula unchanged | §17.2 |
+| G1-5 | Promoter compensation set by Offer, authorization, and acceptance; allocated within the acquisition amount; unaffected by Monacado adjustment; no double-count | §17.3, §18 |
+| G1-6 | Immutable transaction economics, including final price, adjustment, and shipping components | §17.4 |
+| G1-7 | Seller and Promoter amounts are Monacado's own commercial payables; gross / net subject to accounting review | §17.5 |
+| G1-8 | Seller-defined shipping; Monacado shipping authority; Model A / Model B labels; provider-neutral; separate shipping records | §20.1 |
+| G1-9 | Monacado responsible for sales-tax determination, collection, reporting, and remittance; Stripe Tax for calculation; no third-party MoR substitution | §21 |
+| G1-10 | Tax is a liability with dedicated records; independent of holds; shipping taxation per jurisdiction; resale documentation | §21.1, §21.2 |
+| G1-11 | Retailer Authority Audit | §17.6 |
+| G1-12 | Monacado bears refunds and chargebacks; participant recovery is a separate contractual event; **supersedes** the Governance 2A automatic-reversal rule of §25.1 (ruling W) and the §22 snapshot-reversal bullet | §22, §23, §24, §25, §25.1, §26 |
+| G1-13 | Buyer payments on Monacado's own Stripe account; Monacado-controlled settlement arrangement subject to approval; double-entry ledger; holds from capture confirmation; versioned Settlement Policy; reserves and holdbacks | §31.1–§31.3 |
+| G1-14 | Seller and Promoter Stripe Connect accounts not required; Monacado underwriting and commerce approval replace Stripe underwriting and payment readiness; payout eligibility independent of activation; Connect architecture retired | §4, §5, §5.1, §6, §9, §11, §31.4, §31.7 |
+| G1-15 | Mailed check first; `PAID` only on confirmed clearing; mailing is not identity or address proof; ACH only after governed qualification | §31.5 |
+| G1-16 | Reconciliation across processor, bank, ledger, checks, ACH, and tax; findings, never silent rewrites | §31.6 |
+| G1-17 | External approval gates before live operations, none claimed; a test-mode sale is not a settled sale | §32 |
+
+Decisions G1 did not make, recorded so that none is resolved silently. Each
+interim rule is the pre-G1 rule or the absence of any authority to act:
+
+| Open | Question | Interim rule until ruled |
+| --- | --- | --- |
+| D1 | Does the retailer model keep the Promoter's promoted listed-price authority and retail spread (§15, §18, MoR model §D), or does a Seller-defined price become the promoted basis as G1's formula literally reads? | Kept: the Promoter's listed price is the promoted applicable price |
+| D2 | Does the Seller-defined price live in the Product profile (as G1 describes) or on the seller-direct Listing (§15)? | The Listing |
+| D3 | Who may adjust the final retail price, within what limits (including below wholesale), with what disclosure, and at what scope (Order, Listing, campaign)? | No adjustment may be made; none is implemented |
+| D4 | On what contractual grounds is a Seller payable or Promoter compensation reduced after a refund, return, or chargeback (defect, non-delivery, Seller-attributable dispute, the Seller's bound refund policy, fraud)? | No automatic reduction; implemented automatic reversal is a TEST-only gap (§34) |
+| D5 | Settlement Policy values: hold period, reserve rate and period, release conditions, minimum disbursement, stale-check period | None set; nothing is released |
+| D6 | Model A shipping reimbursement basis: the Seller-defined charge, a schedule, or actual cost with a cap? | None payable live |
+| D7 | The bona fide sale instant at which title or resale rights transfer, and digital-product rights | Legal drafting (Register A) |
+| D8 | Whose Buyer-facing return and refund policy governs — the Seller's versioned refund policy (§22) adopted by Monacado, or a Monacado policy? | §22 unchanged |
+| D9 | Whether the Monacado Chargeback Fee (§25.2) is compatible with pillar 3, and its contractual basis | §25.2 unchanged; TEST only |
+| D10 | The underwriting process (identity, business verification, sanctions) behind Monacado commerce approval, and whether `ParticipantCommerceApproval` is its decision of record | Commerce approval is the decision of record for Stripe test mode only |
+| D11 | Removing obsolete Connect schema needs `DROP`, which the Production migration user lacks: approve a privileged migration path, or retain the empty tables as inert history | Tables retained; no code may rely on them after Phase 1.46B |

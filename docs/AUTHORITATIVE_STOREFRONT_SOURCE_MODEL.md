@@ -9,6 +9,12 @@
 > entitlement is governed by Contract §11 — one included private Storefront,
 > with more than one requiring public marketplace identity, payment readiness,
 > and a paid entitlement. The body below is not yet reconciled.
+>
+> **Governance G1 (G1-14, G1-1).** The payment-`ENABLED` gate on Storefront
+> activation is superseded (Contract §11, §31.7). The rule that Monacado never
+> automatically changes a Promoter's retail price stands: Monacado's final
+> retail price is a separate fact that never rewrites the listed price
+> (Contract §15).
 
 Status: **binding** for the Storefront track. Subordinate to
 [`TRANSACTIONAL_TRUTH_AND_CAPSULE_PROJECTION_ADR.md`](TRANSACTIONAL_TRUTH_AND_CAPSULE_PROJECTION_ADR.md)

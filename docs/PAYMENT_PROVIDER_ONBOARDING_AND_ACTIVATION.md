@@ -1,5 +1,16 @@
 # Payment-provider Onboarding and Activation (Phase 0M.8)
 
+> **Superseded in part by Governance G1 (G1-14).** Seller and Promoter Stripe
+> Connect accounts are no longer required. §1–§7 — the provider payment-account
+> model, the readiness lifecycle, "readiness is always the provider's answer",
+> and payment readiness as a gate on activation and payout — are **superseded**
+> for participants by Contract §5, §31.4, and §31.7. The §5 prohibition on
+> storing legal names, addresses, tax IDs, and bank details is superseded **for
+> payee records** (Contract §31.4). §8–§11 (submission versus governed
+> approval, review authority, separation of duties, decision outcomes, the
+> `RESTRICTED` / `SUSPENDED` gate) **remain governing detail.** The body below
+> is not yet reconciled.
+
 Status: **binding** for the 0M marketplace track, subordinate to
 [`CDD_ARCHITECTURE_DECISIONS.md`](CDD_ARCHITECTURE_DECISIONS.md) and
 [`MARKETPLACE_ACCOUNT_ROLE_AND_ACTIVATION_ARCHITECTURE.md`](MARKETPLACE_ACCOUNT_ROLE_AND_ACTIVATION_ARCHITECTURE.md).

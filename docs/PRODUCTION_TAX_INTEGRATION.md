@@ -1,5 +1,12 @@
 # Production Tax Integration (Phase 1.6)
 
+> **Governance G1.** Monacado is responsible for determining, collecting,
+> reporting, and remitting retail sales tax (Contract §21); collected tax is a
+> liability with dedicated records and is never subject to participant holds
+> (§21.1); wholesale resale documentation is governed by §21.2. This document's
+> "Monacado files nothing and remits nothing" boundary records the
+> implementation, not the rule; no live filing or remittance is authorized.
+
 Phase 1.2 built a provider-neutral tax boundary and deliberately put no vendor
 behind it. This phase puts one there: **Stripe Tax**, in test mode, behind the
 unchanged `TaxCalculationPort` — plus the authoritative Product fact a real

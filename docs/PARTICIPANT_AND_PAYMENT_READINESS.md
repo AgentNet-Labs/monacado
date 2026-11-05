@@ -1,5 +1,13 @@
 # Governed Participant and Payment Readiness — Phase `1.46A`
 
+> **Governance G1 (G1-14).** The payment-account registration, onboarding-link,
+> and sync commands, the `participant:payment-account` capability, the
+> `PAYMENT_ACCOUNT_REGISTERED` / `PAYMENT_READINESS_OBSERVED` act kinds, the
+> `/account` payment step, the runbook's payment steps, and the transfers-only
+> gap note are **superseded** and are removed by the Phase 1.46A Revision. The
+> participant prerequisite routes, readiness-act audit, and
+> `operator:activation-decide` remain.
+
 **Status:** implemented locally. Migration
 `20261103120000_add_participant_readiness_act` is additive and **must be applied
 to Production before this code is pushed** (CLAUDE.md, migration-bearing

@@ -10,6 +10,10 @@
 > 1.2; dispute and chargeback machinery was built at Phases 1.11–1.12 (Stripe
 > TEST), and dispute, reversal, and Chargeback Fee rules are governed by
 > Contract §23–§27. The body below is not yet reconciled.
+>
+> **Governance G1.** The payment-account-readiness risk gate (§4) is superseded
+> (Contract §31.7). Live-commerce gates are extended by Contract §32 (G1-17),
+> and the payout hold is elaborated by the Settlement Policy of Contract §31.3.
 
 **Status:** implemented. The controls that must exist **before** live money can
 ever be enabled — not the enabling of it.

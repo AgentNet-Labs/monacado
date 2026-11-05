@@ -15,7 +15,7 @@ rules.
 4. **Governing detail** — incorporated by the Contract, each for one domain:
    [MoR business model](MONACADO_MOR_BUSINESS_MODEL.md) ·
    [account, role, and activation](MARKETPLACE_ACCOUNT_ROLE_AND_ACTIVATION_ARCHITECTURE.md) ·
-   [payment-provider onboarding](PAYMENT_PROVIDER_ONBOARDING_AND_ACTIVATION.md) ·
+   [payment-provider onboarding](PAYMENT_PROVIDER_ONBOARDING_AND_ACTIVATION.md) (§8–§11 only, G1) ·
    [versioned commercial policy](VERSIONED_COMMERCIAL_POLICY_AND_ACTIVATION_RISK.md) ·
    [assortment and Listing rules](MARKETPLACE_ASSORTMENT_AND_LISTING_RULES.md) ·
    [Offer source model](AUTHORITATIVE_OFFER_SOURCE_MODEL.md) ·
@@ -27,13 +27,16 @@ rules.
    [pre-live commerce controls](PRE_LIVE_COMMERCE_CONTROLS.md) ·
    [tax integration](PRODUCTION_TAX_INTEGRATION.md) ·
    [refund governance and receipts](MARKETPLACE_REFUND_GOVERNANCE_AND_RECEIPTS.md) ·
-   [Product completeness profile](PRODUCT_COMPLETENESS_PROFILE.md)
+   [Product completeness profile](PRODUCT_COMPLETENESS_PROFILE.md) ·
+   [retail commerce and settlement](RETAIL_COMMERCE_AND_SETTLEMENT_ARCHITECTURE.md) ·
+   [contract requirements register](CONTRACT_REQUIREMENTS_REGISTER.md)
 5. **Implementation specs** — phase specs for capsules, persistence, publication,
    checkout, notifications, tax, and refunds. Listed in
    [`DOCUMENT_AUTHORITY.md` §4](DOCUMENT_AUTHORITY.md#4-implementation-spec).
 6. **Roadmap / status** —
    [`POST_0E7_MARKETPLACE_ROADMAP.md`](POST_0E7_MARKETPLACE_ROADMAP.md) ·
-   [`PRODUCT_PUBLICATION_WORKER_OPERATIONS_TRACK.md`](PRODUCT_PUBLICATION_WORKER_OPERATIONS_TRACK.md).
+   [`PRODUCT_PUBLICATION_WORKER_OPERATIONS_TRACK.md`](PRODUCT_PUBLICATION_WORKER_OPERATIONS_TRACK.md) ·
+   [`G1_IMPLEMENTATION_TRACEABILITY.md`](G1_IMPLEMENTATION_TRACEABILITY.md).
    Sequencing only; creates no business authority.
 7. **Historical / superseded material**
    - `Monacado_New_Thesis_and_Initial_Site_Map.docx` — **product-origin history.

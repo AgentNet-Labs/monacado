@@ -11,6 +11,11 @@
 > acquisition amount − wholesale + commission, never negative. Promotional
 > availability also requires public marketplace identity (Contract §12). The
 > body below is not yet reconciled.
+>
+> **Governance G1 (G1-14).** The payment-`ENABLED` gate on Offer activation is
+> superseded by Monacado underwriting and commerce approval (Contract §5,
+> §31.7). Offer wholesale and commission authority are unchanged (Contract
+> §17.3).
 
 Status: **binding** for the Offer track. Subordinate to
 [`TRANSACTIONAL_TRUTH_AND_CAPSULE_PROJECTION_ADR.md`](TRANSACTIONAL_TRUTH_AND_CAPSULE_PROJECTION_ADR.md)

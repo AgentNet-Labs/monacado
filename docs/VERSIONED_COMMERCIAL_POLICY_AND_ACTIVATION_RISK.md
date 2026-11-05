@@ -1,5 +1,12 @@
 # Versioned Commercial Policy and Activation Risk (Phase 0M.R1)
 
+> **Governance G1.** Holds, reserves, holdbacks, and payout-method eligibility
+> are now governed by Contract §31.3–§31.5 as versioned Settlement Policy, not
+> deferred to 0M.R2; payment readiness as a risk input is superseded (Contract
+> §31.7). The wholesale-acquisition policy described here is unchanged and is
+> applied to the **listed** price (Contract §17.2). The body below is not yet
+> reconciled.
+
 Status: **binding** for the 0M marketplace track, subordinate to
 [`CDD_ARCHITECTURE_DECISIONS.md`](CDD_ARCHITECTURE_DECISIONS.md),
 [`MONACADO_MOR_BUSINESS_MODEL.md`](MONACADO_MOR_BUSINESS_MODEL.md), and

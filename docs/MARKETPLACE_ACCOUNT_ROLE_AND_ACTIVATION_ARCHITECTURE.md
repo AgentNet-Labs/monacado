@@ -10,6 +10,13 @@
 > Contract §7 — Account email verification is the authoritative marker, and
 > `ParticipantProfile.emailVerifiedAt` is a legacy / deprecation candidate. The
 > body below is not yet reconciled.
+>
+> **Governance G1 (G1-14).** Stripe is no longer the participant payment
+> provider. Every rule here that activation, Storefront, Offer, payout, or
+> commission capability requires provider payment readiness (§4.3, §5, §10) is
+> superseded by Contract §5, §31.4, and §31.7: Monacado underwriting and
+> commerce approval gate commerce, and payout eligibility is independent of
+> activation.
 
 Status: **binding** for the 0M marketplace track, subordinate to
 [`CDD_ARCHITECTURE_DECISIONS.md`](CDD_ARCHITECTURE_DECISIONS.md).

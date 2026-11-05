@@ -1,5 +1,9 @@
 # Executable Checkout and Stripe Test Mode — Phase `1.0`
 
+> **Governance G1 (G1-14).** Buyer checkout on Monacado's own Stripe account
+> stands (Contract §31.1). Its Stripe Connect sections are historical:
+> participant Connect accounts are not required (Contract §31.7).
+
 **Status:** implemented. The first **operational** phase, and the one that ends
 the pre-operational `0M` numbering.
 
