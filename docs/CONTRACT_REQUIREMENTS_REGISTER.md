@@ -8,8 +8,10 @@
 > detail document, and where they conflict, they control.
 >
 > Amended by **G1-D1** (Promoter pricing authority), **G1-C** (cart
-> lifetime and commercial commitment), and **G1-M** (multi-item commerce, US /
-> USD market eligibility, network-origin risk, commission basis).
+> lifetime and commercial commitment), **G1-M** (multi-item commerce, US /
+> USD market eligibility, network-origin risk, commission basis), and **G1-S**
+> (Seller shipping profiles and automatic fulfillment bundling; resolves D22,
+> narrows D6).
 >
 > **This is a requirements specification, not a contract.** It is the brief for
 > drafting and legal review. Nothing here is legal advice, and nothing here
@@ -57,7 +59,7 @@ Responsible party: Monacado (buyer) and Seller (supplier).
 | A6 | Sequence of title / resale rights, control, and risk of loss, Seller → Monacado → Buyer; genuine control | §17.1 | LEGAL | T2a | Audit: title event per sale | D7; UCC / digital-rights review |
 | A7 | Product representations and warranties (conformity, legality, IP, safety, accurate content) | §17.1 (pillar 3) | LEGAL | — | — | Product-category rules |
 | A8 | Seller fulfillment obligations on Monacado's behalf; service standards | §20.1, §17.1 (pillar 4) | APPROVED (intent) / LEGAL | SHIP | Tracking / delivery evidence | Agreement D |
-| A9 | Shipping compensation per Agreement D; no duplicate reimbursement when Monacado supplies the label | §20.1 | APPROVED | SHIP | Ledger invariant | D6 |
+| A9 | Shipping compensation per Agreement D: under Model A, the Seller-defined charge the Seller's governing shipping rule produces for each fulfillment bundle; no true-up for actual label cost in either direction; no duplicate reimbursement when Monacado supplies the label | §20.1, §20.13 | APPROVED (G1-S) | CART-1 (record), SHIP (payable) | Bundle compensation column; ledger invariant | D6 (Model B residual) |
 | A10 | Promotional compensation: the Seller sets the commission `C` (fixed, or a percentage of a basis amount stated by the Offer version) and funds it out of the wholesale acquisition price `W`; the amount is fixed by the Offer version and never changes with wholesale terms; `C ≤ W` at commitment; Seller net `W − C`; Promotion Authorization and Promoter acceptance govern; no Promoter pricing | §15–§16.3, §17.3, §18 | APPROVED (G1-D1, G1-M) / OPEN (percentage basis) | authorization and acceptance exist; D1 economics: 1.46B | Snapshot: Offer version, authorization, acceptance; cart commitment lot | D18 |
 | A11 | Returns, defects, recalls, and supplier remedies; Monacado bears the Buyer remedy, and recovery from the Seller requires a stated contractual ground | §17.1 (pillar 3), §22, §25.1 | OPEN / LEGAL | T3c (recovery events) | Recovery journal cites the clause | D4, D8 |
 | A12 | Chargeback recovery and indemnity, if any, as separate contractual events; never automatic | §25.1 | OPEN / LEGAL | T3c | — | D4, D9 |
@@ -113,15 +115,16 @@ Responsible party: Monacado (seller of record) and Buyer.
 | C14 | One checkout ships to exactly one Buyer-designated destination; several Sellers may ship separately to it; a Buyer needing several destinations checks out separately | §20.9 | APPROVED (G1-M) | CART-1 | Order destination snapshot | — |
 | C15 | Sales are to US Buyers only, in USD only, to authorized US destinations; territories and military addresses only as policy states | §8.1 | APPROVED (G1-M) / LEGAL (wording) | Market / risk phase | Market Eligibility Policy version on the decision | D19 |
 | C16 | Network and risk evidence (IP address, network signals, any disclosed secondary probe) is collected for fraud prevention and eligibility; a refusal may follow when required evidence is unavailable | §8.2–§8.4 | APPROVED (G1-M) / LEGAL (privacy notice) | Market / risk phase | Risk decision record | D20, D21 |
+| C17 | Basket invoice: per Seller bundle, the Products and quantities, ships-from city and state, the shipping charge, and an estimated delivery window or "Delivery estimate unavailable"; estimates are not guarantees; the final total is shown before payment | §20.13, §20.14 | APPROVED (G1-S) / LEGAL (wording) | CART-1 | Bound final shipping quote on the Order | — |
 
 ## D. Seller Fulfillment and Shipping Terms
 
 | ID | Requirement | Rule | Status | Control | Validation / audit | Dependencies |
 | --- | --- | --- | --- | --- | --- | --- |
 | D-1 | Model A (Seller-procured, default) and Model B (Monacado label) | §20.1 | APPROVED | SHIP | Fulfillment method on Order | — |
-| D-2 | Seller-defined shipping charge and fulfillment facts in the Product profile | §20.1 | APPROVED | exists (FREE / FIXED only); SHIP | Product source version | — |
-| D-3 | Monacado shipping-price authority; Seller compensation unaffected | §20.1 | APPROVED | SHIP | Order shipping records | — |
-| D-4 | Model A reimbursement amount and basis | §20.1 | OPEN | SHIP | Shipping payable | D6 |
+| D-2 | Seller shipping rules in one versioned Seller shipping profile (ship-from, served US destinations, rule, handling, transit, restrictions), optional Storefront overrides for Seller-owned Storefronts, and Product shipping attributes (exception class, weight where needed, ship-from override); the Seller never defines bundles or combinations | §9, §20.1, §20.10, §20.11 | APPROVED (G1-S) | CART-1a (the Phase 1.38 per-Product FREE / FIXED policy is superseded) | Profile version and Product attributes frozen on each lot | — |
+| D-3 | Monacado final Buyer-facing shipping authority; Seller compensation unaffected; differences are Monacado's; no automated repricing | §20.1, §20.13 | APPROVED (rule) / OPEN (adjustment authority) | CART-1 (separate columns); adjustment later | Five distinct per-bundle shipping facts | D23 |
+| D-4 | Model A compensation basis: the rule's charge for the bundle (G1-S). Still open: Model B packaging / handling compensation and any Seller-specific exception | §20.1, §20.13 | APPROVED (Model A) / OPEN (Model B, exceptions) | CART-1 (obligation record), SHIP-1 / T2a (payable) | Shipping-compensation obligation per bundle | D6 |
 | D-5 | Carrier selection rules, origin, package data accuracy | §20.1 | LEGAL / ops | SHIP | — | — |
 | D-6 | Label costs and Monacado volume discounts belong to Monacado; no duplicate reimbursement | §20.1 | APPROVED | SHIP | Ledger invariant | — |
 | D-7 | Tracking and proof of delivery obligations | §20.1 | APPROVED | SHIP | Tracking events | — |
@@ -129,7 +132,9 @@ Responsible party: Monacado (seller of record) and Buyer.
 | D-9 | Returns and reverse logistics; return-to-Seller and its credit, if any | §22 | OPEN / LEGAL | SHIP, T3c | — | D4, D8 |
 | D-10 | Fulfillment service standards (handling time, cancellation) | §17.1 (pillar 4) | LEGAL / ops | — | — | — |
 | D-11 | Multi-origin shipments to one destination; shipment grouping; no assumption of one shipment per unit | §20.1, §20.9 | APPROVED (G1-M) | CART-1 (grouping), SHIP | Shipment group on Order line | — |
-| D-12 | How the Seller-defined charge applies across units and lines of one shipment | §20.1 | OPEN | CART-1 / SHIP | Shipping charge record | D22 |
+| D-12 | How the Seller's rule applies across units and lines: Monacado builds fulfillment bundles automatically (Seller, origin, profile, exception class) and applies each rule once per bundle; rules `FREE`, `FLAT_PER_SELLER_ORDER`, `FIXED_PER_UNIT`, `BASE_PLUS_ADDITIONAL_UNIT`, `ORDER_VALUE_TIERS` (Seller subtotal only), `WEIGHT_TIERS`; exceptions `SHIPS_SEPARATELY`, `ADDITIONAL_HANDLING`, `OVERSIZED`, `DIGITAL`; no guessed quote | §20.11, §20.12 | APPROVED (G1-S; resolves D22) | CART-1 | Bundle record with method, basis, and tier | D24 |
+| D-13 | Seller's fulfillment duties under Model A: buy labels, package, ship to the one destination, supply tracking where applicable, meet handling commitments stated in its profile | §20.1, §20.13 | APPROVED (G1-S) / LEGAL (wording) | SHIP-1 | Seller shipment record per bundle | D-7, D-10 |
+| D-14 | Seller's handling and transit statements are estimates shown to Buyers; never guarantees unless a guarantee is governed | §20.14 | APPROVED (G1-S) / LEGAL (wording) | CART-1 | Estimate inputs digest on bundle | — |
 
 ## E. Participant Payment and Reserve Terms
 
@@ -191,4 +196,5 @@ title (A5–A6, C4), risk (A11–A13, B8, C8), care (C6, D-10), shipping (A9,
 D-1–D-9), tax (A15, F2, F8, G6), payables and settlement (A14, B5, E1–E12),
 identity and privacy (F1–F11), external review (G1–G10). G1-C and G1-M:
 cart and checkout (A19–A20, B11, C11–C14, D-11–D-12), market eligibility
-(A21, B12, C15, F11), network risk and privacy (C16, F10).
+(A21, B12, C15, F11), network risk and privacy (C16, F10). G1-S: shipping
+profiles, bundles, compensation, and estimates (A9, C17, D-2–D-4, D-12–D-14).

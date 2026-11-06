@@ -15,7 +15,9 @@
 > **Installed:** Governance G1, against local `8a7ccf4` (Production `affd0fb`);
 > amended by G1-D1 (Promoter pricing authority), against local `48019a2`; by
 > G1-C (cart commitment), against `056b8b4`; and by G1-M (multi-item commerce,
-> one destination, commission basis, US / USD market), against `02fb8d0`.
+> one destination, commission basis, US / USD market), against `02fb8d0`; and by
+> G1-S (Seller shipping profiles, automatic fulfillment bundles; resolves D22),
+> against `d8b560f`.
 > Documentation only: no code, schema, migration, or Production change.
 
 This document states **architecture and rules**. It does not claim that any of
@@ -177,17 +179,22 @@ support and complaint record per Order with escalation ownership.
 
 | Fact | Owner | Where |
 | --- | --- | --- |
-| Default shipping charge, origin, weight, dimensions, options, destination restrictions, handling | Seller | Product profile (today: FREE / FIXED shipping policy only) |
-| Final Buyer shipping charge | Monacado | Order (today: `quotedShippingAmountMinorUnits`, snapshot `shippingAmountMinorUnits`) |
-| Fulfillment method (Model A / B) | Monacado under the Fulfillment Terms | Order |
-| Shipping reimbursement owed to the Seller | Fulfillment Terms (D6) | Order, then ledger |
+| Shipping rule, ship-from, served destinations, handling, transit, restrictions (G1-S) | Seller | Versioned Seller shipping profile, Storefront overrides (today: per-Product FREE / FIXED only, superseded) |
+| Exception class, unit weight, handling charge, ship-from override | Seller | Product source version |
+| Fulfillment bundles | Monacado (deterministic) | Bound final shipping quote on the Order |
+| Seller-defined shipping charge (the rule's result) | Seller rule | Fulfillment bundle |
+| Final Buyer shipping charge | Monacado (= Seller charge until D23) | Fulfillment bundle (today: one `quotedShippingAmountMinorUnits`, snapshot `shippingAmountMinorUnits`) |
+| Fulfillment method (Model A / B) | Monacado under the Fulfillment Terms | Order / bundle |
+| Seller shipping compensation | Model A: the Seller-defined charge (G1-S; D6 narrowed) | Bundle, then obligation and ledger |
 | Label expense | Monacado (Model B) | Label record, ledger |
 
 ### 5.2 Label models
 
-- **Model A — Seller-procured (initial default).** The Seller buys the label.
-  Monacado owes the agreed reimbursement — never the Seller's actual cost unless
-  the terms say so (D6). Tracking and delivery evidence come from the Seller.
+- **Model A — Seller-procured (initial default).** The Seller buys the label,
+  packages, ships, and supplies tracking. Monacado owes the shipping
+  compensation the Seller's rule produced for the bundle — never the Seller's
+  actual label cost, with no true-up either way, unless an exception is
+  governed (G1-S; Contract §20.13).
 - **Model B — Monacado-provided.** Monacado buys the label and pays the
   provider. **Invariant:** an Order with a Monacado-paid label carries **no**
   label reimbursement payable. Packaging / handling compensation, if agreed, is a
@@ -207,12 +214,14 @@ are adjustment records, never edits.
 
 - A checkout has exactly one physical destination; a line can never carry its
   own. Digital lines need none but remain US-Buyer-only (Contract §8.1).
-- Physical lines are grouped into **shipment groups** by Seller and origin;
-  each group carries its origin, package facts, fulfillment responsibility, and
-  costs. A multi-quantity line is not assumed to be one shipment per unit.
-- Shipping records (§5.3) are kept per shipment group and attributed to lines
-  for tax and accounting. How a Seller-defined charge applies across units and
-  lines of one group is D22.
+- Physical units are grouped automatically into **fulfillment bundles** by
+  Seller, ship-from, profile, fulfillment method, and exception class (G1-S;
+  Contract §20.12); a bundle is not necessarily one package. A multi-quantity
+  line is not assumed to be one shipment per unit.
+- Shipping records (§5.3) are kept **per bundle**; each physical line belongs to
+  its bundles by units and is **never allocated a share** of a bundle's charge
+  (no governed allocation rule exists). Each Seller's rule applies per bundle,
+  independent of every other Seller (Contract §20.11–§20.12; D22 resolved).
 - Origins and destinations must be authorized US locations (Contract §8.1).
 
 ---
@@ -503,7 +512,9 @@ G1-C, and D13, D14, D16 by G1-M): the seller-direct price locus; final-price
 adjustment governance; recovery grounds; capsule availability (D15); the TEST
 sale ordering (D17); the percentage-commission basis (D18); territories and
 military addresses (D19); Risk Policy content (D20); risk-evidence retention and
-vendor (D21); the multi-unit shipping charge basis (D22);
-Settlement Policy values; the Model A reimbursement basis; the bona fide sale
+vendor (D21); Buyer-facing shipping adjustment authority (D23); mixed profile
+versions in one bundle (D24; interim rule set); Settlement Policy values; the
+Model B packaging / handling compensation basis (D6 residual; D22 resolved by
+G1-S); the bona fide sale
 instant; Buyer return-policy authority; the Chargeback Fee under pillar 3; the
 underwriting process; and the removal path for Connect tables.

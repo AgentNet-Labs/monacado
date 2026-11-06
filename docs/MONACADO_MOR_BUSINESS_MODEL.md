@@ -1,5 +1,12 @@
 # Monacado Merchant-of-Record Business Model
 
+> **G1-S (2026-11-06).** §H is refined by Contract §20.10–§20.14: Sellers set
+> shipping rules in a versioned profile; Monacado builds fulfillment bundles and
+> charges each Seller's rule per bundle; the Seller's Model A compensation is
+> the rule's charge, not its label cost; Monacado's Buyer-facing charge is
+> distinct and any difference is Monacado's. Shipping stays outside the
+> wholesale and commission bases.
+
 > **Authority status (Documentation Governance 2B).** Remains **governing
 > detail** for the Merchant-of-Record commercial model and transaction economics
 > ([`DOCUMENT_AUTHORITY.md`](DOCUMENT_AUTHORITY.md) §3). Where it conflicts with

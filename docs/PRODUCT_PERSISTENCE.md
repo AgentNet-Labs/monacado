@@ -1,5 +1,12 @@
 # Product Source-Record Persistence (Phase 0D)
 
+> **G1-S (2026-11-06).** `shippingPolicyMethod` and `shippingFixed*` (Phase
+> 1.38) are superseded by Seller shipping profiles and Product shipping
+> attributes (Contract §20.10–§20.11). The columns are retained as inert history
+> (the Production migration user has no `DROP`); CART-1a stops writing and
+> reading them. Design:
+> [`CART_COMMERCIAL_COMMITMENT_DESIGN.md`](CART_COMMERCIAL_COMMITMENT_DESIGN.md) §5.
+
 The first real database persistence layer for authoritative Product source
 records. The database stores the enduring Product identity and its **immutable
 source-record version history**. Capsule candidates are **not** stored — they are

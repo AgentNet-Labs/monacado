@@ -1,5 +1,10 @@
 # Marketplace Refund Policy Governance and the Receipt Contract (Phase 1.10)
 
+> **G1-S (2026-11-06).** Shipping is charged per automatic **fulfillment
+> bundle** (Contract §20.12–§20.13). Shipping refundability applies to a
+> bundle's Buyer-facing charge; a bundle charge is never apportioned across
+> lines (Contract §20.6), which keeps the rule below against apportionment.
+
 > **Authority status (Documentation Governance 2B).** Remains **governing
 > detail** for refund governance and the receipt contract
 > ([`DOCUMENT_AUTHORITY.md`](DOCUMENT_AUTHORITY.md) §3). Where it conflicts with

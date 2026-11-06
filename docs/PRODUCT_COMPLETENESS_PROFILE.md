@@ -1,5 +1,17 @@
 # Product Completeness Profile
 
+> **G1-S (2026-11-06; Contract §9, §20.10–§20.11).** The per-Product `FREE` /
+> `FIXED` shipping policy of §4.2 and §5.1 is **superseded** as the Seller's
+> governing shipping term. A Seller's shipping rules live in its versioned
+> **Seller shipping profile**; the Product carries only its shipping attributes
+> (exception class, unit weight where a rule needs it, handling charge for
+> `ADDITIONAL_HANDLING`, optional ship-from override). A `PHYSICAL` Product is
+> complete for shipping only when a governing profile exists and every fact its
+> rule needs is present; a missing weight is never defaulted. The §5.1
+> distinction between the Seller's rule and the transaction shipping amount
+> stands — the amount is now computed per fulfillment bundle. The body below is
+> not yet reconciled (phase CART-1a).
+
 **Status:** GOVERNING DETAIL for the domain **Product completeness**, incorporated
 by [`MONACADO_PROJECT_CONTRACT.md`](MONACADO_PROJECT_CONTRACT.md) §9.1 and
 classified in [`DOCUMENT_AUTHORITY.md`](DOCUMENT_AUTHORITY.md) §3.

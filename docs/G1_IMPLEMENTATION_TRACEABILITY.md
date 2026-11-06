@@ -8,7 +8,8 @@
 > [`RETAIL_COMMERCE_AND_SETTLEMENT_ARCHITECTURE.md`](RETAIL_COMMERCE_AND_SETTLEMENT_ARCHITECTURE.md).
 >
 > **State as of:** local `HEAD` `8a7ccf4` plus the G1 documentation commit
-> (G1-D1, G1-C, and G1-M sections against `48019a2`, `056b8b4`, `02fb8d0`);
+> (G1-D1, G1-C, G1-M, and G1-S sections against `48019a2`, `056b8b4`,
+> `02fb8d0`, `d8b560f`);
 > Production `affd0fb` (deployment `dpl_6M8b8CexscbV6GdibdXHJ9ey2H4s`, 52
 > migrations). Stripe is TEST only (`STRIPE_MODES = ["TEST"]`).
 
@@ -48,8 +49,8 @@ VERIFIED or LOCAL.
 | Drop `ParticipantPaymentAccount*` tables | §31.7 | EXTERNAL (D11) | Production had 0 participants at the Phase 1.46 deployment check, so no rows; re-verify row counts and dependencies before removal | 1.46B or later |
 | Double-entry ledger, accounts, sale / refund / dispute postings | §31.2 | APPROVED | None | T2a |
 | Tax-payable accounts and records | §21.1 | APPROVED | Tax transaction records exist (TEST) | T2a |
-| Shipping records: Seller charge, final charge, reimbursement, method on Order | §20.1 | APPROVED | FREE / FIXED Seller policy; one shipping amount | T2a (records), SHIP-1 |
-| Model A reimbursement basis | §20.1 | EXTERNAL (D6) | — | SHIP-1 |
+| Shipping records per fulfillment bundle: Seller-defined charge, Seller compensation, Buyer charge, label expense, shipping tax, method (G1-S) | §20.1, §20.13 | APPROVED | Per-Product FREE / FIXED policy (superseded); one shipping amount | CART-1 (bundle records), T2a (postings), SHIP-1 (shipment / tracking) |
+| Model A compensation basis | §20.1, §20.13 | APPROVED (G1-S: the rule's charge per bundle); EXTERNAL (D6 residual: Model B, exceptions) | — | CART-1 (obligation), SHIP-1 |
 | Shipping provider integration (labels, tracking) | §20.1 | LATER | — | SHIP-2 (not launch) |
 | Settlement Policy, frozen schedules, release evaluator, reserves, holdbacks | §31.3 | APPROVED (structure); EXTERNAL (D5 values) | `advanceProceedsObligation` holds; no caller | T2b |
 | Stripe fee and balance-transaction capture; dispute fee journaled | §31.6, §27 | APPROVED | Fee read and dropped | T2c |
@@ -92,7 +93,7 @@ CART-1 and MER-1.
 | **T3a** | Payee record, check lifecycle, two-person approval, clearing reconciliation | T2b, T2c; banking, tax-documentation, sanctions, privacy approvals | gated; refuses `LIVE` until approved |
 | **T3b** | ACH qualification and origination | T3a; ODFI / provider agreement | gated |
 | **T3c** | Contractual recovery, offset, receivables, write-off; retire automatic reversal | T2a; D4 | gated |
-| **SHIP-1 / SHIP-2** | Shipping records and reimbursement (with T2a); later a provider-neutral label port | D6 for SHIP-1 payables | additive |
+| **SHIP-1 / SHIP-2** | Seller shipment and tracking records per fulfillment bundle, shipping-compensation postings (with T2a); later a provider-neutral label port (Model B) | CART-1 bundles; D6 residual only for Model B | additive |
 | **TAX-1 / TAX-2** | Tax-payable records (with T2a); later filing / remittance integration | Tax adviser; filing-partner evaluation | gated |
 
 **The first Stripe TEST promoted sale needs 1.46A Revision and 1.46B only** —
@@ -219,7 +220,7 @@ findings: [`CART_COMMERCIAL_COMMITMENT_DESIGN.md`](CART_COMMERCIAL_COMMITMENT_DE
 | Checkout consumes commitments; non-commercial re-checks only | §20.5 | **No** — `prepareCheckout` re-reads current versions twice | CART-1 |
 | Bounded, single-use checkout window; no renewal | §20.5 | **No** — no `expires_at`; Phase 1.1 forbids `expiresAt` | CART-1 |
 | Payment outside the window never forms a sale; recorded and automatically refunded (G1-M) | §20.5 | **No** — 409 loop, no exception record | CART-1 |
-| Shipping frozen at commitment; tax at checkout | §20.6 | Tax yes (pre-Order); shipping hard-coded 0 | CART-1 (FREE / FIXED); D6 for reimbursement |
+| Shipping frozen at commitment; tax at checkout | §20.6 | Tax yes (pre-Order); shipping hard-coded 0 | CART-1 (G1-S profiles and bundles: profile version frozen on the lot, quote bound at checkout) |
 
 **Sequence.** 1.46A Revision → 1.46B (Connect removal + G1-D1 pricing) →
 **CART-1** (cart, commitment, checkout from cart, window, late-payment handling,
@@ -253,7 +254,7 @@ Contract §8.1–§8.4, §15, §17.1, §17.3, §18–§20.9, §28 (G1-M, 2026-11
 | Multi-item, multi-Seller, multi-Promoter, multi-quantity cart; one payment | §20.8 | **No** — Order binds one Listing; Stripe sends one `quantity: 1` line named "Monacado order" (`stripe-buyer-payment-adapter.ts:94, 261-271`) | CART-1 |
 | Commitment lots; LIFO reductions | §20.3 | **No** | CART-1 |
 | Multi-line Order; atomic completion; no partial `PAID` | §20.5, §20.8 | **No** — snapshot, PurchaseEvidence, OrderBuyerSnapshot, OrderTaxEvidence, OrderTaxTransaction, OrderRefund, OrderTaxReversal each `orderId` UNIQUE | CART-1 |
-| One destination per checkout; multi-origin shipment groups | §20.1, §20.9 | Partly — one ship-to per Order exists; no shipment, origin, weight, or dimension model | CART-1 (destination, grouping); SHIP |
+| One destination per checkout; multi-origin shipment groups (fulfillment bundles, G1-S) | §20.1, §20.9 | Partly — one ship-to per Order exists; no shipment, origin, weight, or dimension model | CART-1 (destination, grouping); SHIP |
 | 30-minute window; automatic refund; recoverable refund failures | §20.5 | **No** | CART-1 |
 | Per-line shipping and tax | §20.6 | **No** — one tax line item, `quantity: 1` (`stripe-tax-adapter.ts:235-247`) | CART-1 |
 | USD only, explicit ISO 4217 | §8.1 | **Yes in substance** — `SUPPORTED_RETAIL_CURRENCIES = ["USD"]`, `OFFER_SUPPORTED_CURRENCIES = ["USD"]`, currency columns everywhere, no FX; but `"USD"` is hard-coded at several call sites (`checkout-route-handler.ts:419`, `listing-checkout-view.ts:73`, `commercial-policy.ts:301`, `chargeback-fee.ts:91`) | CART-1 (cart / checkout sites); MER-1a (policy) |
@@ -292,7 +293,7 @@ Contract §8.1–§8.4, §15, §17.1, §17.3, §18–§20.9, §28 (G1-M, 2026-11
   - lot pricing;
   - LIFO reduction;
   - destination enforcement;
-  - shipment grouping;
+  - fulfillment bundling and shipping pricing (G1-S section below);
   - per-line tax (one Stripe Tax calculation with N line items);
   - multi-line Stripe session, whose total must equal the Order total;
   - atomic multi-line completion;
@@ -389,3 +390,95 @@ Contract §8.1–§8.4, §15, §17.1, §17.3, §18–§20.9, §28 (G1-M, 2026-11
   - access is limited to its role;
   - no IP appears on the Order, in capsules or in public projections.
 
+---
+
+## G1-S — Seller shipping profiles and fulfillment bundles (resolves D22)
+
+Rules: Contract §20.10–§20.14 (G1-S1–G1-S12). Design:
+[`CART_COMMERCIAL_COMMITMENT_DESIGN.md`](CART_COMMERCIAL_COMMITMENT_DESIGN.md) §5.
+
+### Requirement matrix
+
+| Requirement | Contract | Status | Current code (`d8b560f`) | Phase |
+| --- | --- | --- | --- | --- |
+| Seller default shipping profile, versioned; Storefront overrides | §20.10 | APPROVED | None; per-Product `shippingPolicyMethod` FREE / FIXED (`schema.prisma:598-613`) | CART-1a |
+| Six deterministic rules; Seller-subtotal and weight bases; tier boundaries | §20.11 | APPROVED | None | CART-1a (pure engine) |
+| Product exception classes; weight; handling charge; ship-from override | §20.11 | APPROVED | `deliveryMode` only | CART-1a |
+| Missing weight or rule → incomplete / no quote; no fallback | §20.11, §9.1 | APPROVED | Completeness requires the FREE / FIXED policy (`product-completeness-service.ts:34-44`) | CART-1a |
+| Automatic bundles; Seller independence; per-bundle rule; one destination | §20.12 | APPROVED | None | CART-1a (preview), CART-1b (bound) |
+| Mixed profile versions in one grouping | §20.12 | APPROVED (interim); EXTERNAL (D24) | — | CART-1a |
+| Five distinct shipping facts per bundle; Buyer charge = Seller charge until D23 | §20.13 | APPROVED (rule); EXTERNAL (D23) | One `shippingAmountMinorUnits` per Order (`schema.prisma:3287`) | CART-1b |
+| Model A compensation = rule's charge; no true-up; no duplicate | §20.13 | APPROVED | None | CART-1b (obligation), T2a (posting) |
+| Basket invoice: ships-from city / state, charge, estimate, final total | §20.13 | APPROVED | None | CART-1a (preview), CART-1b (final) |
+| Delivery estimates; estimated ≠ guaranteed; "unavailable" | §20.14 | APPROVED | None | CART-1a |
+| Final quote bound at checkout, immutable during payment | §20.6, §20.13 | APPROVED | Shipping hard-coded 0 (`checkout-route-handler.ts:417`) | CART-1b |
+| Shipping per bundle, never prorated to lines | §20.6 | APPROVED | `SHIPPING_ALLOCATION_SEAM` refuses proration (`seller-refund-policy.ts:427`) — consistent | CART-1b |
+| Shipping tax on each bundle's Buyer charge | §20.6, §21 | APPROVED | Tax call has no shipping | CART-1b (verification item) |
+| Seller-procured labels, tracking | §20.1 | APPROVED | None | SHIP-1 |
+
+### Implementation plan (CART-1)
+
+**CART-1a — cart, lots, shipping profiles, preview** (migration-bearing):
+1. Seller ship-from locations and shipping profiles with versions, tiers,
+   zones, and regions; authoring validation (contiguous tiers, typed
+   parameters, served states ⊆ authorized US states).
+2. Storefront overrides (Seller-owned Storefronts only), resolved into an
+   effective rule set with both version ids recorded.
+3. Product source-version columns: exception class, unit weight, handling
+   charge, ship-from override; completeness rewritten to require the facts the
+   governing rule needs (replaces the FREE / FIXED requirement).
+4. Lots freeze profile version and Product shipping attributes.
+5. Pure services: `buildFulfillmentBundles`, `priceBundle`, `estimateDelivery`
+   (with a versioned business-day calendar), and the read-only
+   `quoteCartShipping` preview on `GET /api/cart`.
+6. Seller shipping UI and basket-invoice preview.
+
+**CART-1b — checkout, Stripe, tax, completion** (migration-bearing):
+7. `CheckoutShippingQuote`, `FulfillmentBundle`, `FulfillmentBundleUnit`,
+   bound in the `beginCheckout` transaction; cart mutation refused while the
+   checkout commitment is active.
+8. Shipping tax: verify the per-bundle Stripe Tax calculation design (design
+   doc §5.6) in test mode; tax evidence per calculation.
+9. Stripe session with per-line and per-bundle shipping line items; total
+   equals the bound quote plus tax.
+10. `recordCompletedSale` writes per-bundle `SHIPPING_COMPENSATION`
+    obligations atomically with the lines.
+11. Final basket invoice before payment.
+
+**SHIP-1 (after CART-1, with T2a):** `SellerShipmentRecord`, Seller tracking
+entry, shipping-compensation postings, reported label cost as evidence.
+
+No carrier integration, label purchase, autonomous agent, or repricing engine
+is in scope. Every engine is a pure, versioned function (`SHIP_RULES_G1S_V1`)
+with its inputs recorded, so a quote is reproducible.
+
+### Conflicts requiring later correction (existing code / schema)
+
+1. **Per-Product `FREE` / `FIXED` policy** (`shippingPolicyMethod`,
+   `shippingFixed*`, Phase 1.38) is superseded as the governing Seller shipping
+   term. The columns stay (no `DROP`), become inert, and completeness stops
+   requiring them (CART-1a). `FIXED` maps to no G1-S rule; no automatic
+   conversion (Production has no participants).
+2. **Product completeness** (`PRODUCT_COMPLETENESS_PROFILE.md` §4.2, §5.1;
+   `product-completeness-service.ts`) requires the per-Product policy; rewrite
+   to the governing-profile test (CART-1a).
+3. **One shipping amount per Order** (`quotedShippingAmountMinorUnits`,
+   snapshot `shippingAmountMinorUnits`): kept as a derived total for legacy
+   readers; bundles become authoritative (CART-1b).
+4. **G1-M design wording** "shipping attributed per line" (design doc §2.1
+   `OrderLine.shippingAmount`, RETAIL §5.4) — corrected in this commit to
+   per-bundle.
+5. **Refund shipping refundability** (`shippingRefundability`, refund lines)
+   is per Order; with bundles, a whole-bundle shipping refund is expressible
+   without proration, but partial-line refunds remain out of scope (§34).
+
+### Tests and acceptance criteria
+
+The shipping list in the design doc §8 covers every case of the G1-S brief §16:
+single and multiple Sellers, Products, and quantities; each of the six rules
+with boundary values; each exception; one Seller with two origins; mixed
+digital and physical; one destination and refused destinations; quantity
+changes with frozen Product economics; Seller-subtotal isolation; missing
+weight and attributes; conflicting rules; compensation versus Buyer charge;
+shipping tax; ships-from presentation; estimates and "unavailable"; quote
+immutability; Seller label responsibility; and no duplicate reimbursement.

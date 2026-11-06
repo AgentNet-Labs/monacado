@@ -3,6 +3,10 @@
 > **G1-M (2026-11-05).** Tax is calculated at checkout with one line item per
 > Order line (and shipping), from the checkout's single destination, attributed
 > per line, in USD (Contract §8.1, §20.6). Not implemented (phase CART-1).
+> **G1-S (2026-11-06):** shipping is taxed per fulfillment bundle on that
+> bundle's Buyer-facing charge, never assumed taxable or exempt; the candidate
+> is one calculation per bundle so jurisdictional apportionment follows the
+> shipment (design doc §5.6; verified in CART-1b).
 
 > **Governance G1.** Monacado is responsible for determining, collecting,
 > reporting, and remitting retail sales tax (Contract §21); collected tax is a

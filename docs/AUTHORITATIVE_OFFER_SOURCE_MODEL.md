@@ -1,5 +1,10 @@
 # Authoritative Offer Source Model (Phase 0M.2A, corrected by 0M.2C; Seller authority in Phase 1.42)
 
+> **G1-S (2026-11-06).** Shipping is **not** an Offer term. It is governed by
+> the Seller's shipping profile (Contract §20.10), applies identically to
+> seller-direct and promoted sales of the Product, and stays outside the
+> wholesale and commission bases; a Promoter never selects or alters it.
+
 > **G1-M (2026-11-05).** The Offer version states the commission basis, and
 > its commission amount is fixed by that version alone — a wholesale change
 > never alters it (Contract §18, §20.4). Which basis a percentage applies to is

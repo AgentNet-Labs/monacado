@@ -1,5 +1,12 @@
 # Buyer Checkout, Order, and Post-Sale Foundation — Phase `0M.9`
 
+> **G1-S (2026-11-06).** Shipping is priced per automatic **fulfillment
+> bundle** under each Seller's shipping rule; before payment the Buyer sees a
+> basket invoice per bundle (Products and quantities, ships-from city and state,
+> shipping charge, delivery estimate) and the final total; the final shipping
+> quote is bound to the checkout commitment (Contract §20.12–§20.14). Not
+> implemented (phase CART-1).
+
 > **G1-M (2026-11-05).** An Order becomes a header with **many lines** —
 > multiple Products, Sellers, Promoters, and quantities — paid by one payment and
 > shipped to **one** destination (Contract §20.8–§20.9). The single-Listing
