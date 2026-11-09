@@ -9,7 +9,9 @@
 > complete for shipping only when a governing profile exists and every fact its
 > rule needs is present; a missing weight is never defaulted. The §5.1
 > distinction between the Seller's rule and the transaction shipping amount
-> stands — the amount is now computed per fulfillment bundle. The body below is
+> stands — the amount is now computed per shipping pricing group; the Product's
+> physical-fulfillment and fee-treatment choices are independent (G1-S correction,
+> 2026-11-09). The body below is
 > not yet reconciled (phase CART-1a).
 
 **Status:** GOVERNING DETAIL for the domain **Product completeness**, incorporated

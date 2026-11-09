@@ -14,7 +14,9 @@ multi-item commerce, geographic and currency eligibility, network-origin risk,
 and commercial authority, resolving D13, D14, and D16 (owner ruling of
 2026-11-05), against local `02fb8d0`; and Governance G1-S — Seller shipping
 profiles and automatic fulfillment bundling, resolving D22 and narrowing D6
-(owner ruling of 2026-11-06), against local `d8b560f`. Rulings and the sections
+(owner ruling of 2026-11-06), against local `d8b560f`, corrected to separate
+physical shipments from shipping-fee aggregation (owner ruling of 2026-11-09),
+against local `e9da75e`. Rulings and the sections
 they amend are listed in the Appendix.
 **Companion:** [`DOCUMENT_AUTHORITY.md`](DOCUMENT_AUTHORITY.md) classifies every
 other document under this Contract.
@@ -366,7 +368,7 @@ carries only its **shipping attributes** — unit shipping weight where a rule
 needs it, its shipping exception class (§20.11), and any ship-from override —
 which are Seller-authored fulfillment facts. Neither the profile nor the
 Product owns the **transaction-specific shipping amount**, which is transaction
-economics calculated per fulfillment bundle at checkout and frozen on the Order
+economics calculated per shipping pricing group at checkout and frozen on the Order
 / transaction snapshot (§20.12–§20.13). Detail:
 [`PRODUCT_COMPLETENESS_PROFILE.md`](PRODUCT_COMPLETENESS_PROFILE.md) §5.1.
 
@@ -966,7 +968,7 @@ a promoted sale); the final Monacado retail
 price; the economics model under which the snapshot was written (so pre-G1-D1
 evidence is never reinterpreted); any Monacado price adjustment and its authority; the wholesale
 acquisition amount; Seller net proceeds; Promoter compensation; the Buyer
-shipping charge and Seller shipping compensation per fulfillment bundle
+shipping charge and Seller shipping compensation per shipping pricing group
 (§20.13); provider label costs, if any;
 applicable sales tax; Monacado's gross margin and its accounting components; and
 the governing contracts, policies, and authorization references; and the cart
@@ -1071,13 +1073,14 @@ as historical provenance (Appendix).
 #### §20.1 Shipping and fulfillment
 
 - **Seller-defined shipping (G1-S).** **Sellers define shipping rules, not
-  shipping bundles; Monacado constructs the fulfillment bundles.** The Seller
-  sets its shipping rules once, in a versioned **Seller shipping profile**
-  (§20.10), with optional Storefront overrides and simple Product exceptions
-  (§20.11). The Seller supplies the fulfillment facts — ship-from location,
+  shipping bundles; Monacado constructs the pricing groups and planned
+  shipments.** The Seller sets its shipping rules once, in a versioned
+  **Seller shipping profile** (§20.10), with optional Storefront overrides and
+  simple Product overrides (§20.11), choosing physical shipping requirements and fee treatment
+  independently. The Seller supplies the fulfillment facts — ship-from location,
   served destinations, handling and transit times, Product weight where a rule
   needs it, and restrictions. The charge the Seller's rule produces for a
-  fulfillment bundle is the starting point for the Buyer's shipping charge.
+  shipping pricing group is the starting point for the Buyer's shipping charge.
   **The Seller's shipping profile, with the Product's shipping attributes, is
   the authoritative source of the Seller's shipping terms** (§9). This
   supersedes the per-Product shipping charge as the Seller's default.
@@ -1111,12 +1114,12 @@ as historical provenance (Appendix).
 - **The fulfillment method and the contractual shipping economics are bound to
   the Order.** A later change is an auditable adjustment, never a rewrite.
 - Under Model A the Seller's shipping compensation is the Seller-defined
-  shipping charge its governing rule produces for the bundle (§20.13; G1-S
+  shipping charge its governing rule produces for the pricing group (§20.13; G1-S
   narrows D6).
 - **Multi-origin shipping (G1-M).** Several Sellers may ship from different
   authorized US origins to the checkout's single destination (§20.9). The
   shipping model supports fulfillment grouping, origin-specific charges, weight,
-  and fulfillment responsibility per bundle. **A multi-quantity cart is never
+  and fulfillment responsibility per shipment. **A multi-quantity cart is never
   assumed to need one shipment per unit.** How a Seller's rule applies across
   units and lines is set by §20.11–§20.12 (G1-S; resolves D22).
 
@@ -1275,8 +1278,9 @@ covered by authoritative commitment evidence. A cart line may hold several
 - **Frozen at the commitment:** the governing Seller shipping profile version,
   the Product's shipping attributes, and the governing fulfillment method
   (§20.1). **No multi-item shipping amount is frozen at cart addition** (G1-S):
-  a bundle's charge depends on the whole cart and the destination.
-- **Recalculated, never frozen, while the cart lives:** fulfillment bundles and
+  a pricing group's charge depends on the whole cart and the destination.
+- **Recalculated, never frozen, while the cart lives:** pricing groups, planned
+  shipments, and
   their shipping charges, whenever contents, quantities, the destination,
   grouping, or a destination-dependent condition change (§20.12). Recalculation
   never changes frozen Product economics (price, wholesale, commission).
@@ -1290,9 +1294,10 @@ covered by authoritative commitment evidence. A cart line may hold several
 - A destination-dependent change at checkout never alters the frozen product
   economics (price, wholesale, commission).
 - **Sales tax is attributed per Order line, and shipping per fulfillment
-  bundle** (G1-M as amended by G1-S): each physical Order line belongs to
-  exactly one bundle, and a bundle's shipping charge, compensation, and
-  shipping tax are recorded on the bundle. **A bundle charge is never prorated
+  pricing group** (G1-M as amended by G1-S): each physical unit of an Order
+  line belongs to exactly one pricing group and one planned shipment, and a
+  group's shipping charge, its components, compensation, and shipping tax are
+  recorded on the group. **A combined charge is never prorated
   across lines** without a governed allocation rule (none exists). Tax is
   calculated on the actual taxable transaction, destination, and rules. Collected
   tax is a liability, never Seller or Promoter proceeds, and is separate from
@@ -1353,8 +1358,10 @@ covered by authoritative commitment evidence. A cart line may hold several
   destination zones of US states (§8.1; territories and military addresses per
   D19); the **shipping-pricing rule** (§20.11); estimated **handling time** and
   shipping days and cutoff; estimated **transit time** per destination zone;
-  optional **shipment restrictions**; and, where the Seller uses the
-  `OVERSIZED` exception, an **alternate oversized rule**.
+  optional **shipment restrictions**; where any Product uses
+  `SELLER_OVERSIZED_POLICY`, an **alternate oversized rule**; and, where the
+  Seller ships from more than one location, whether its policy fee is assessed
+  **per origin** or **across origins** (§20.12).
 - **Profiles are versioned and governed.** A profile version is immutable; a
   change creates a new version effective prospectively. A version is validated
   when authored: a rule that is incomplete, non-contiguous, or ambiguous is
@@ -1365,124 +1372,163 @@ covered by authoritative commitment evidence. A cart line may hold several
   packaging in advance, or coordinate with other Sellers. **Any requirement to
   the contrary is superseded.**
 
-#### §20.11 Shipping-pricing rules and Product exceptions (G1-S)
+#### §20.11 Shipping-pricing rules and Product shipping overrides (G1-S, corrected 2026-11-09)
 
 **Rules.** All amounts are integer minor units of the Order currency; every rule
-is deterministic.
+is deterministic. A rule prices one **shipping pricing group** (§20.12).
 
-| Rule | Charge for one fulfillment bundle |
+| Rule | Charge for one pricing group |
 | --- | --- |
 | `FREE` | Zero |
-| `FLAT_PER_SELLER_ORDER` | One fixed amount, once per bundle, regardless of units or lines |
-| `FIXED_PER_UNIT` | A fixed amount × physical units in the bundle |
-| `BASE_PLUS_ADDITIONAL_UNIT` | A base amount once per bundle + an additional amount × (units − 1) |
-| `ORDER_VALUE_TIERS` | The tier matched by the bundle's **Seller subtotal** |
-| `WEIGHT_TIERS` | The tier matched by the bundle's aggregate shipping weight |
+| `FLAT_PER_SELLER_ORDER` | One fixed amount, once per pricing group, regardless of units, lines, or shipments |
+| `FLAT_PER_LINE` | One fixed amount per Order line in the group (Product rate only) |
+| `FIXED_PER_UNIT` | A fixed amount × physical units in the group |
+| `BASE_PLUS_ADDITIONAL_UNIT` | A base amount once per group + an additional amount × (units − 1) |
+| `ORDER_VALUE_TIERS` | The tier matched by the group's **Seller subtotal** (profile rule only) |
+| `WEIGHT_TIERS` | The tier matched by the group's aggregate shipping weight (profile rule only) |
 
 - **Seller subtotal** is Σ (Seller-defined unit price × units) over the
-  bundle's committed lots, at their frozen amounts (§20.3). It includes the
+  group's committed lots, at their frozen amounts (§20.3). It includes the
   Seller's promotional price where that was the governing Seller-defined price;
   it excludes tax, shipping, any Monacado retail adjustment, other Sellers'
-  Products, and Products outside the bundle. Value tiers are **lower-bound
-  inclusive** ("$50 through $99.99" is `[5000, 10000)`).
+  Products, and units outside the group — including, in the interim, the
+  Seller's own independently priced Products (D25). Value tiers are
+  **lower-bound inclusive** ("$50 through $99.99" is `[5000, 10000)`).
 - **Aggregate weight** is Σ (the Product's authoritative unit shipping weight ×
-  units) over the bundle, in one integer canonical unit. Weight tiers are
-  **upper-bound inclusive** ("more than 2 lb through 5 lb"). **A missing weight
-  is never invented:** a Product governed by a weight rule without a weight is
-  incomplete for sale (§9.1) and no quote is produced. No fallback weight or
-  rate is authorized.
+  units) over the group, in one integer canonical unit. Weight tiers are
+  **upper-bound inclusive**. **A missing weight is never invented:** a Product
+  governed by a weight rule without a weight is incomplete for sale (§9.1) and
+  no quote is produced. No fallback weight or rate is authorized.
 - Tiers start at zero, are contiguous, and either end in an open tier or make a
   value beyond the last tier unquotable; the authoring check enforces this.
 
-**Product exceptions.** Each physical Product has exactly one exception class:
+**Two independent Product dimensions.** **Physical shipping requirements and
+shipping-fee treatment are separate, independently governed fields.** Neither
+implies the other. Each physical Product states both; the defaults need no
+Seller action.
 
-| Class | Effect |
+| Dimension | Values |
 | --- | --- |
-| `STANDARD` | Follows the governing profile rule (the default) |
-| `SHIPS_SEPARATELY` | **Each unit** forms its own bundle, priced by the governing rule |
-| `ADDITIONAL_HANDLING` | Stays in its normal bundle; a Seller-set handling amount per unit is added to the bundle charge |
-| `OVERSIZED` | Forms a bundle with the Seller's other oversized units of the same origin, priced by the profile's alternate oversized rule; a Product needing a rule the profile lacks is incomplete |
-| `DIGITAL` | No shipment, no bundle, no shipping charge; follows the Product's digital delivery mode and cannot be set on a physical Product |
+| **Physical fulfillment** (how it must ship) | `SHIPS_WITH_OTHERS` (default: may share a shipment with the Seller's compatible units from the same origin) · `SHIPS_SEPARATELY` (each unit is its own physical shipment) |
+| **Fee treatment** (how its shipping is charged) | `SELLER_POLICY` (default: combined into the Seller's policy pricing group under the profile rule) · `SELLER_OVERSIZED_POLICY` (combined into the Seller's oversized group under the profile's oversized rule) · `PRODUCT_RATE` (the Product's own independent rate: `FREE`, `FIXED_PER_UNIT`, `FLAT_PER_LINE`, or `BASE_PLUS_ADDITIONAL_UNIT`, with Seller-set amounts) |
+| **Handling surcharge** (optional) | A Seller-set amount per unit, added to whichever group prices the unit (the former `ADDITIONAL_HANDLING`) |
 
+- `DIGITAL` is not a choice: it follows the Product's digital delivery mode;
+  such a Product has no shipment, no group, and no shipping charge.
 - A Product may also name a ship-from location other than the profile's.
-- **No conflict is guessed.** Where the governing rules for a bundle are
+- The supported combinations include: separately shipped units each charged
+  (`SHIPS_SEPARATELY` + `PRODUCT_RATE` per unit); separately shipped units under
+  one combined fee (`SHIPS_SEPARATELY` + `SELLER_POLICY`); Products shipped
+  together under one combined fee (`SHIPS_WITH_OTHERS` + `SELLER_POLICY`);
+  Product-specific per-unit, per-line, or base-plus-additional pricing
+  (`PRODUCT_RATE`), whether or not the Product ships with others; and several
+  independently priced groups per Seller and per cart.
+- **No conflict is guessed.** Where the governing rules for a group are
   missing, conflicting, or yield no tier, Monacado **refuses to produce a final
-  quote** and records why; checkout is refused for that cart until it is
-  corrected.
+  quote** and records why; checkout is refused for that cart until corrected.
+- **Superseded (2026-11-09):** the single-valued exception class of the
+  original G1-S, and its rule that each `SHIPS_SEPARATELY` unit forms its own
+  fee bundle. Separate shipment never by itself creates a separate fee.
 
-#### §20.12 Automatic fulfillment bundles (G1-S)
+#### §20.12 Shipping pricing groups and planned shipments (G1-S, corrected 2026-11-09)
 
-- **Monacado constructs the bundles** deterministically from the cart. A
-  **fulfillment bundle** is the authoritative grouping for shipping pricing and
-  fulfillment obligation. **It is not necessarily one physical package or one
-  label**; the Seller decides packaging.
-- Physical units are grouped by: Seller; actual ship-from location; fulfillment
-  responsibility and method (§20.1); governing shipping profile; and exception
-  class (§20.11). Compatible units of one Seller and origin share one bundle.
-- **Seller independence.** Each bundle's charge is computed from that Seller's
-  rule and that bundle's units alone. No Seller's charge depends on another
-  Seller's prices, quantities, rules, origins, or discounts, and subtotals are
-  never combined across Sellers. Several bundles — several Sellers, several
-  origins of one Seller — may be in one checkout; **every physical bundle ships
-  to the checkout's one US destination** (§20.9).
-- A Seller rule applies **per bundle**: a Seller with two origins in one cart
-  has two bundles, each charged under its own rule.
-- **Digital lines form no bundle** and never change any physical bundle's
+Monacado constructs, deterministically and automatically, two **distinct**
+groupings of the cart's physical units. **Neither is assumed to correspond
+one-to-one with the other, or with a package or label.**
+
+- A **shipping pricing group** is the unit of charge: one Seller rule applied
+  once, producing one Seller-defined shipping charge.
+  - `SELLER_POLICY` units form one group per Seller, governing profile (default
+    or Storefront override), and — where the profile says fees are assessed
+    **per origin** — ship-from location. A Seller with more than one ship-from
+    location in use states in its profile whether its policy fee is assessed
+    per origin or across origins; no default is assumed.
+  - `SELLER_OVERSIZED_POLICY` units form the Seller's oversized group on the
+    same keys.
+  - `PRODUCT_RATE` units form one group per Order line.
+- A **planned shipment** is the unit of physical fulfillment obligation: a set
+  of units with one ship-from location going to the checkout's one destination.
+  `SHIPS_WITH_OTHERS` units of one Seller and origin share one planned shipment,
+  **whatever their fee treatment**; each `SHIPS_SEPARATELY` unit is its own.
+- **Every physical unit belongs to exactly one pricing group and exactly one
+  planned shipment**, recorded per Order line and commitment lot. A pricing
+  group may cover several shipments, and a shipment may carry units of several
+  pricing groups. Every charge is therefore attributable to its Products,
+  quantities, lines, and shipments.
+- **No duplication, no suppression.** A combined fee is charged once however
+  many shipments it covers; an independently priced fee is charged even when
+  its units share an origin or a shipment with other units.
+- **Seller independence.** A group's charge depends only on that Seller's rule
+  and that group's units. No Seller's charge depends on another Seller's
+  prices, quantities, rules, origins, or discounts; subtotals are never combined
+  across Sellers. **Every physical shipment goes to the checkout's one US
+  destination** (§20.9).
+- **Actual shipments** (packages, labels, tracking) are the Seller's, recorded
+  later with traceable unit membership; they may differ from the plan without
+  changing any charge.
+- **Digital lines form no group or shipment** and never change a physical
   charge. They remain subject to US Buyer eligibility (§8.1).
-- If the destination is outside a profile's served destinations, that bundle is
-  unquotable; checkout is refused with that reason until the Buyer changes the
-  destination or removes the items.
-- When units in one grouping froze different versions of the same profile, the
-  bundle is governed by the version frozen by its **earliest committed lot**,
-  recorded on the bundle (interim rule; D24).
+- If the destination is outside a profile's served destinations, the affected
+  units are unquotable; checkout is refused with that reason until the Buyer
+  changes the destination or removes them.
+- When units in one pricing group froze different versions of the same
+  profile, the version frozen by the group's **earliest committed lot**
+  governs, recorded on the group (interim rule; D24).
 
 #### §20.13 Shipping compensation, Buyer charge, and the basket invoice (G1-S)
 
-Five distinct financial facts, recorded per bundle and never interchanged:
+Five distinct financial facts, recorded **per pricing group** and never
+interchanged:
 
-1. the **Seller-defined shipping charge** — what the Seller's rule produces;
+1. the **Seller-defined shipping charge** — what the Seller's rule produces,
+   with its computation components (base, per-unit, per-line, tier, handling);
 2. the **Seller shipping compensation** payable — under Model A, the
    Seller-defined shipping charge (G1-S narrows D6);
 3. the **Monacado Buyer-facing shipping charge** — Monacado's final shipping
    price; it equals the Seller-defined charge unless a governed Monacado
    shipping adjustment applies (D23; none is authorized);
-4. **actual Seller label expenditure**, where reported — evidence only, never a
-   payable;
+4. **actual Seller label expenditure**, where reported per actual shipment —
+   evidence only, never a payable;
 5. **shipping tax** on the Buyer-facing charge (§21).
 
-- **The Seller is compensated by the rule, not by the label.** A higher actual
-  label cost is not reimbursed by Monacado, and a lower one is not repaid by the
-  Seller, unless an exception is governed explicitly. Shipping compensation is
-  paid once: never for a Monacado-provided label (Model B, §20.1).
+- **The Seller is compensated by its fee policy, not by its labels.** A higher
+  actual label cost is not reimbursed by Monacado, and a lower one is not
+  repaid by the Seller, unless an exception is governed explicitly. Shipping
+  compensation is paid once per pricing group, is independent of wholesale
+  economics and Promoter commission, and is never paid for a
+  Monacado-provided label (Model B, §20.1).
 - **Monacado's final authority never silently changes Seller compensation.**
   Any positive or negative difference between the Buyer-facing charge and the
   Seller's compensation is Monacado's. Monacado's adjustment authority, limits,
   and evidence are reserved for a governed ruling (D23); **no autonomous or
   dynamic shipping repricing engine is permitted.**
-- **Basket invoice.** Before payment the Buyer sees, for each physical bundle:
-  the Seller or fulfillment party; the Products and quantities; **"Ships from"
-  city and state** (the origin, never the destination); the Buyer-facing
-  shipping charge; and the delivery estimate (§20.14). The summary consolidates
-  the Product subtotal, the shipping charges, and estimated or final tax, and
-  **shows the final total before payment authorization**. It never shows
-  wholesale amounts, Seller compensation, or Promoter commission.
+- **Basket invoice.** Before payment the Buyer sees, per Seller, each pricing
+  group with: the Seller or fulfillment party; the covered Products and
+  quantities; **"Ships from" city and state** for each origin of its shipments
+  (the origin, never the destination); the Buyer-facing fee; and delivery
+  estimates (§20.14). **A fee that covers several shipments is labeled as
+  applying collectively** to them. The summary consolidates the Product
+  subtotal, the shipping total (each fee counted once), and estimated or final
+  tax, and **shows the final total before payment authorization**. It never
+  shows wholesale amounts, Seller compensation, or Promoter commission.
 - **Final quote.** The checkout commitment binds an authoritative **final
-  shipping quote** — the bundles, their facts, and all five amounts — computed
-  from the bound cart and the one destination. It never changes during an
-  active payment attempt; a change of destination or contents needs a new
-  checkout commitment, only while the cart lives (§20.5).
+  shipping quote** — the pricing groups, planned shipments, unit memberships,
+  and all amounts — computed from the bound cart and the one destination. It
+  never changes during an active payment attempt; a change of destination or
+  contents needs a new checkout commitment, only while the cart lives (§20.5).
 
 #### §20.14 Delivery estimates (G1-S)
 
-- Each physical bundle shows an **estimated delivery window** where
+- Each planned shipment has an **estimated delivery window** where
   authoritative information suffices: the Seller's handling time, shipping days
   and cutoff in the ship-from time zone, the profile's transit estimate for the
   destination's zone, the shipping service where known, and a governed,
-  versioned business-day calendar.
+  versioned business-day calendar. A pricing group covering several shipments
+  shows each shipment's estimate, or their overall range.
 - **Never inferred from distance alone**, and never presented as guaranteed.
   Estimated and guaranteed delivery are distinct states; no guarantee is
   offered until governed (future carrier quotes may supply one).
-- Where evidence is insufficient the bundle shows **"Delivery estimate
+- Where evidence is insufficient the shipment shows **"Delivery estimate
   unavailable."** An unavailable estimate does not by itself block checkout.
 
 ### §21 Tax
@@ -1514,7 +1560,7 @@ Five distinct financial facts, recorded per bundle and never interchanged:
 - **Seller and Promoter holds and reserves never govern tax remittance.** Tax
   obligations remain **independently funded and reconcilable** (§31.6).
 - **Shipping taxation follows the jurisdiction.** The actual Buyer-facing
-  shipping charge of each fulfillment bundle (§20.13) is the relevant charge, subject to the jurisdiction's rules on
+  shipping charge of each shipping pricing group (§20.13) is the relevant charge, subject to the jurisdiction's rules on
   taxable shipping and handling. Shipping is **never assumed** taxable or
   exempt.
 - Future filing / remittance integration must support registration status,
@@ -1988,7 +2034,7 @@ names still binds.
 | **Partial refunds and partial disputes.** Only full reversals can be expressed | §22, §23 |
 | **Stripe Connect retirement (G1-14).** Payment readiness still gates participant activation approval, Product activation and continuity (`ProductActivation.basisPaymentEnabledSince`, NOT NULL), Offer activation and terms changes, Storefront activation, promoted Listing activation and checkout (`PAYMENT_NOT_READY`), and the risk gate (`requireSellerPaymentReadiness`, bootstrapped `true`). The Connect adapter, `ParticipantPaymentAccount` / `ParticipantPaymentRequirementRow`, the onboarding service, the Phase 1.46A operator payment commands and `participant:payment-account` capability, and the `/account` payment step remain. Removal of schema needs a migration path that the Production migration user (no `DROP`) cannot perform as-is | §5, §11, §31.7 |
 | **Seller-defined price versus final price (G1-1, G1-D1).** The snapshot records one `commercialRetailAmountMinorUnits`; no Monacado final-price adjustment, adjustment authority, or separate final price exists. Locus and promoted basis are open (D1–D3) | §15, §17.2–§17.4 |
-| **Shipping economics (G1, G1-S).** The snapshot records one `shippingAmountMinorUnits` treated as pass-through; the only Seller shipping fact is the per-Product Phase 1.38 `FREE` / `FIXED` policy (`shippingPolicyMethod`), which is not a G1-S rule and is retained as inert history; no Seller shipping profile, ship-from location, Product weight or exception class, fulfillment bundle, Seller shipping compensation payable, Buyer-facing shipping charge distinct from it, label model, label expense, or provider integration exists | §20.1, §20.10–§20.13 |
+| **Shipping economics (G1, G1-S).** The snapshot records one `shippingAmountMinorUnits` treated as pass-through; the only Seller shipping fact is the per-Product Phase 1.38 `FREE` / `FIXED` policy (`shippingPolicyMethod`), which is not a G1-S rule and is retained as inert history; no Seller shipping profile, ship-from location, Product weight or shipping overrides, pricing group or planned shipment, Seller shipping compensation payable, Buyer-facing shipping charge distinct from it, label model, label expense, or provider integration exists | §20.1, §20.10–§20.13 |
 | **Retailer Authority Audit (G1).** No title-acquisition event, wholesale purchase record, or audit read model exists | §17.1, §17.6 |
 | **Promoter pricing removal (G1-D1).** The deployed promoted path still implements the superseded model: a Promoter-entered price on the package-promoted Listing (`POST /api/promoted-listings/{listingRef}/price`, optional draft price, `/promote` price form) is the checkout quote and the snapshot's commercial retail basis; Promoter compensation is computed as spread + commission (`calculatePromotedListingEconomics`); economics blockers (`RETAIL_PRICE_MISSING`, `NEGATIVE_PROMOTER_PROCEEDS`, `RETAIL_ECONOMICS_NOT_VIABLE`) gate activation and checkout; the promoted Listing capsule publishes the Promoter's price. The Offer stores a Seller-entered wholesale price and **no Seller-defined price**. Never exercised in Production (no participants). Replacement is scheduled with Phase 1.46B and needs D12 | §15–§19 |
 | **Cart and cart item commitment (G1-C).** No cart, commitment, or quantity exists; the Order binds one Listing and freezes commercial terms at placement, not at cart addition; the direct Listing → checkout path exists. Design: [`CART_COMMERCIAL_COMMITMENT_DESIGN.md`](CART_COMMERCIAL_COMMITMENT_DESIGN.md) | §20.2–§20.5 |
@@ -2000,7 +2046,7 @@ names still binds.
 | **Network-origin risk (G1-M).** No client IP is read or persisted anywhere; no trusted-proxy configuration, geolocation, anonymizer detection, or secondary probe exists | §8.2, §8.4 |
 | **Action-specific Risk Policies (G1-M).** The versioned `RiskPolicy` evaluates checkout only, with outcomes `ALLOW` / `DENY` and no Buyer, device, network, or velocity signal; decisions are not persisted; activation consults no risk policy | §8.3, §8.4 |
 | **Commission basis (G1-M).** The Offer stores a commission rate or fixed amount but no basis amount; the deployed promoted calculation applies the rate to the per-sale wholesale amount | §18, D18 |
-| **Shipments (G1-M, G1-S).** No fulfillment bundle, shipment, weight, origin, or Seller tracking record exists; refund code refuses shipping proration (`SHIPPING_ALLOCATION_SEAM`), consistent with §20.6 | §20.1, §20.9, §20.12 |
+| **Shipments (G1-M, G1-S).** No shipping pricing group, planned or actual shipment, weight, origin, or Seller tracking record exists; refund code refuses shipping proration (`SHIPPING_ALLOCATION_SEAM`), consistent with §20.6 | §20.1, §20.9, §20.12 |
 | **Tax payable, filing, and remittance records (G1)**, and **wholesale resale documentation** | §21.1, §21.2 |
 | Digital delivery | §31 |
 | Live Stripe mode | §32 |
@@ -2161,7 +2207,7 @@ interim rule is the pre-G1 rule or the absence of any authority to act:
 | D3 | Who may adjust the final retail price, within what limits (including below wholesale), with what disclosure, and at what scope (Order, Listing, campaign)? | No adjustment may be made; none is implemented |
 | D4 | On what contractual grounds is a Seller payable or Promoter compensation reduced after a refund, return, or chargeback (defect, non-delivery, Seller-attributable dispute, the Seller's bound refund policy, fraud)? | No automatic reduction; implemented automatic reversal is a TEST-only gap (§34) |
 | D5 | Settlement Policy values: hold period, reserve rate and period, release conditions, minimum disbursement, stale-check period | None set; nothing is released |
-| D6 | Model A shipping reimbursement basis: the Seller-defined charge, a schedule, or actual cost with a cap? | **Narrowed by G1-S (2026-11-06):** the Seller procures labels; Model A compensation is the Seller-defined charge its governing rule produces per bundle, with no true-up for actual label cost (§20.13). **Still open:** the basis of any packaging / handling compensation under Model B, and any Seller-specific exception to the rule-based basis. None payable live (§32) |
+| D6 | Model A shipping reimbursement basis: the Seller-defined charge, a schedule, or actual cost with a cap? | **Narrowed by G1-S (2026-11-06):** the Seller procures labels; Model A compensation is the Seller-defined charge its governing fee policy produces per pricing group, with no true-up for actual label cost (§20.13). **Still open:** the basis of any packaging / handling compensation under Model B, and any Seller-specific exception to the rule-based basis. None payable live (§32) |
 | D7 | The bona fide sale instant at which title or resale rights transfer, and digital-product rights | Legal drafting (Register A) |
 | D8 | Whose Buyer-facing return and refund policy governs — the Seller's versioned refund policy (§22) adopted by Monacado, or a Monacado policy? | §22 unchanged |
 | D9 | Whether the Monacado Chargeback Fee (§25.2) is compatible with pillar 3, and its contractual basis | §25.2 unchanged; TEST only |
@@ -2177,9 +2223,11 @@ interim rule is the pre-G1 rule or the absence of any authority to act:
 | D19 | US territories, possessions, and military addresses (APO / FPO / DPO): which are authorized, for which participant types and destinations? | None authorized (§8.1) |
 | D20 | Risk Policy content per action: which signals, thresholds, and evidence (including when a secondary probe is required) lead to `ALLOW` / `VERIFY` / `REVIEW` / `DENY`, and what `VERIFY` and `REVIEW` workflows are | No network-risk policy exists; LIVE commerce is not authorized until defined (§32) |
 | D21 | Retention periods, access roles, and privacy disclosures for network and risk evidence; IP-intelligence vendor selection | Not collected beyond present behavior; no vendor selected |
-| D22 | How a Seller-defined shipping charge applies across multiple units and lines in one shipment (per unit, per line, per shipment group) | **Resolved by G1-S (2026-11-06):** Sellers define rules in a versioned shipping profile; Monacado builds fulfillment bundles automatically and applies each Seller's rule per bundle (§20.10–§20.12) |
-| D23 | Monacado's Buyer-facing shipping adjustment authority: who may raise, lower, waive, or subsidize a bundle's shipping charge, within what limits, at what scope (bundle, Seller, campaign), and with what evidence | No adjustment; the Buyer-facing charge equals the Seller-defined charge (§20.13) |
-| D24 | When units in one fulfillment grouping froze different versions of the same Seller shipping profile, which version governs the bundle? | The version frozen by the bundle's earliest committed lot, recorded on the bundle (§20.12) |
+| D22 | How a Seller-defined shipping charge applies across multiple units and lines in one shipment (per unit, per line, per shipment group) | **Resolved by G1-S (2026-11-06):** Sellers define rules in a versioned shipping profile; Monacado builds shipping pricing groups and planned shipments automatically, applies each Seller's fee policy once per pricing group, and links both per unit (§20.10–§20.12; corrected 2026-11-09) |
+| D23 | Monacado's Buyer-facing shipping adjustment authority: who may raise, lower, waive, or subsidize a pricing group's shipping charge, within what limits, at what scope (bundle, Seller, campaign), and with what evidence | No adjustment; the Buyer-facing charge equals the Seller-defined charge (§20.13) |
+| D24 | When units in one shipping pricing group froze different versions of the same Seller shipping profile, which version governs the group? | The version frozen by the group's earliest committed lot, recorded on the group (§20.12) |
+| D25 | Do a Seller's independently priced (`PRODUCT_RATE`) units count toward that Seller's order-value or weight tiers for its combined policy group? | No: tiers measure only the units the group prices (§20.11) |
+| D26 | On a partial refund or return, how is a combined shipping charge (flat, base, or tier component) attributed to the refunded units? Per-unit and per-line components are attributable as recorded | No allocation: a combined component is refunded only whole, with every unit it covers, under the bound refund policy (§20.6, §22) |
 
 Governance G1-D1 ruling (owner ruling, 2026-11-05 — final Promoter pricing
 authority):
@@ -2219,7 +2267,7 @@ on a wholesale change; any treatment of unavailable probe evidence as neutral.
 | G1-M6 | One physical shipping destination per checkout; multi-origin, multi-shipment; digital alongside | §20, §20.1, §20.9 |
 | G1-M7 | Multi-line Orders; atomic payment completion; no partial `PAID`; idempotent | §20.5, §20.8 |
 | G1-M8 | 30-minute payment window; late or cancelled-Order payment → durable exception and automatic refund; refund failures recoverable; resolves D16 | §20.5 |
-| G1-M9 | Per-line shipping and tax attribution; tax on the actual taxable transaction — **shipping attribution per fulfillment bundle by G1-S** | §20.6 |
+| G1-M9 | Per-line shipping and tax attribution; tax on the actual taxable transaction — **shipping attribution per pricing group by G1-S** | §20.6 |
 | G1-M10 | US-only, USD-only launch; explicit ISO 4217 currency; governed Market Eligibility Policy; territories and military addresses need explicit treatment; expansion only by ruling and readiness | §8.1, §28 |
 | G1-M11 | Trusted IP capture, geolocation with confidence, anonymizer signals, disclosed secondary probes; a failed probe is a suspect signal | §8.2 |
 | G1-M12 | Deterministic versioned action-specific Risk Policies (`ALLOW` / `VERIFY` / `REVIEW` / `DENY`); risk refusal never changes frozen economics or cart expiry | §8.3, §28 |
@@ -2236,16 +2284,29 @@ bundle); and the D22 interim restricting the cart to `FREE` and digital items.
 
 | Ruling | Subject | Section |
 | --- | --- | --- |
-| G1-S1 | Sellers define rules, not bundles; Monacado constructs fulfillment bundles; a bundle is not necessarily a package or label | §20.1, §20.12 |
+| G1-S1 | Sellers define rules, not bundles; Monacado constructs fulfillment bundles; a bundle is not necessarily a package or label — **"bundle" split into pricing group and planned shipment by G1-S13** | §20.1, §20.12 |
 | G1-S2 | One versioned Seller default shipping profile; Storefront overrides for Seller-owned Storefronts; Promoters never select a Seller's profile | §9, §20.10 |
 | G1-S3 | Initial rules `FREE`, `FLAT_PER_SELLER_ORDER`, `FIXED_PER_UNIT`, `BASE_PLUS_ADDITIONAL_UNIT`, `ORDER_VALUE_TIERS`, `WEIGHT_TIERS`; Seller-subtotal and weight bases; tier boundaries | §20.11 |
-| G1-S4 | Product exceptions `STANDARD`, `SHIPS_SEPARATELY`, `ADDITIONAL_HANDLING`, `OVERSIZED`, `DIGITAL`; one per Product; no guessed resolution — refuse the quote | §20.11 |
-| G1-S5 | Deterministic grouping; Seller independence; rule applied per bundle; multi-Seller and multi-origin; one US destination | §20.12, §20.9 |
+| G1-S4 | Product exceptions `STANDARD`, `SHIPS_SEPARATELY`, `ADDITIONAL_HANDLING`, `OVERSIZED`, `DIGITAL`; one per Product; no guessed resolution — refuse the quote — **superseded by G1-S14** | §20.11 |
+| G1-S5 | Deterministic grouping; Seller independence; rule applied per bundle; multi-Seller and multi-origin; one US destination — **per-origin application superseded by G1-S15** | §20.12, §20.9 |
 | G1-S6 | Missing weight or rule is never invented; incomplete for sale; no fallback authorized | §9.1, §20.11 |
 | G1-S7 | Seller procures labels and fulfills; compensation is the rule's charge, not the label cost; no true-up; no duplicate reimbursement; narrows D6 | §20.1, §20.13 |
 | G1-S8 | Five distinct shipping facts per bundle; Monacado final Buyer-facing authority never silently changes compensation; differences are Monacado's; no repricing engine; adjustment authority D23 | §17.4, §20.13 |
-| G1-S9 | Basket invoice per bundle: party, Products and quantities, ships-from city and state, charge, estimate; final total before payment; no confidential economics | §20.13 |
+| G1-S9 | Basket invoice per bundle (**per pricing group, collective fees labeled, by G1-S16**): party, Products and quantities, ships-from city and state, charge, estimate; final total before payment; no confidential economics | §20.13 |
 | G1-S10 | Delivery estimates from handling, shipping days, transit by zone, and a governed calendar; never from distance alone; estimated distinct from guaranteed; "Delivery estimate unavailable" | §20.14 |
 | G1-S11 | Profile version and Product shipping attributes frozen per lot; bundles and charges recalculated while the cart lives without touching Product economics; final quote bound at checkout and immutable during payment | §20.3, §20.6, §20.13 |
 | G1-S12 | Digital Products form no bundle and never alter physical charges; shipping attributed per bundle and taxed on the Buyer-facing charge; never prorated without a governed rule | §20.6, §20.12, §21 |
+
+G1-S correction (owner ruling, 2026-11-09 — physical shipping versus
+shipping-fee aggregation). Superseded: the single-valued Product exception
+class (G1-S4); any rule that a separately shipped unit forms its own fee bundle;
+the automatic per-origin application of a Seller's policy (G1-S5); and the term
+"fulfillment bundle" as one grouping for both charge and fulfillment.
+
+| Ruling | Subject | Section |
+| --- | --- | --- |
+| G1-S13 | Physical shipment requirements, Seller fee policies, pricing groups, actual shipments, and invoice groups are distinct; no one-to-one assumption between pricing groups and shipments | §20.12 |
+| G1-S14 | Two independent Product dimensions: physical fulfillment (`SHIPS_WITH_OTHERS` / `SHIPS_SEPARATELY`) and fee treatment (`SELLER_POLICY` / `SELLER_OVERSIZED_POLICY` / `PRODUCT_RATE` with per-unit, per-line, base-plus-additional, or free); optional handling surcharge | §20.11 |
+| G1-S15 | Every unit in exactly one pricing group and one planned shipment; combined fees charged once across shipments; independent fees never suppressed by a shared origin; per-origin or across-origin assessment stated by the Seller | §20.10, §20.12 |
+| G1-S16 | Invoice per pricing group with ships-from per origin, collective fees labeled, each fee counted once; estimates per shipment; compensation per pricing group, independent of wholesale and commission; charge components recorded for future partial refunds (D26) | §20.13, §20.14 |
 

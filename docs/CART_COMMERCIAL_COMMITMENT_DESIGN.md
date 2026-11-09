@@ -17,10 +17,16 @@
 > refund (D16 resolved).
 >
 > **G1-S revision (2026-11-06; resolves D22).** Shipping is governed by
-> versioned **Seller shipping profiles** and **automatic fulfillment bundles**
+> versioned **Seller shipping profiles** and **automatic shipping grouping**
 > (Contract §20.10–§20.14). The D22 interim restricting the cart to `FREE` and
 > digital items is lifted; §5 is the shipping design. Discovery against local
 > `d8b560f`.
+>
+> **G1-S correction (2026-11-09).** Physical shipping requirements and
+> shipping-fee treatment are separate Product dimensions; the single
+> "fulfillment bundle" is replaced by **shipping pricing groups** (the unit of
+> charge) and **planned shipments** (the unit of physical fulfillment), linked
+> per unit and never assumed one-to-one (Contract §20.11–§20.12, G1-S13–S16).
 
 ## 1. What exists today (verified)
 
@@ -81,7 +87,7 @@ frozen record of Contract §20.3, **per unit**:
 | Authority | `offerSourceRecordId/Version?`, `promotionAuthorizationId?`, `promotionOfferAcceptanceId?` |
 | Wholesale terms | `wholesaleAgreementKind` (PLATFORM_DEFAULT \| SELLER_SPECIFIC), `wholesaleAgreementId?`, `policyId`, `policyVersion` |
 | Unit amounts (BIGINT minor units) | `sellerDefinedPrice`, `finalRetailPrice`, `wholesaleAcquisition`, `sellerNetProceeds`, `promoterCommission?`, `commissionMethod?`, `commissionBasisPoints?`, `commissionBasisAmount?` (D18), `fixedCommission?`, `currency` |
-| Shipping terms (G1-S, §5) | `shippingProfileVersionId?` (NULL for digital), `shippingExceptionClass`, `unitShippingWeight?`, `additionalHandlingCharge?`, `shipFromLocationVersionId?`, `fulfillmentMethod` (MODEL_A). **No shipping amount** |
+| Shipping terms (G1-S, §5) | `shippingProfileVersionId?` (NULL for digital), `physicalFulfillment`, `feeTreatment`, `productRateMethod?` and its amounts, `handlingSurcharge?`, `unitShippingWeight?`, `shipFromLocationVersionId?`, `fulfillmentMethod` (MODEL_A). **No shipping amount** |
 | Provenance | `economicsModel` (`SELLER_TERMS_D1`), `createdAt`, `cartExpiresAt` (copied) |
 
 CHECKs: `wholesaleAcquisition ≥ 0`; `0 ≤ promoterCommission ≤ wholesaleAcquisition`;
@@ -101,9 +107,9 @@ cart Orders; legacy Orders get no lines (read paths branch on `cartId`).
 **`OrderLine`** — `id` (`mon:oline:`), `orderId`, `lineNumber` (UNIQUE with
 `orderId`), `cartLineId` (UNIQUE), the identity and authority columns copied
 from its lots, `quantity`, line totals (retail, wholesale, commission, Seller
-net, Monacado spread), `taxAmount`, `taxCode?`, and `fulfillmentBundleRef?`
-(NULL for digital). **No shipping amount on a line** — shipping lives on the
-bundle (§5) and is never prorated.
+net, Monacado spread), `taxAmount`, `taxCode?`. **No shipping amount on a
+line** — shipping lives on pricing groups, linked per unit (§5), and a combined
+charge is never prorated.
 
 **`OrderLineLot`** — (`orderLineId`, `cartCommitmentLotId` UNIQUE), `quantity`:
 which units of which lot the line consumed. A lot is consumed by at most one
@@ -162,9 +168,9 @@ day one and returns PLATFORM_DEFAULT.
 | `evaluateMarketEligibility(action, subject, at)` | Market Eligibility Policy: currency, participant countries, origin, destination (§8.1) | supplied `at` |
 | `addCartUnits(cart, listing, n, now)` | One transaction: cart owned and unexpired → market + commercial eligibility → line (if new) → lot. Not added unless it commits | supplied `now` |
 | `removeCartUnits(cart, line, n, now)` | LIFO reductions (§2.2) | supplied `now` |
-| `quoteCartShipping(cart, destination?, now)` | Read-only preview: `buildFulfillmentBundles` → `priceBundle` → `estimateDelivery` per bundle (§5). Never persisted, never frozen | supplied `now` |
-| `beginCheckout(cart, buyer, destination, now)` | Cart owned, unexpired, not checked out; one destination for all physical lines; **non-commercial** checks per line (risk §8.3, standing, lifecycle, restrictions, delivery mode, destination eligibility, inventory); **final shipping quote** bound (§5.6); tax per line and per bundle shipping → Order + lines + lot links (lots CONSUMED) + bundles in one transaction → one Stripe session | supplied `now` |
-| `recordCompletedSale(order)` | One transaction for the whole Order: per-line snapshots (amounts copied from lots, then re-derived from the lots' frozen inputs as an integrity check), per-line obligations, per-bundle Seller shipping-compensation obligations (§5.7), purchase evidence; all or nothing | event time |
+| `quoteCartShipping(cart, destination?, now)` | Read-only preview: `groupForShipping` → `pricePricingGroup` per pricing group → `estimateDelivery` per planned shipment (§5). Never persisted, never frozen | supplied `now` |
+| `beginCheckout(cart, buyer, destination, now)` | Cart owned, unexpired, not checked out; one destination for all physical lines; **non-commercial** checks per line (risk §8.3, standing, lifecycle, restrictions, delivery mode, destination eligibility, inventory); **final shipping quote** bound (§5.6); tax per line and per pricing-group shipping → Order + lines + lot links (lots CONSUMED) + pricing groups, planned shipments, and unit allocations in one transaction → one Stripe session | supplied `now` |
+| `recordCompletedSale(order)` | One transaction for the whole Order: per-line snapshots (amounts copied from lots, then re-derived from the lots' frozen inputs as an integrity check), per-line obligations, per-pricing-group Seller shipping-compensation obligations (§5.7), purchase evidence; all or nothing | event time |
 
 `prepareCheckout`'s commercial half moves into `evaluateItemCommercialEligibility`;
 the second, in-transaction `prepareCheckout` call in `placeOrder` is replaced by
@@ -217,7 +223,8 @@ lot-integrity checks, so checkout can never re-read a newer Listing version.
 ## 5. Shipping, destination, and tax (G1-S)
 
 The rules are Contract §20.10–§20.14. **Sellers define rules; Monacado builds
-the bundles.** No carrier integration is a prerequisite.
+the pricing groups and planned shipments.** No carrier integration is a
+prerequisite.
 
 ### 5.1 What exists today (verified at `d8b560f`)
 
@@ -226,7 +233,7 @@ the bundles.** No carrier integration is a prerequisite.
 | Seller shipping fact | Per-Product `shippingPolicyMethod` `FREE` \| `FIXED` (+ `shippingFixedChargeMinorUnits`, `shippingFixedChargeCurrency`) on the Product source version; required for completeness of a `PHYSICAL` Product; not projected into the capsule | `schema.prisma:598-613`; `persistence-mapper.ts:32-40`; `product-completeness-service.ts:34-44` |
 | Checkout shipping | Hard-coded 0; `quotedShippingAmountMinorUnits` on Order, `shippingAmountMinorUnits` on the snapshot (one amount per Order) | `checkout-route-handler.ts:417`; `schema.prisma:3287, 3565` |
 | Refund | Shipping is never apportioned across part of an Order; refund lines carry no shipping | `seller-refund-policy.ts:427` (`SHIPPING_ALLOCATION_SEAM`); `schema.prisma:5518` |
-| Seller location, weight, bundle, shipment, tracking | **None** | — |
+| Seller location, weight, pricing group, shipment, tracking | **None** | — |
 
 ### 5.2 Schema (new tables; every table has a primary key; no `DROP`)
 
@@ -246,7 +253,9 @@ SELLER_DEFAULT per Seller.
 resolver materializes the effective rule set and records both version ids),
 `shipFromLocationVersionId`, `rateMethod`, method parameters as typed columns
 (`flatCharge?`, `perUnitCharge?`, `baseCharge?`, `additionalUnitCharge?`),
-`oversizedRateMethod?` + typed parameters, `handlingBusinessDaysMin/Max`,
+`oversizedRateMethod?` + typed parameters, `feeAssessmentAcrossOrigins`
+(PER_ORIGIN \| ACROSS_ORIGINS; required once the Seller has more than one
+ship-from location in use, no default), `handlingBusinessDaysMin/Max`,
 `shipWeekdaysMask`, `dailyCutoffLocalTime`, `restrictionCodes?`,
 `businessCalendarVersion`, `currency`, `validatedAt`.
 
@@ -259,146 +268,202 @@ Value tiers `[lower, upper)`; weight tiers `(lower, upper]`.
 **`SellerShippingZoneRegion`** — (`profileVersionId`, `zoneCode`, `region`)
 PK; a region in no zone is **not served**.
 
-**Product source version (additive columns)** — `shippingExceptionClass`
-(STANDARD \| SHIPS_SEPARATELY \| ADDITIONAL_HANDLING \| OVERSIZED; NULL for
-digital; `DIGITAL` is derived from `deliveryMode`, never stored separately),
-`unitShippingWeight?` (integer, canonical unit fixed in CART-1, e.g.
-hundredths of an ounce; no floats), `additionalHandlingCharge?`,
-`shipFromLocationRef?`. Legacy `shippingPolicyMethod` / `shippingFixed*` are
-retained, written NULL for new versions, and read by nothing (no `DROP`).
+**Product source version (additive columns)** — two independent dimensions
+(Contract §20.11): `physicalFulfillment` (SHIPS_WITH_OTHERS \| SHIPS_SEPARATELY;
+default SHIPS_WITH_OTHERS) and `feeTreatment` (SELLER_POLICY \|
+SELLER_OVERSIZED_POLICY \| PRODUCT_RATE; default SELLER_POLICY); for
+PRODUCT_RATE, `productRateMethod` (FREE \| FIXED_PER_UNIT \| FLAT_PER_LINE \|
+BASE_PLUS_ADDITIONAL_UNIT) with `productPerUnitCharge?`,
+`productPerLineCharge?`, `productBaseCharge?`, `productAdditionalUnitCharge?`;
+`handlingSurcharge?` (per unit); `unitShippingWeight?` (integer, canonical unit
+fixed in CART-1, e.g. hundredths of an ounce; no floats);
+`shipFromLocationRef?`. NULL for digital (`DIGITAL` derives from
+`deliveryMode`). Legacy `shippingPolicyMethod` / `shippingFixed*` are retained,
+written NULL for new versions, and read by nothing (no `DROP`). These live on
+the Product source version, so the lot's `productSourceVersion` already pins
+the override version.
 
 **Lot (§2.1)** — the shipping-terms group above. No amount.
 
 **`CheckoutShippingQuote`** — `id`, `orderId` (UNIQUE), `destinationDigest`,
-`engineVersion` (`SHIP_RULES_G1S_V1`), `calculatedAt`, totals. Immutable.
+`engineVersion` (`SHIP_RULES_G1S_V2`), `calculatedAt`, totals. Immutable.
 
-**`FulfillmentBundle`** — `id` (`mon:fbundle:`), `quoteId`, `bundleNumber`
+**`ShippingPricingGroup`** — `id` (`mon:shipgrp:`), `quoteId`, `groupNumber`
+(UNIQUE with `quoteId`), `sellerParticipantId`, `groupKind` (SELLER_POLICY \|
+SELLER_OVERSIZED_POLICY \| PRODUCT_RATE), `profileVersionId?`,
+`governingLotId?` (D24), `orderLineId?` (PRODUCT_RATE only),
+`shipFromLocationVersionId?` (PER_ORIGIN only), `rateMethod`, `units`,
+`lineCount`, `sellerSubtotal`, `aggregateWeight?`, `matchedTierSeq?`,
+computation components (`baseComponent`, `perUnitComponent`,
+`perLineComponent`, `tierComponent`, `handlingComponent`),
+**`sellerDefinedShippingCharge`** (= Σ components),
+**`sellerShippingCompensation`**, **`buyerShippingCharge`**,
+`shippingAdjustmentRef?` (D23; always NULL now), `shippingTaxAmount`,
+`fulfillmentMethod` (MODEL_A), `plannedShipmentCount`. CHECKs: amounts ≥ 0;
+`sellerShippingCompensation = sellerDefinedShippingCharge` under MODEL_A.
+
+**`PlannedShipment`** — `id` (`mon:pship:`), `quoteId`, `shipmentNumber`
 (UNIQUE with `quoteId`), `sellerParticipantId`, `shipFromLocationVersionId`,
-`profileVersionId`, `governingLotId` (D24), `groupingKind` (STANDARD \|
-SHIPS_SEPARATELY_UNIT \| OVERSIZED), `rateMethod`, `units`, `sellerSubtotal`,
-`aggregateWeight?`, `matchedTierSeq?`, `handlingCharge`,
-**`sellerDefinedShippingCharge`**, **`sellerShippingCompensation`**,
-**`buyerShippingCharge`**, `shippingAdjustmentRef?` (D23; always NULL now),
-`shippingTaxAmount`, `fulfillmentMethod` (MODEL_A), `estimateStatus`
-(ESTIMATED \| UNAVAILABLE; GUARANTEED reserved, never written),
-`estimatedDeliveryFrom?`, `estimatedDeliveryTo?`, `estimateInputsDigest`.
-CHECKs: amounts ≥ 0; `sellerShippingCompensation = sellerDefinedShippingCharge`
-under MODEL_A (relaxed only by a governed rule).
+`kind` (SHARED \| SEPARATE_UNIT), `estimateStatus` (ESTIMATED \| UNAVAILABLE;
+GUARANTEED reserved, never written), `estimatedDeliveryFrom?`,
+`estimatedDeliveryTo?`, `estimateInputsDigest`. **No amount**: a shipment
+carries no charge.
 
-**`FulfillmentBundleUnit`** — (`bundleId`, `orderLineId`, `cartCommitmentLotId`)
-PK, `units`: which units of which line are in which bundle. A line's physical
-units sum exactly over its bundles.
+**`ShippingUnitAllocation`** — (`quoteId`, `orderLineId`,
+`cartCommitmentLotId`, `pricingGroupId`, `plannedShipmentId`) PK, `units`.
+**The join between charge and fulfillment.** Every physical unit appears in
+exactly one row: a line's physical units sum exactly over its rows; a pricing
+group's `units` and a shipment's membership are sums over rows. Many-to-many
+between pricing groups and shipments, with unambiguous unit-level attribution.
 
-**`SellerShipmentRecord`** (SHIP-1, not CART-1) — append-only, per bundle:
-carrier, service, tracking, shipped / delivered evidence, optional reported
-label cost (evidence only, never a payable).
+**`SellerShipmentRecord`** (SHIP-1, not CART-1) — append-only actual shipments
+(packages): carrier, service, tracking, shipped / delivered evidence, optional
+reported label cost (evidence only, never a payable), and
+`SellerShipmentUnit` rows (`orderLineId`, `units`, `plannedShipmentId`) — so an
+actual package is traceable to Products, quantities, and the plan; a variance
+from the plan changes no charge.
 
-### 5.3 Grouping (`buildFulfillmentBundles`, pure)
+### 5.3 Grouping (`groupForShipping`, pure)
 
 Input: the cart's ACTIVE lots with available units, and the destination region.
 
-1. Digital lots → no bundle.
-2. For each physical lot, resolve: Seller; ship-from (`shipFromLocationRef`
-   else the profile's); profile version (frozen on the lot); exception class.
-3. Key = (Seller, ship-from location, profile id, fulfillment method, grouping
-   kind). `STANDARD` and `ADDITIONAL_HANDLING` share grouping kind STANDARD;
-   `OVERSIZED` units of the key form one OVERSIZED bundle; each
-   `SHIPS_SEPARATELY` **unit** forms its own bundle.
-4. Within a key, if lots froze different versions of one profile, the version
-   of the earliest committed lot (`createdAt`, then `id`) governs (D24).
-5. Bundles are numbered by (Seller id, ship-from id, grouping kind, earliest
-   lot) — a stable order, so the same cart always gives the same bundles.
+1. Digital lots → no group, no shipment.
+2. For each physical lot resolve: Seller; ship-from (`shipFromLocationRef`
+   else the profile's); effective profile version (frozen on the lot); the
+   Product's two dimensions.
+3. **Pricing group key** — SELLER_POLICY / SELLER_OVERSIZED_POLICY: (Seller,
+   profile id, group kind, ship-from if the profile is PER_ORIGIN);
+   PRODUCT_RATE: (Order line). If a Seller has more than one origin in use and
+   the profile states no assessment scope, the quote is refused
+   (`SHIPPING_FEE_SCOPE_MISSING`).
+4. **Planned shipment key** — SHIPS_WITH_OTHERS: (Seller, ship-from), across
+   all fee treatments; SHIPS_SEPARATELY: one shipment per unit.
+5. Emit one `ShippingUnitAllocation` per (line, lot, group, shipment).
+6. Profile-version mix within a group → the earliest committed lot's version
+   governs (D24).
+7. Groups and shipments are numbered by stable keys (Seller id, kind,
+   ship-from id, line number, earliest lot), so the same cart always gives the
+   same result.
 
-### 5.4 Pricing (`priceBundle`, pure)
+### 5.4 Pricing (`pricePricingGroup`, pure)
 
-| Method | Charge |
+| Method | Components |
 | --- | --- |
-| `FREE` | 0 |
-| `FLAT_PER_SELLER_ORDER` | `flatCharge` |
-| `FIXED_PER_UNIT` | `perUnitCharge × units` |
-| `BASE_PLUS_ADDITIONAL_UNIT` | `baseCharge + additionalUnitCharge × (units − 1)` |
-| `ORDER_VALUE_TIERS` | tier with `lower ≤ sellerSubtotal < upper` |
-| `WEIGHT_TIERS` | tier with `lower < aggregateWeight ≤ upper` (the first tier's lower bound 0 is inclusive) |
+| `FREE` | none |
+| `FLAT_PER_SELLER_ORDER` | `base = flatCharge` — once per group, however many shipments |
+| `FLAT_PER_LINE` (Product rate) | `perLine = perLineCharge × lineCount` (a PRODUCT_RATE group has one line) |
+| `FIXED_PER_UNIT` | `perUnit = perUnitCharge × units` |
+| `BASE_PLUS_ADDITIONAL_UNIT` | `base = baseCharge`, `perUnit = additionalUnitCharge × (units − 1)` |
+| `ORDER_VALUE_TIERS` (profile) | `tier` with `lower ≤ sellerSubtotal < upper` |
+| `WEIGHT_TIERS` (profile) | `tier` with `lower < aggregateWeight ≤ upper` (first lower bound 0 inclusive) |
 
-Then `+ Σ additionalHandlingCharge × units` for ADDITIONAL_HANDLING units. An
-OVERSIZED bundle uses `oversizedRateMethod`. `sellerSubtotal` = Σ lot
-`sellerDefinedPrice × available units` in the bundle. Refusal codes (no quote,
-checkout refused, reason recorded): `SHIPPING_PROFILE_MISSING`,
-`SHIPPING_RULE_INVALID`, `SHIPPING_WEIGHT_MISSING`, `SHIPPING_TIER_NOT_FOUND`,
-`OVERSIZED_RATE_MISSING`, `SHIPPING_DESTINATION_NOT_SERVED`,
-`SHIPPING_RESTRICTED`. Buyer-facing: `buyerShippingCharge =
-sellerDefinedShippingCharge` (D23: no adjustment); compensation =
-`sellerDefinedShippingCharge` (Model A).
+Then `handling = Σ handlingSurcharge × units`. `sellerSubtotal` and weight
+cover the group's units only (D25 interim: PRODUCT_RATE units never count
+toward the Seller's policy tiers). Refusal codes (no quote, checkout refused,
+reason recorded): `SHIPPING_PROFILE_MISSING`, `SHIPPING_RULE_INVALID`,
+`SHIPPING_WEIGHT_MISSING`, `SHIPPING_TIER_NOT_FOUND`, `OVERSIZED_RATE_MISSING`,
+`PRODUCT_RATE_INVALID`, `SHIPPING_FEE_SCOPE_MISSING`,
+`SHIPPING_DESTINATION_NOT_SERVED`, `SHIPPING_RESTRICTED`. Buyer-facing:
+`buyerShippingCharge = sellerDefinedShippingCharge` (D23: no adjustment);
+compensation = `sellerDefinedShippingCharge` (Model A).
 
-### 5.5 Delivery estimate (`estimateDelivery`, pure)
+**Worked examples** (one Seller, flat policy $8, ships from Boise, ID):
+
+| Cart | Groups | Shipments | Shipping |
+| --- | --- | --- | --- |
+| 3 candles + 1 vase, all default | 1 policy group | 1 shared | $8 |
+| 2 lamps `SHIPS_SEPARATELY` + `SELLER_POLICY`, + 1 candle | 1 policy group | 3 (2 separate, 1 shared) | **$8 once**, "covers 3 shipments" |
+| 2 lamps `SHIPS_SEPARATELY` + `PRODUCT_RATE` $12/unit, + 1 candle | lamps group, policy group | 3 | $24 + $8 = $32 |
+| 1 print `SHIPS_WITH_OTHERS` + `PRODUCT_RATE` $3/line, + 1 candle | print group, policy group | 1 shared | $3 + $8 = $11 (same box, two fees, neither suppressed) |
+| 4 mugs `PRODUCT_RATE` base $6 + $1 additional | mug group | 1 shared | $6 + 3 × $1 = $9 |
+| Second origin (Austin, TX) 1 shirt, profile ACROSS_ORIGINS | 1 policy group | 2 | $8, "covers 2 shipments", ships from Boise, ID and Austin, TX |
+| Same, profile PER_ORIGIN | 2 policy groups | 2 | $8 + $8 |
+
+### 5.5 Delivery estimate (`estimateDelivery`, pure, per planned shipment)
 
 From the checkout instant in the ship-from time zone: the first ship day at or
 after it (after cutoff → next ship day; non-ship weekdays and calendar holidays
 skipped); ship window = + `handlingBusinessDaysMin..Max` ship days; delivery
 window = ship window + zone `transitBusinessDaysMin..Max` business days. Any
 missing input → UNAVAILABLE ("Delivery estimate unavailable"). Never computed
-from distance. Shown as an estimate, never a guarantee.
+from distance. Shown as an estimate, never a guarantee. A pricing group shows
+each of its shipments' estimates, or their overall range.
 
 ### 5.6 Cart, preview, and the bound quote
 
 | Item | When | Notes |
 | --- | --- | --- |
-| Profile version, exception class, weight, handling charge, ship-from | **Frozen on the lot** | Product economics are frozen too; no shipping amount |
-| Bundles, charges, estimates | **Recomputed on every cart read** (`quoteCartShipping`) | Contents, quantities, destination, grouping, or zone changes; frozen Product economics untouched |
-| One destination | **Checkout** | One `OrderBuyerSnapshot` ship-to; per-line destinations refused |
+| Profile version and Product source version (both dimensions, rate, weight, surcharge, ship-from) | **Frozen on the lot** | Product economics are frozen too; no shipping amount |
+| Pricing groups, shipments, allocations, charges, estimates | **Recomputed on every cart read** (`quoteCartShipping`) | Contents, quantities, destination, or zone changes; frozen Product economics untouched |
+| One destination | **Checkout** | One `OrderBuyerSnapshot` ship-to; every planned shipment uses it; per-line destinations refused |
 | Destination eligibility | **Checkout** (and preview when known) | Market Eligibility Policy (§8.1, D19) then the profile's served zones |
-| **Final shipping quote** | **`beginCheckout`, in the Order transaction** | `CheckoutShippingQuote` + bundles + units; the Stripe session amounts are derived from it. While the checkout commitment is active the cart refuses mutation; the Buyer may abandon the checkout (session expired at Stripe, Order `CANCELLED`) and re-checkout while the cart lives |
-| Sales tax | **Checkout only** | Per line from the one ship-to; shipping taxed on each bundle's `buyerShippingCharge` (below) |
+| **Final shipping quote** | **`beginCheckout`, in the Order transaction** | `CheckoutShippingQuote` + groups + shipments + allocations; Stripe amounts derive from it. While the checkout commitment is active the cart refuses mutation; the Buyer may abandon the checkout (session expired at Stripe, Order `CANCELLED`) and re-checkout while the cart lives |
+| Sales tax | **Checkout only** | Per line from the one ship-to; shipping taxed per pricing group (below) |
 
 **Shipping tax (verification item for CART-1b).** Shipping taxability can
-depend on the taxability of the goods in the same shipment. The candidate is
-**one Stripe Tax calculation per physical bundle** (its lines + `shipping_cost`
-= the bundle's Buyer-facing charge) plus one for digital lines, all from the one
-destination — so jurisdictional apportionment is applied per shipment. CART-1b
-must verify this against Stripe Tax documentation and test-mode results before
-relying on it; until verified, checkout refuses rather than assume shipping is
-taxable or exempt (Contract §21). `OrderTaxEvidence` stays per Order with
-per-calculation children; `OrderTaxTransaction` likewise.
+depend on the taxability of the goods it covers. The candidate is **one Stripe
+Tax calculation per pricing group** — the units it covers (from the
+allocations) + `shipping_cost` = the group's Buyer-facing charge — plus one for
+lines with no shipping, all from the one destination. A Product line split
+across groups is sent once per group with its allocated units. CART-1b must
+verify against Stripe Tax documentation and test-mode results that this yields
+correct apportionment, including where a jurisdiction looks at shipment
+contents rather than fee coverage; until verified, checkout refuses rather than
+assume shipping is taxable or exempt (Contract §21). `OrderTaxEvidence` and
+`OrderTaxTransaction` stay per Order with per-calculation children.
 
-**Stripe Checkout.** One line item per Order line and one per physical bundle
-("Shipping — {Seller}, ships from {City, ST}"), tax as computed above; no
-Stripe-computed shipping options; `shipping_address_collection` allow-list `US`
-only (G1-M).
+**Stripe Checkout.** One line item per Order line and one per pricing group
+("Shipping — {Seller}" with its origins); no Stripe-computed shipping options;
+`shipping_address_collection` allow-list `US` only (G1-M).
 
-### 5.7 Compensation, payables, and evidence
+### 5.7 Compensation, payables, refunds, and evidence
 
-- `recordCompletedSale` writes, per bundle, a Seller **shipping-compensation
-  obligation** (`ProceedsObligation`, new `kind` SHIPPING_COMPENSATION, keyed by
-  `fulfillmentBundleId`) = `sellerShippingCompensation`. Not payable live
-  (Contract §32, D5).
+- `recordCompletedSale` writes, per pricing group, a Seller
+  **shipping-compensation obligation** (`ProceedsObligation`, new `kind`
+  SHIPPING_COMPENSATION, keyed by `shippingPricingGroupId`) =
+  `sellerShippingCompensation` — independent of the lines' wholesale and
+  commission obligations. Not payable live (Contract §32, D5).
 - Model B (future) writes `sellerShippingCompensation = 0` for a
   Monacado-paid label and records the label expense — the no-duplicate
   invariant is a CHECK plus a ledger test.
-- The snapshot keeps its single `shippingAmountMinorUnits` = Σ bundle Buyer
-  charges for legacy readers; the bundles are authoritative.
-- A reported label cost on `SellerShipmentRecord` never creates or changes a
-  payable.
+- The snapshot keeps its single `shippingAmountMinorUnits` = Σ group Buyer
+  charges for legacy readers; the groups are authoritative.
+- **Partial refund compatibility.** The recorded components make per-unit and
+  per-line charges exactly attributable to the refunded units. Flat, base, and
+  tier components are not allocated (D26 interim: refundable only whole, with
+  every unit they cover, under the bound refund policy). This keeps
+  `SHIPPING_ALLOCATION_SEAM`.
+- A reported label cost never creates or changes a payable.
 
 ### 5.8 Basket invoice (Buyer)
 
-Per physical bundle: Seller display name; Products and quantities; **"Ships
-from: {City}, {ST}"**; shipping (`FREE` or amount); "Estimated delivery: {range}
-business days" or "Delivery estimate unavailable". Digital items listed
-separately ("Digital delivery"). Then Product subtotal, shipping total,
+Per Seller, per pricing group: covered Products and quantities; **"Ships
+from: {City}, {ST}"** for each origin among its shipments; the fee (`FREE` or
+amount); when the group covers more than one shipment, **"One shipping fee
+covers these {n} shipments"**; estimate per shipment ("Estimated delivery:
+{range} business days" or "Delivery estimate unavailable"). A shipment
+carrying units of several groups is listed under each group for its units, and
+its fee is never shown twice. Digital items listed separately ("Digital
+delivery"). Then Product subtotal, shipping total (Σ group fees, each once),
 estimated tax (final after the destination is bound), and the **final total
 shown before the Buyer proceeds to payment**. Never shown: wholesale, Seller
 compensation, commission, profile internals.
 
 ### 5.9 Seller configuration (UI, CART-1a)
 
-One shipping screen: ship-from location; rule (FREE / flat / per-unit / base +
-additional / value tiers / weight tiers) with a live worked example; served
-states (default: every authorized state); handling days, ship days, cutoff;
-transit days per zone; optional oversized rule. Per-Product: exception class,
-weight (asked only when a weight rule or oversized weight rule governs it),
-handling charge (only for ADDITIONAL_HANDLING), optional ship-from override.
-Completeness (Product): a physical Product is complete for shipping only when a
-default profile exists and every fact its governing rule needs is present.
+One shipping screen: ship-from location(s); the default rule (FREE / flat /
+per-unit / base + additional / value tiers / weight tiers) with a live worked
+example; served states (default: every authorized state); handling days, ship
+days, cutoff; transit days per zone; optional oversized rule; and, only once a
+second ship-from location is in use, "charge my shipping fee per origin or
+once across origins". Per-Product, optional and defaulted: **"How does it
+ship?"** (with other items / separately) and **"How is its shipping
+charged?"** (my shipping policy / my oversized rate / its own rate: per unit,
+per line, base + additional, or free) as two separate fields; handling
+surcharge; weight (asked only when a weight rule governs it); ship-from
+override. No combinations are ever entered. Completeness (Product): a physical
+Product is complete for shipping only when a default profile exists and every
+fact its governing rule needs is present.
 
 ## 6. Unavailable presentation and machine-readable state
 
@@ -459,52 +524,58 @@ default profile exists and every fact its governing rule needs is present.
   failure visible and retried; duplicate webhooks create one exception and one
   refund.
 - Tax: per-line tax from the one ship-to; never at add.
-- **Shipping (G1-S)** — each a deterministic unit test of `buildFulfillmentBundles`
-  / `priceBundle` / `estimateDelivery` plus an integration test through
-  `beginCheckout` and `recordCompletedSale`:
-  - one Seller, one Product; one Seller, several Products → one bundle;
-    multiple quantities;
-  - several Sellers with different rules → one bundle each, charges independent
-    (changing Seller B's prices, quantities, rule, or origin leaves Seller A's
-    charge identical);
-  - `FLAT_PER_SELLER_ORDER` $8 for 1, 3, and 5 units → $8; never per line;
+- **Shipping (G1-S, corrected)** — deterministic unit tests of
+  `groupForShipping` / `pricePricingGroup` / `estimateDelivery` plus integration
+  tests through `beginCheckout` and `recordCompletedSale`:
+  - one Seller, one Product; one Seller, several Products → one policy group,
+    one shared shipment; multiple quantities;
+  - several Sellers with different rules → independent groups; changing Seller
+    B's prices, quantities, rule, or origin leaves Seller A's charge identical;
+  - `FLAT_PER_SELLER_ORDER` $8 for 1, 3, and 5 units → $8; never per line or
+    per shipment;
   - `FIXED_PER_UNIT` $3 × 4 → $12; `BASE_PLUS_ADDITIONAL_UNIT` $8 + 3 × $2 →
-    $14; base charged once per bundle;
+    $14; base charged once per group;
   - `ORDER_VALUE_TIERS` at $49.99 / $50.00 / $99.99 / $100.00 → $8 / $5 / $5 /
-    FREE, Seller subtotal only (another Seller's $500 changes nothing);
-    promotional price used where it governed; tax and shipping excluded;
-  - `WEIGHT_TIERS` at 2 lb / 2 lb + 1 unit / 5 lb / 10 lb + 1 → $7 / $12 / $12 /
-    refused (no open tier); missing weight → `SHIPPING_WEIGHT_MISSING`, Product
-    incomplete, no fallback;
-  - `FREE`;
-  - `SHIPS_SEPARATELY` × 2 → two bundles; `OVERSIZED` → oversized bundle and
-    rule; missing oversized rule → refused; `ADDITIONAL_HANDLING` adds per unit
-    in the normal bundle;
-  - one Seller, two origins → two bundles, each charged;
-  - mixed physical and digital → digital forms no bundle and changes no charge;
-  - one US destination across all bundles; a second destination refused; a
-    destination outside a profile's zones, a territory, or a foreign country →
-    refused with its reason;
-  - quantity change re-bundles and re-prices shipping; lots' Product amounts
+    FREE, group subtotal only (another Seller's $500, and the same Seller's
+    PRODUCT_RATE units, change nothing — D25);
+  - `WEIGHT_TIERS` boundaries; missing weight → `SHIPPING_WEIGHT_MISSING`,
+    Product incomplete, no fallback; `FREE`;
+  - **every §5.4 worked example exactly**, including: separately shipped
+    units under one combined fee (one fee, N shipments, never duplicated);
+    separately shipped units with their own per-unit fee; a PRODUCT_RATE unit
+    sharing a box with policy units (both fees charged, none suppressed);
+    product per-line and base-plus-additional rates;
+  - two origins: ACROSS_ORIGINS → one fee over two shipments; PER_ORIGIN → two
+    fees; no scope stated → `SHIPPING_FEE_SCOPE_MISSING`;
+  - oversized group and rule; missing oversized rule refused; handling
+    surcharge per unit in whichever group prices the unit;
+  - allocation integrity: every physical unit in exactly one (group, shipment)
+    row; line, group, and shipment unit totals reconcile;
+  - mixed physical and digital → digital has no group or shipment and changes
+    no charge;
+  - one US destination for every planned shipment; a second destination
+    refused; a destination outside a profile's zones, a territory, or a foreign
+    country refused with its reason;
+  - quantity change regroups and reprices shipping; lots' Product amounts
     byte-identical before and after;
-  - two profile versions in one grouping → earliest lot's version governs and
-    is recorded (D24);
-  - invalid or overlapping tiers refused at profile authoring;
-  - Buyer charge = Seller-defined charge = compensation (D23, Model A); the
-    three are distinct columns; an injected adjustment is refused;
-  - shipping tax on each bundle's Buyer charge; taxable / exempt per
-    jurisdiction from the provider, never assumed;
-  - basket invoice shows "Ships from" origin city and state (never ship-to),
-    Products and quantities, charge, and estimate; never wholesale,
-    compensation, or commission;
-  - estimate: cutoff, weekend, and holiday cases; missing transit → "Delivery
-    estimate unavailable"; never labeled guaranteed;
-  - the bound quote is immutable: cart mutation during an active checkout is
-    refused; a Stripe amount mismatch is refused; destination change needs a
-    new checkout commitment;
-  - payment completion writes one shipping-compensation obligation per bundle,
-    atomically with the lines; replay writes none; a reported label cost
-    creates no payable; a Model B label forces compensation 0 (no duplicate
-    reimbursement).
+  - profile versions mixed in one group → earliest lot's version governs
+    (D24); invalid tiers or Product rates refused at authoring;
+  - Buyer charge = Seller-defined charge = compensation (D23, Model A),
+    distinct columns; components sum to the charge;
+  - shipping tax per pricing group on its Buyer charge; never assumed
+    taxable or exempt;
+  - basket invoice: ships-from origin per shipment (never ship-to), covered
+    Products and quantities, "covers N shipments" when collective, each fee
+    counted once in the total; never wholesale, compensation, or commission;
+  - estimates per shipment: cutoff, weekend, holiday; missing transit →
+    "Delivery estimate unavailable"; never labeled guaranteed;
+  - bound quote immutable: cart mutation during an active checkout refused;
+    a Stripe amount mismatch refused; destination change needs a new checkout;
+  - payment completion writes one shipping-compensation obligation per pricing
+    group, atomically with the lines; replay writes none; a reported label cost
+    creates no payable; a Model B label forces compensation 0;
+  - partial refund of a per-unit component refunds exactly that component;
+    a flat / base / tier component is refused unless every covered unit is
+    refunded (D26).
 - Removed: the Listing-id checkout path refuses; Phase 1.1's "no `expiresAt`"
   test replaced. No test-only bypass of commercial authority.
