@@ -9,7 +9,8 @@
 >
 > **State as of:** local `HEAD` `8a7ccf4` plus the G1 documentation commit
 > (G1-D1, G1-C, G1-M, and G1-S sections against `48019a2`, `056b8b4`,
-> `02fb8d0`, `d8b560f`, and the G1-S correction against `e9da75e`);
+> `02fb8d0`, `d8b560f`, the G1-S correction against `e9da75e`, and the G1-S final rulings against
+> `817fad6`);
 > Production `affd0fb` (deployment `dpl_6M8b8CexscbV6GdibdXHJ9ey2H4s`, 52
 > migrations). Stripe is TEST only (`STRIPE_MODES = ["TEST"]`).
 
@@ -394,8 +395,9 @@ Contract §8.1–§8.4, §15, §17.1, §17.3, §18–§20.9, §28 (G1-M, 2026-11
 
 ## G1-S — Seller shipping profiles, pricing groups, and planned shipments (resolves D22)
 
-Rules: Contract §20.10–§20.14 (G1-S1–G1-S16; G1-S13–S16 are the 2026-11-09
-correction separating physical shipments from fee aggregation). Design:
+Rules: Contract §20.10–§20.14 (G1-S1–G1-S21; G1-S13–S16 are the 2026-11-09
+correction separating physical shipments from fee aggregation; G1-S17–S21 the
+2026-11-11 final rulings). Design:
 [`CART_COMMERCIAL_COMMITMENT_DESIGN.md`](CART_COMMERCIAL_COMMITMENT_DESIGN.md) §5.
 
 ### Requirement matrix
@@ -407,13 +409,15 @@ correction separating physical shipments from fee aggregation). Design:
 | Two independent Product dimensions (physical fulfillment; fee treatment with Product rate); handling surcharge; weight; ship-from override | §20.11 | APPROVED | `deliveryMode` only | CART-1a |
 | Missing weight or rule → incomplete / no quote; no fallback | §20.11, §9.1 | APPROVED | Completeness requires the FREE / FIXED policy (`product-completeness-service.ts:34-44`) | CART-1a |
 | Pricing groups and planned shipments, linked per unit; no one-to-one assumption; no duplicate, no suppression | §20.12 | APPROVED | None | CART-1a (preview), CART-1b (bound) |
-| Independently priced units outside policy tiers | §20.11 | APPROVED (interim); EXTERNAL (D25) | — | CART-1a |
-| Mixed profile versions in one group | §20.12 | APPROVED (interim); EXTERNAL (D24) | — | CART-1a |
+| Independently priced units outside policy tiers | §20.11 | APPROVED (D25 resolved, G1-S19) | — | CART-1a |
+| Each lot keeps its own policy version; compatible share, incompatible split or refuse | §20.12 | APPROVED (D24 resolved, G1-S20) | — | CART-1a |
+| Multiple origins: fee per origin by default; combined only by explicit election | §20.10, §20.12 | APPROVED (G1-S17) | — | CART-1a |
+| Per-line rates count logical Product lines, never lots | §20.11 | APPROVED (G1-S18) | — | CART-1a |
 | Five distinct shipping facts per pricing group, with components; Buyer charge = Seller charge until D23 | §20.13 | APPROVED (rule); EXTERNAL (D23) | One `shippingAmountMinorUnits` per Order (`schema.prisma:3287`) | CART-1b |
 | Model A compensation = fee policy's charge; no true-up; no duplicate; independent of wholesale and commission | §20.13 | APPROVED | None | CART-1b (obligation), T2a (posting) |
 | Basket invoice: per group, ships-from per origin, collective fee labeled, each fee once, estimates per shipment, final total | §20.13, §20.14 | APPROVED | None | CART-1a (preview), CART-1b (final) |
 | Final quote bound at checkout, immutable during payment | §20.6, §20.13 | APPROVED | Shipping hard-coded 0 (`checkout-route-handler.ts:417`) | CART-1b |
-| Combined charges never prorated; per-unit / per-line components attributable | §20.6 | APPROVED (rule); EXTERNAL (D26 allocation) | `SHIPPING_ALLOCATION_SEAM` refuses proration (`seller-refund-policy.ts:427`) — consistent | CART-1b, refunds |
+| No shipping allocation by rule; components, versions, allocations preserved | §20.6 | APPROVED (rule); EXTERNAL (D26 allocation) | `SHIPPING_ALLOCATION_SEAM` refuses proration (`seller-refund-policy.ts:427`) — consistent | CART-1b, refunds |
 | Shipping tax per pricing group on its Buyer charge | §20.6, §21 | APPROVED | Tax call has no shipping | CART-1b (verification item) |
 | Seller-procured labels; actual shipments with unit membership and tracking | §20.1, §20.12 | APPROVED | None | SHIP-1 |
 
@@ -469,8 +473,8 @@ with its inputs recorded, so a quote is reproducible.
    snapshot `shippingAmountMinorUnits`): kept as a derived total for legacy
    readers; pricing groups become authoritative (CART-1b).
 4. **Refund shipping refundability** (`shippingRefundability`, refund lines)
-   is per Order. Pricing-group components make per-unit and per-line shipping
-   refunds expressible without proration; combined components wait on D26;
+   is per Order. Pricing-group components and unit allocations are preserved
+   as evidence; every partial shipping refund waits on D26;
    partial-line refunds remain out of scope (§34).
 5. **Original G1-S design** (single exception class, a fee bundle per
    separately shipped unit, per-origin application) — corrected in this commit

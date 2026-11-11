@@ -8,7 +8,7 @@
 Governance G1-D1 — Promoters have no pricing authority (divergences below).
 Governance G1-C — cart lifetime and commercial commitment (divergences below).
 Governance G1-M — multi-item commerce, US / USD market eligibility, network-origin risk, and commission basis (divergences below).
-Governance G1-S — Seller shipping profiles and automatic fulfillment bundling; resolves D22; corrected 2026-11-09 to separate physical shipments from shipping-fee pricing groups (divergences below).
+Governance G1-S — Seller shipping profiles and automatic fulfillment bundling; resolves D22; corrected 2026-11-09 to separate physical shipments from shipping-fee pricing groups; finalized 2026-11-11 (origin default, logical Product lines, D24 and D25 resolved) (divergences below).
 
 This document states which document governs what, and classifies every
 substantive document under `docs/`. It changes no document it classifies:

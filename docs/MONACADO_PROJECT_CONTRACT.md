@@ -16,8 +16,9 @@ and commercial authority, resolving D13, D14, and D16 (owner ruling of
 profiles and automatic fulfillment bundling, resolving D22 and narrowing D6
 (owner ruling of 2026-11-06), against local `d8b560f`, corrected to separate
 physical shipments from shipping-fee aggregation (owner ruling of 2026-11-09),
-against local `e9da75e`. Rulings and the sections
-they amend are listed in the Appendix.
+against local `e9da75e`, and finalized (owner ruling of 2026-11-11: origin
+default, Product-line semantics, D24 and D25 resolved), against local
+`817fad6`. Rulings and the sections they amend are listed in the Appendix.
 **Companion:** [`DOCUMENT_AUTHORITY.md`](DOCUMENT_AUTHORITY.md) classifies every
 other document under this Contract.
 
@@ -1297,8 +1298,8 @@ covered by authoritative commitment evidence. A cart line may hold several
   pricing group** (G1-M as amended by G1-S): each physical unit of an Order
   line belongs to exactly one pricing group and one planned shipment, and a
   group's shipping charge, its components, compensation, and shipping tax are
-  recorded on the group. **A combined charge is never prorated
-  across lines** without a governed allocation rule (none exists). Tax is
+  recorded on the group. **No shipping charge or component is allocated to
+  a subset of units** without a governed allocation rule (none exists; D26). Tax is
   calculated on the actual taxable transaction, destination, and rules. Collected
   tax is a liability, never Seller or Promoter proceeds, and is separate from
   wholesale, shipping reimbursement, commission, and reserves (§21.1).
@@ -1359,9 +1360,9 @@ covered by authoritative commitment evidence. A cart line may hold several
   D19); the **shipping-pricing rule** (§20.11); estimated **handling time** and
   shipping days and cutoff; estimated **transit time** per destination zone;
   optional **shipment restrictions**; where any Product uses
-  `SELLER_OVERSIZED_POLICY`, an **alternate oversized rule**; and, where the
-  Seller ships from more than one location, whether its policy fee is assessed
-  **per origin** or **across origins** (§20.12).
+  `SELLER_OVERSIZED_POLICY`, an **alternate oversized rule**; and, optionally,
+  an explicit election to assess its policy fee **once across eligible
+  origins** (§20.12). Without that election, fees are assessed **per origin**.
 - **Profiles are versioned and governed.** A profile version is immutable; a
   change creates a new version effective prospectively. A version is validated
   when authored: a rule that is incomplete, non-contiguous, or ambiguous is
@@ -1381,7 +1382,7 @@ is deterministic. A rule prices one **shipping pricing group** (§20.12).
 | --- | --- |
 | `FREE` | Zero |
 | `FLAT_PER_SELLER_ORDER` | One fixed amount, once per pricing group, regardless of units, lines, or shipments |
-| `FLAT_PER_LINE` | One fixed amount per Order line in the group (Product rate only) |
+| `FLAT_PER_LINE` | One fixed amount per **logical Product line** in the group (Product rate only) |
 | `FIXED_PER_UNIT` | A fixed amount × physical units in the group |
 | `BASE_PLUS_ADDITIONAL_UNIT` | A base amount once per group + an additional amount × (units − 1) |
 | `ORDER_VALUE_TIERS` | The tier matched by the group's **Seller subtotal** (profile rule only) |
@@ -1392,13 +1393,19 @@ is deterministic. A rule prices one **shipping pricing group** (§20.12).
   Seller's promotional price where that was the governing Seller-defined price;
   it excludes tax, shipping, any Monacado retail adjustment, other Sellers'
   Products, and units outside the group — including, in the interim, the
-  Seller's own independently priced Products (D25). Value tiers are
+  Seller's own independently priced (`PRODUCT_RATE`) Products, unless a future
+  explicitly governed rule provides otherwise (D25 resolved). Value tiers are
   **lower-bound inclusive** ("$50 through $99.99" is `[5000, 10000)`).
 - **Aggregate weight** is Σ (the Product's authoritative unit shipping weight ×
   units) over the group, in one integer canonical unit. Weight tiers are
   **upper-bound inclusive**. **A missing weight is never invented:** a Product
   governed by a weight rule without a weight is incomplete for sale (§9.1) and
   no quote is produced. No fallback weight or rate is authorized.
+- A **logical Product line** is one cart line / Order line — one Listing in
+  the cart — however many commitment lots hold its units (§20.3). Per-line
+  charges count logical lines, **never lots**; adding units to a line never
+  adds a per-line charge. The same Product reached through two Listings is two
+  logical lines.
 - Tiers start at zero, are contiguous, and either end in an open tier or make a
   value beyond the last tier unquotable; the authoring check enforces this.
 
@@ -1439,13 +1446,23 @@ one-to-one with the other, or with a package or label.**
 - A **shipping pricing group** is the unit of charge: one Seller rule applied
   once, producing one Seller-defined shipping charge.
   - `SELLER_POLICY` units form one group per Seller, governing profile (default
-    or Storefront override), and — where the profile says fees are assessed
-    **per origin** — ship-from location. A Seller with more than one ship-from
-    location in use states in its profile whether its policy fee is assessed
-    per origin or across origins; no default is assumed.
+    or Storefront override), and **ship-from location**. **Multiple origins
+    default to independent charges per origin.** Only where the Seller's
+    profile explicitly elects a combined fee are the units of all eligible
+    origins (authorized US origins served under that same profile) priced as
+    one group, charged once.
   - `SELLER_OVERSIZED_POLICY` units form the Seller's oversized group on the
     same keys.
-  - `PRODUCT_RATE` units form one group per Order line.
+  - `PRODUCT_RATE` units form one group per logical Product line.
+  - **Policy versions (D24 resolved).** Every commitment lot keeps its own
+    frozen shipping-profile version (and Product source version); no version is
+    applied to another lot's units. Lots whose versions are **compatible** —
+    identical in every term that affects the group's charge — may share a
+    pricing group, which records each version it covers. Lots whose versions are
+    **incompatible** form **distinct pricing groups**, each charged under its own
+    version; where distinct groups would apply one logical Product line's own
+    per-line or base charge more than once, Monacado instead **refuses the
+    quote** (`SHIPPING_TERMS_INCOMPATIBLE`) until the cart is corrected.
 - A **planned shipment** is the unit of physical fulfillment obligation: a set
   of units with one ship-from location going to the checkout's one destination.
   `SHIPS_WITH_OTHERS` units of one Seller and origin share one planned shipment,
@@ -1463,17 +1480,16 @@ one-to-one with the other, or with a package or label.**
   prices, quantities, rules, origins, or discounts; subtotals are never combined
   across Sellers. **Every physical shipment goes to the checkout's one US
   destination** (§20.9).
-- **Actual shipments** (packages, labels, tracking) are the Seller's, recorded
-  later with traceable unit membership; they may differ from the plan without
-  changing any charge.
+- **Three separate identities.** A pricing group, a planned shipment, and an
+  **actual package / label** each have their own identity and are never
+  merged. Actual packages, labels, and tracking are the Seller's, recorded
+  later with traceable unit membership and a link to the planned shipment;
+  they may differ from the plan without changing any charge.
 - **Digital lines form no group or shipment** and never change a physical
   charge. They remain subject to US Buyer eligibility (§8.1).
 - If the destination is outside a profile's served destinations, the affected
   units are unquotable; checkout is refused with that reason until the Buyer
   changes the destination or removes them.
-- When units in one pricing group froze different versions of the same
-  profile, the version frozen by the group's **earliest committed lot**
-  governs, recorded on the group (interim rule; D24).
 
 #### §20.13 Shipping compensation, Buyer charge, and the basket invoice (G1-S)
 
@@ -2225,9 +2241,9 @@ interim rule is the pre-G1 rule or the absence of any authority to act:
 | D21 | Retention periods, access roles, and privacy disclosures for network and risk evidence; IP-intelligence vendor selection | Not collected beyond present behavior; no vendor selected |
 | D22 | How a Seller-defined shipping charge applies across multiple units and lines in one shipment (per unit, per line, per shipment group) | **Resolved by G1-S (2026-11-06):** Sellers define rules in a versioned shipping profile; Monacado builds shipping pricing groups and planned shipments automatically, applies each Seller's fee policy once per pricing group, and links both per unit (§20.10–§20.12; corrected 2026-11-09) |
 | D23 | Monacado's Buyer-facing shipping adjustment authority: who may raise, lower, waive, or subsidize a pricing group's shipping charge, within what limits, at what scope (bundle, Seller, campaign), and with what evidence | No adjustment; the Buyer-facing charge equals the Seller-defined charge (§20.13) |
-| D24 | When units in one shipping pricing group froze different versions of the same Seller shipping profile, which version governs the group? | The version frozen by the group's earliest committed lot, recorded on the group (§20.12) |
-| D25 | Do a Seller's independently priced (`PRODUCT_RATE`) units count toward that Seller's order-value or weight tiers for its combined policy group? | No: tiers measure only the units the group prices (§20.11) |
-| D26 | On a partial refund or return, how is a combined shipping charge (flat, base, or tier component) attributed to the refunded units? Per-unit and per-line components are attributable as recorded | No allocation: a combined component is refunded only whole, with every unit it covers, under the bound refund policy (§20.6, §22) |
+| D24 | When units in one shipping pricing group froze different versions of the same Seller shipping profile, which version governs the group? | **Resolved (2026-11-11):** none governs another lot's units; each lot keeps its own version; compatible versions may share a group, incompatible versions form distinct groups or the quote is refused (§20.12). The earliest-lot interim is superseded |
+| D25 | Do a Seller's independently priced (`PRODUCT_RATE`) units count toward that Seller's order-value or weight tiers for its combined policy group? | **Resolved (2026-11-11):** no, unless a future explicitly governed rule provides otherwise (§20.11) |
+| D26 | On a partial refund or return, how is any part of a shipping charge (per-unit, per-line, flat, base, or tier component) attributed to the refunded units? | No allocation rule exists and none is implemented. A refund of every unit a pricing group covers follows the bound refund policy; no partial shipping refund is computed. Components, versions, and unit allocations are preserved as evidence for a future ruling (§20.6, §20.13, §22) |
 
 Governance G1-D1 ruling (owner ruling, 2026-11-05 — final Promoter pricing
 authority):
@@ -2307,6 +2323,19 @@ the automatic per-origin application of a Seller's policy (G1-S5); and the term
 | --- | --- | --- |
 | G1-S13 | Physical shipment requirements, Seller fee policies, pricing groups, actual shipments, and invoice groups are distinct; no one-to-one assumption between pricing groups and shipments | §20.12 |
 | G1-S14 | Two independent Product dimensions: physical fulfillment (`SHIPS_WITH_OTHERS` / `SHIPS_SEPARATELY`) and fee treatment (`SELLER_POLICY` / `SELLER_OVERSIZED_POLICY` / `PRODUCT_RATE` with per-unit, per-line, base-plus-additional, or free); optional handling surcharge | §20.11 |
-| G1-S15 | Every unit in exactly one pricing group and one planned shipment; combined fees charged once across shipments; independent fees never suppressed by a shared origin; per-origin or across-origin assessment stated by the Seller | §20.10, §20.12 |
-| G1-S16 | Invoice per pricing group with ships-from per origin, collective fees labeled, each fee counted once; estimates per shipment; compensation per pricing group, independent of wholesale and commission; charge components recorded for future partial refunds (D26) | §20.13, §20.14 |
+| G1-S15 | Every unit in exactly one pricing group and one planned shipment; combined fees charged once across shipments; independent fees never suppressed by a shared origin; per-origin or across-origin assessment stated by the Seller — **origin default set by G1-S17** | §20.10, §20.12 |
+| G1-S16 | Invoice per pricing group with ships-from per origin, collective fees labeled, each fee counted once; estimates per shipment; compensation per pricing group, independent of wholesale and commission; charge components recorded for future partial refunds (D26; **no allocation by rule, G1-S21**) | §20.13, §20.14 |
+
+G1-S final rulings (owner ruling, 2026-11-11). Superseded: the "no default"
+multi-origin rule of G1-S15 (now per origin by default); the earliest-lot
+interim for D24; the D25 interim (now resolved); and any reading that
+per-unit or per-line shipping components may be refunded by rule before D26.
+
+| Ruling | Subject | Section |
+| --- | --- | --- |
+| G1-S17 | Multiple origins default to independent charges per origin; the Seller may explicitly elect one combined fee across eligible origins | §20.10, §20.12 |
+| G1-S18 | Per-line Product rates count logical Product lines (cart / Order lines), never commitment lots | §20.11 |
+| G1-S19 | D25 resolved: independently priced Products are excluded from shared-policy value and weight tiers unless a future governed rule provides otherwise | §20.11 |
+| G1-S20 | D24 resolved: each lot keeps its own shipping-policy version; compatible versions may share a group; incompatible versions form distinct groups or a deterministic refusal; never the earliest version indiscriminately | §20.12 |
+| G1-S21 | Pricing group, planned shipment, and actual package / label are separate identities; D26 stays open with evidence preserved and no allocation rule implemented | §20.12, §20.13 |
 

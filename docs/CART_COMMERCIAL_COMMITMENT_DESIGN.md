@@ -27,6 +27,12 @@
 > "fulfillment bundle" is replaced by **shipping pricing groups** (the unit of
 > charge) and **planned shipments** (the unit of physical fulfillment), linked
 > per unit and never assumed one-to-one (Contract §20.11–§20.12, G1-S13–S16).
+>
+> **G1-S final (2026-11-11).** Multiple origins default to a fee per origin
+> (combined only by explicit Seller election); per-line rates count logical
+> Product lines, never lots; D25 and D24 resolved (each lot keeps its own
+> version; compatible versions share, incompatible split or refuse); D26 stays
+> open with evidence preserved (G1-S17–S21).
 
 ## 1. What exists today (verified)
 
@@ -253,9 +259,9 @@ SELLER_DEFAULT per Seller.
 resolver materializes the effective rule set and records both version ids),
 `shipFromLocationVersionId`, `rateMethod`, method parameters as typed columns
 (`flatCharge?`, `perUnitCharge?`, `baseCharge?`, `additionalUnitCharge?`),
-`oversizedRateMethod?` + typed parameters, `feeAssessmentAcrossOrigins`
-(PER_ORIGIN \| ACROSS_ORIGINS; required once the Seller has more than one
-ship-from location in use, no default), `handlingBusinessDaysMin/Max`,
+`oversizedRateMethod?` + typed parameters, `combinedFeeAcrossOrigins`
+(boolean, default `false` = a fee per origin; `true` only by explicit Seller
+election), `handlingBusinessDaysMin/Max`,
 `shipWeekdaysMask`, `dailyCutoffLocalTime`, `restrictionCodes?`,
 `businessCalendarVersion`, `currency`, `validatedAt`.
 
@@ -290,9 +296,10 @@ the override version.
 
 **`ShippingPricingGroup`** — `id` (`mon:shipgrp:`), `quoteId`, `groupNumber`
 (UNIQUE with `quoteId`), `sellerParticipantId`, `groupKind` (SELLER_POLICY \|
-SELLER_OVERSIZED_POLICY \| PRODUCT_RATE), `profileVersionId?`,
-`governingLotId?` (D24), `orderLineId?` (PRODUCT_RATE only),
-`shipFromLocationVersionId?` (PER_ORIGIN only), `rateMethod`, `units`,
+SELLER_OVERSIZED_POLICY \| PRODUCT_RATE), `pricingTermsDigest` (the
+compatibility key: a digest of every charge-affecting term), `orderLineId?`
+(PRODUCT_RATE only), `shipFromLocationVersionId?` (NULL only under a combined
+election), `rateMethod`, `units`,
 `lineCount`, `sellerSubtotal`, `aggregateWeight?`, `matchedTierSeq?`,
 computation components (`baseComponent`, `perUnitComponent`,
 `perLineComponent`, `tierComponent`, `handlingComponent`),
@@ -301,6 +308,10 @@ computation components (`baseComponent`, `perUnitComponent`,
 `shippingAdjustmentRef?` (D23; always NULL now), `shippingTaxAmount`,
 `fulfillmentMethod` (MODEL_A), `plannedShipmentCount`. CHECKs: amounts ≥ 0;
 `sellerShippingCompensation = sellerDefinedShippingCharge` under MODEL_A.
+
+**`ShippingPricingGroupVersion`** — (`pricingGroupId`, `profileVersionId`,
+`productSourceVersion?`) PK: every frozen version the group covers (D24
+resolved — no lot's version is applied to another lot's units).
 
 **`PlannedShipment`** — `id` (`mon:pship:`), `quoteId`, `shipmentNumber`
 (UNIQUE with `quoteId`), `sellerParticipantId`, `shipFromLocationVersionId`,
@@ -316,8 +327,9 @@ exactly one row: a line's physical units sum exactly over its rows; a pricing
 group's `units` and a shipment's membership are sums over rows. Many-to-many
 between pricing groups and shipments, with unambiguous unit-level attribution.
 
-**`SellerShipmentRecord`** (SHIP-1, not CART-1) — append-only actual shipments
-(packages): carrier, service, tracking, shipped / delivered evidence, optional
+**`SellerShipmentRecord`** (SHIP-1, not CART-1) — its own identity
+(`mon:pkg:`), never merged with a pricing group or planned shipment;
+append-only actual packages / labels: carrier, service, tracking, shipped / delivered evidence, optional
 reported label cost (evidence only, never a payable), and
 `SellerShipmentUnit` rows (`orderLineId`, `units`, `plannedShipmentId`) — so an
 actual package is traceable to Products, quantities, and the plan; a variance
@@ -332,15 +344,20 @@ Input: the cart's ACTIVE lots with available units, and the destination region.
    else the profile's); effective profile version (frozen on the lot); the
    Product's two dimensions.
 3. **Pricing group key** — SELLER_POLICY / SELLER_OVERSIZED_POLICY: (Seller,
-   profile id, group kind, ship-from if the profile is PER_ORIGIN);
-   PRODUCT_RATE: (Order line). If a Seller has more than one origin in use and
-   the profile states no assessment scope, the quote is refused
-   (`SHIPPING_FEE_SCOPE_MISSING`).
+   profile id, group kind, ship-from — omitted only when the lot's version
+   elects `combinedFeeAcrossOrigins`, **default per origin**,
+   `pricingTermsDigest`); PRODUCT_RATE: (logical Product line,
+   `pricingTermsDigest`). A logical line is the cart / Order line, never a lot.
 4. **Planned shipment key** — SHIPS_WITH_OTHERS: (Seller, ship-from), across
    all fee treatments; SHIPS_SEPARATELY: one shipment per unit.
 5. Emit one `ShippingUnitAllocation` per (line, lot, group, shipment).
-6. Profile-version mix within a group → the earliest committed lot's version
-   governs (D24).
+6. **Versions (D24).** Each lot is keyed by its own frozen versions'
+   `pricingTermsDigest`, so compatible versions share a group and incompatible
+   versions fall into distinct groups. If that would place one logical
+   Product line's units into two PRODUCT_RATE groups whose method has a
+   per-line or base component, the quote is refused
+   (`SHIPPING_TERMS_INCOMPATIBLE`); the Buyer removes and re-adds the units
+   (LIFO removal, new lot at current terms).
 7. Groups and shipments are numbered by stable keys (Seller id, kind,
    ship-from id, line number, earliest lot), so the same cart always gives the
    same result.
@@ -351,18 +368,18 @@ Input: the cart's ACTIVE lots with available units, and the destination region.
 | --- | --- |
 | `FREE` | none |
 | `FLAT_PER_SELLER_ORDER` | `base = flatCharge` — once per group, however many shipments |
-| `FLAT_PER_LINE` (Product rate) | `perLine = perLineCharge × lineCount` (a PRODUCT_RATE group has one line) |
+| `FLAT_PER_LINE` (Product rate) | `perLine = perLineCharge` — once per logical Product line, however many lots (a PRODUCT_RATE group has one line) |
 | `FIXED_PER_UNIT` | `perUnit = perUnitCharge × units` |
 | `BASE_PLUS_ADDITIONAL_UNIT` | `base = baseCharge`, `perUnit = additionalUnitCharge × (units − 1)` |
 | `ORDER_VALUE_TIERS` (profile) | `tier` with `lower ≤ sellerSubtotal < upper` |
 | `WEIGHT_TIERS` (profile) | `tier` with `lower < aggregateWeight ≤ upper` (first lower bound 0 inclusive) |
 
 Then `handling = Σ handlingSurcharge × units`. `sellerSubtotal` and weight
-cover the group's units only (D25 interim: PRODUCT_RATE units never count
+cover the group's units only (D25 resolved: PRODUCT_RATE units never count
 toward the Seller's policy tiers). Refusal codes (no quote, checkout refused,
 reason recorded): `SHIPPING_PROFILE_MISSING`, `SHIPPING_RULE_INVALID`,
 `SHIPPING_WEIGHT_MISSING`, `SHIPPING_TIER_NOT_FOUND`, `OVERSIZED_RATE_MISSING`,
-`PRODUCT_RATE_INVALID`, `SHIPPING_FEE_SCOPE_MISSING`,
+`PRODUCT_RATE_INVALID`, `SHIPPING_TERMS_INCOMPATIBLE`,
 `SHIPPING_DESTINATION_NOT_SERVED`, `SHIPPING_RESTRICTED`. Buyer-facing:
 `buyerShippingCharge = sellerDefinedShippingCharge` (D23: no adjustment);
 compensation = `sellerDefinedShippingCharge` (Model A).
@@ -376,8 +393,9 @@ compensation = `sellerDefinedShippingCharge` (Model A).
 | 2 lamps `SHIPS_SEPARATELY` + `PRODUCT_RATE` $12/unit, + 1 candle | lamps group, policy group | 3 | $24 + $8 = $32 |
 | 1 print `SHIPS_WITH_OTHERS` + `PRODUCT_RATE` $3/line, + 1 candle | print group, policy group | 1 shared | $3 + $8 = $11 (same box, two fees, neither suppressed) |
 | 4 mugs `PRODUCT_RATE` base $6 + $1 additional | mug group | 1 shared | $6 + 3 × $1 = $9 |
-| Second origin (Austin, TX) 1 shirt, profile ACROSS_ORIGINS | 1 policy group | 2 | $8, "covers 2 shipments", ships from Boise, ID and Austin, TX |
-| Same, profile PER_ORIGIN | 2 policy groups | 2 | $8 + $8 |
+| Second origin (Austin, TX) 1 shirt, default | 2 policy groups | 2 | $8 + $8 (per origin) |
+| Same, Seller elected a combined fee | 1 policy group | 2 | $8, "covers 2 shipments", ships from Boise, ID and Austin, TX |
+| 2 prints at $3/line added in two separate adds (two lots) | print group | 1 | $3 once (one logical line) |
 
 ### 5.5 Delivery estimate (`estimateDelivery`, pure, per planned shipment)
 
@@ -428,11 +446,11 @@ assume shipping is taxable or exempt (Contract §21). `OrderTaxEvidence` and
   invariant is a CHECK plus a ledger test.
 - The snapshot keeps its single `shippingAmountMinorUnits` = Σ group Buyer
   charges for legacy readers; the groups are authoritative.
-- **Partial refund compatibility.** The recorded components make per-unit and
-  per-line charges exactly attributable to the refunded units. Flat, base, and
-  tier components are not allocated (D26 interim: refundable only whole, with
-  every unit they cover, under the bound refund policy). This keeps
-  `SHIPPING_ALLOCATION_SEAM`.
+- **Partial refund evidence (D26 open).** The group's components, covered
+  versions, and unit allocations are preserved so a future ruling can
+  attribute shipping to refunded units. **No allocation rule is implemented**:
+  a refund covering every unit of a group follows the bound refund policy; no
+  partial shipping refund is computed. This keeps `SHIPPING_ALLOCATION_SEAM`.
 - A reported label cost never creates or changes a payable.
 
 ### 5.8 Basket invoice (Buyer)
@@ -455,8 +473,8 @@ One shipping screen: ship-from location(s); the default rule (FREE / flat /
 per-unit / base + additional / value tiers / weight tiers) with a live worked
 example; served states (default: every authorized state); handling days, ship
 days, cutoff; transit days per zone; optional oversized rule; and, only once a
-second ship-from location is in use, "charge my shipping fee per origin or
-once across origins". Per-Product, optional and defaulted: **"How does it
+second ship-from location is in use, an opt-in "charge one shipping fee across
+my locations" (off by default: a fee per origin). Per-Product, optional and defaulted: **"How does it
 ship?"** (with other items / separately) and **"How is its shipping
 charged?"** (my shipping policy / my oversized rate / its own rate: per unit,
 per line, base + additional, or free) as two separate fields; handling
@@ -545,8 +563,10 @@ fact its governing rule needs is present.
     separately shipped units with their own per-unit fee; a PRODUCT_RATE unit
     sharing a box with policy units (both fees charged, none suppressed);
     product per-line and base-plus-additional rates;
-  - two origins: ACROSS_ORIGINS → one fee over two shipments; PER_ORIGIN → two
-    fees; no scope stated → `SHIPPING_FEE_SCOPE_MISSING`;
+  - two origins: default → two fees (per origin); explicit combined election →
+    one fee over two shipments;
+  - per-line rate: one logical line held in two lots → one per-line charge;
+    two Listings of the same Product → two lines, two charges;
   - oversized group and rule; missing oversized rule refused; handling
     surcharge per unit in whichever group prices the unit;
   - allocation integrity: every physical unit in exactly one (group, shipment)
@@ -558,8 +578,11 @@ fact its governing rule needs is present.
     country refused with its reason;
   - quantity change regroups and reprices shipping; lots' Product amounts
     byte-identical before and after;
-  - profile versions mixed in one group → earliest lot's version governs
-    (D24); invalid tiers or Product rates refused at authoring;
+  - D24: two lots with compatible versions → one group recording both
+    versions; incompatible policy versions → two groups each under its own
+    version; incompatible per-line Product-rate versions on one line →
+    `SHIPPING_TERMS_INCOMPATIBLE`; no lot ever priced under another lot's
+    version; invalid tiers or Product rates refused at authoring;
   - Buyer charge = Seller-defined charge = compensation (D23, Model A),
     distinct columns; components sum to the charge;
   - shipping tax per pricing group on its Buyer charge; never assumed
@@ -574,8 +597,10 @@ fact its governing rule needs is present.
   - payment completion writes one shipping-compensation obligation per pricing
     group, atomically with the lines; replay writes none; a reported label cost
     creates no payable; a Model B label forces compensation 0;
-  - partial refund of a per-unit component refunds exactly that component;
-    a flat / base / tier component is refused unless every covered unit is
-    refunded (D26).
+  - D26: a partial shipping refund is never computed; components, versions,
+    and allocations are present and reconcile for every bound quote; a refund
+    of every unit of a group follows the bound refund policy;
+  - identities: pricing group, planned shipment, and actual package ids are
+    distinct and never reused across the three.
 - Removed: the Listing-id checkout path refuses; Phase 1.1's "no `expiresAt`"
   test replaced. No test-only bypass of commercial authority.

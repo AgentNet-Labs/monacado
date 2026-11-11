@@ -12,7 +12,8 @@
 > USD market eligibility, network-origin risk, commission basis), and **G1-S**
 > (Seller shipping profiles and automatic fulfillment bundling; resolves D22,
 > narrows D6; corrected 2026-11-09 to separate physical shipments from
-> shipping-fee aggregation).
+> shipping-fee aggregation; finalized 2026-11-11: origin default, Product-line
+> semantics, D24 and D25 resolved).
 >
 > **This is a requirements specification, not a contract.** It is the brief for
 > drafting and legal review. Nothing here is legal advice, and nothing here
@@ -133,10 +134,10 @@ Responsible party: Monacado (seller of record) and Buyer.
 | D-9 | Returns and reverse logistics; return-to-Seller and its credit, if any | §22 | OPEN / LEGAL | SHIP, T3c | — | D4, D8 |
 | D-10 | Fulfillment service standards (handling time, cancellation) | §17.1 (pillar 4) | LEGAL / ops | — | — | — |
 | D-11 | Multi-origin shipments to one destination; shipment grouping; no assumption of one shipment per unit | §20.1, §20.9 | APPROVED (G1-M) | CART-1 (grouping), SHIP | Shipment group on Order line | — |
-| D-12 | How the Seller's rules apply across units, lines, and shipments: Monacado builds **shipping pricing groups** (unit of charge) and **planned shipments** (unit of fulfillment) independently, linked per unit; combined fees charged once across shipments; independent fees never suppressed by a shared origin or box; rules `FREE`, `FLAT_PER_SELLER_ORDER`, `FLAT_PER_LINE`, `FIXED_PER_UNIT`, `BASE_PLUS_ADDITIONAL_UNIT`, `ORDER_VALUE_TIERS`, `WEIGHT_TIERS`; no guessed quote | §20.11, §20.12 | APPROVED (G1-S, corrected; resolves D22) | CART-1 | Pricing group, planned shipment, and unit-allocation records | D24, D25 |
+| D-12 | How the Seller's rules apply across units, lines, and shipments: Monacado builds **shipping pricing groups** (unit of charge) and **planned shipments** (unit of fulfillment) independently, linked per unit; actual packages / labels are a third identity; **multiple origins are charged per origin unless the Seller explicitly elects one combined fee**; per-line rates count logical Product lines, never lots; independently priced Products never count toward shared-policy tiers; each lot keeps its own policy version (compatible versions share a group, incompatible split or refuse); combined fees charged once across shipments; independent fees never suppressed; rules `FREE`, `FLAT_PER_SELLER_ORDER`, `FLAT_PER_LINE`, `FIXED_PER_UNIT`, `BASE_PLUS_ADDITIONAL_UNIT`, `ORDER_VALUE_TIERS`, `WEIGHT_TIERS`; no guessed quote | §20.10–§20.12 | APPROVED (G1-S final; resolves D22, D24, D25) | CART-1 | Pricing group (with covered versions), planned shipment, and unit-allocation records | — |
 | D-13 | Seller's fulfillment duties under Model A: buy labels, package, honor each Product's physical shipping requirement, ship every shipment to the one destination, supply tracking with unit membership where applicable, meet handling commitments stated in its profile | §20.1, §20.12, §20.13 | APPROVED (G1-S) / LEGAL (wording) | SHIP-1 | Seller shipment record with unit membership | D-7, D-10 |
 | D-14 | Seller's handling and transit statements are estimates shown to Buyers; never guarantees unless a guarantee is governed | §20.14 | APPROVED (G1-S) / LEGAL (wording) | CART-1 | Estimate inputs digest per planned shipment | — |
-| D-15 | Shipping refunds on partial refunds or returns: per-unit and per-line components follow the refunded units; combined (flat, base, tier) components are refunded only whole | §20.6, §20.13, §22 | APPROVED (component record) / OPEN (combined allocation) | T3c / refunds | Recorded charge components | D26 |
+| D-15 | Shipping refunds on partial refunds or returns: no allocation rule exists; a refund of every unit of a pricing group follows the bound refund policy; no partial shipping refund is computed; components, versions, and unit allocations preserved as evidence | §20.6, §20.13, §22 | OPEN | T3c / refunds | Recorded charge components and allocations | D26 |
 
 ## E. Participant Payment and Reserve Terms
 

@@ -1,10 +1,11 @@
 # Marketplace Refund Policy Governance and the Receipt Contract (Phase 1.10)
 
-> **G1-S (2026-11-06, corrected 2026-11-09).** Shipping is charged per
-> **shipping pricing group** with recorded components (Contract §20.12–§20.13).
-> Per-unit and per-line components follow the refunded units; a combined
-> component (flat, base, tier) is never apportioned across lines (Contract
-> §20.6; D26), which keeps the rule below against apportionment.
+> **G1-S (2026-11-06, final 2026-11-11).** Shipping is charged per **shipping
+> pricing group** with recorded components and unit allocations (Contract
+> §20.12–§20.13). No shipping charge or component is allocated to a subset of
+> units: a refund of every unit of a group follows the bound seller policy, and
+> no partial shipping refund is computed until D26 is ruled — which keeps the
+> rule below against apportionment.
 
 > **Authority status (Documentation Governance 2B).** Remains **governing
 > detail** for refund governance and the receipt contract

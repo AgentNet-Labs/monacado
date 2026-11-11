@@ -226,8 +226,10 @@ are adjustment records, never edits.
   and no one-to-one with packages, is assumed.
 - Shipping records (§5.3) are kept **per pricing group**, with computation
   components (base, per-unit, per-line, tier, handling). Per-unit and per-line
-  components are attributable to units; a combined component is **never
-  allocated** without a governed rule (D26). Each Seller's fees are independent
+  components and unit allocations are preserved as evidence, but **no
+  shipping charge is allocated to a subset of units** without a governed rule
+  (D26). Multiple origins are charged per origin unless the Seller elects one
+  combined fee; each lot keeps its own policy version (D24, D25 resolved). Each Seller's fees are independent
   of every other Seller's (D22 resolved).
 - Origins and destinations must be authorized US locations (Contract §8.1).
 
@@ -520,9 +522,8 @@ adjustment governance; recovery grounds; capsule availability (D15); the TEST
 sale ordering (D17); the percentage-commission basis (D18); territories and
 military addresses (D19); Risk Policy content (D20); risk-evidence retention and
 vendor (D21); Buyer-facing shipping adjustment authority (D23); mixed profile
-versions in one pricing group (D24) and tier membership of independently
-priced Products (D25), both with interim rules; combined-fee allocation on
-partial refunds (D26); Settlement Policy values; the
+shipping allocation on partial refunds (D26; D24 and D25 resolved by G1-S
+final rulings); Settlement Policy values; the
 Model B packaging / handling compensation basis (D6 residual; D22 resolved by
 G1-S); the bona fide sale
 instant; Buyer return-policy authority; the Chargeback Fee under pillar 3; the
