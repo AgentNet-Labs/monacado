@@ -99,10 +99,6 @@ export const PARTICIPANT_RISK_REVIEW_CAPABILITY =
 export const PARTICIPANT_COMMERCE_APPROVE_CAPABILITY =
   "participant:commerce-approve" as const satisfies AccountCapability;
 
-/** The capability that authorizes payment-account linkage and readiness sync (Phase 1.46A). */
-export const PARTICIPANT_PAYMENT_ACCOUNT_CAPABILITY =
-  "participant:payment-account" as const satisfies AccountCapability;
-
 // — Reason codes —
 
 export const INTERNAL_AUTHORIZATION_REASON_CODES = [
@@ -233,21 +229,6 @@ export function canApproveParticipantCommerce(
   subject: InternalAuthorizationSubject | null,
 ): InternalAuthorizationDecision {
   return evaluateInternalCapability(PARTICIPANT_COMMERCE_APPROVE_CAPABILITY, subject);
-}
-
-/**
- * May this internal account link a participant to its payment-provider account,
- * or record the provider's readiness answer for it (Phase 1.46A)?
- *
- * Requires an explicit active `participant:payment-account` entitlement. Holding
- * `activation:review` or `participant:commerce-approve` is not enough. The grant
- * decides who may ask the provider and record its answer; it can never supply
- * the answer, which only the provider gives.
- */
-export function canManageParticipantPaymentAccount(
-  subject: InternalAuthorizationSubject | null,
-): InternalAuthorizationDecision {
-  return evaluateInternalCapability(PARTICIPANT_PAYMENT_ACCOUNT_CAPABILITY, subject);
 }
 
 /**

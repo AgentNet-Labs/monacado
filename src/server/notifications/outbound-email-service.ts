@@ -162,6 +162,50 @@ export async function enqueueEmailDelivery(
   }
 }
 
+/**
+ * `enqueueEmailDelivery` on a caller's transaction (Phase 1.46A Revision): the
+ * durable commitment to send lands together with whatever it belongs to, and
+ * nothing is sent until that transaction commits — the outbox property.
+ *
+ * Idempotence is a read before the insert rather than a caught unique
+ * violation, so the caller's transaction is never asked to continue past a
+ * failed statement. A concurrent writer of the exact same message wins the
+ * race; this insert then fails and the caller's transaction with it.
+ */
+export async function enqueueEmailDeliveryIn(
+  tx: Prisma.TransactionClient,
+  input: EnqueueEmailInput,
+  ids: OutboundEmailIdProvider = cryptoOutboundEmailIdProvider,
+): Promise<{ delivery: OutboundEmailDeliveryRecord; created: boolean }> {
+  const dedupeKey = outboundEmailDeliveryKey({
+    purpose: input.purpose,
+    recipientParticipantId: input.recipientParticipantId,
+    subjectKind: input.subjectKind,
+    subjectRef: input.subjectRef,
+    discriminator: input.discriminator,
+  });
+  const existing = await tx.outboundEmailDelivery.findUnique({ where: { dedupeKey } });
+  if (existing !== null) return { delivery: outboundDeliveryRowToRecord(existing), created: false };
+
+  const row = await tx.outboundEmailDelivery.create({
+    data: {
+      id: ids.nextOutboundDeliveryId(),
+      dedupeKey,
+      purpose: input.purpose,
+      obligationId: input.obligationId,
+      audience: input.audience,
+      recipientParticipantId: input.recipientParticipantId,
+      subjectKind: input.subjectKind,
+      subjectRef: input.subjectRef,
+      status: "PENDING",
+      attemptCount: 0,
+      nextAttemptAt: new Date(input.now),
+      createdAt: new Date(input.now),
+    },
+  });
+  return { delivery: outboundDeliveryRowToRecord(row), created: true };
+}
+
 // — Claim —
 
 export interface ClaimedDelivery {

@@ -137,15 +137,26 @@ export async function upsertEmailContact(
 ): Promise<ParticipantEmailContactRecord> {
   const db = deps.db ?? getPrisma();
   const ids = deps.ids ?? cryptoPolicyIdProvider;
+  const address = normalizeContactAddress(input);
 
-  let address: string | null = null;
+  try {
+    return await db.$transaction(async (tx) => upsertEmailContactIn(tx, ids, { ...input, address }));
+  } catch (error) {
+    if (error instanceof PolicyError) throw error;
+    throw new PolicyPersistenceFailureError("upsertEmailContact", error);
+  }
+}
+
+/** The stored address for a contact request, or a refusal. `null` for a primary contact. */
+function normalizeContactAddress(input: { purpose: EmailContactPurpose; address?: string }): string | null {
   if (input.purpose === "DEDICATED_SUPPORT") {
     const parsed = AccountEmail.safeParse((input.address ?? "").trim());
     if (!parsed.success) {
       throw new PolicyError("INVALID_EMAIL_ADDRESS", "That is not a usable email address");
     }
-    address = normalizeEmail(parsed.data);
-  } else if (input.address !== undefined) {
+    return normalizeEmail(parsed.data);
+  }
+  if (input.address !== undefined) {
     /* 0M.5: the primary address lives on Account and a second copy here would be
        a second thing to leak. Refused rather than silently dropped. */
     throw new PolicyError(
@@ -153,58 +164,72 @@ export async function upsertEmailContact(
       "A primary profile contact never stores a copy of the address",
     );
   }
+  return null;
+}
 
-  try {
-    return await db.$transaction(async (tx) => {
-      const existing = await tx.participantEmailContact.findUnique({
-        where: {
-          participantId_purpose: {
+/**
+ * `upsertEmailContact` on a caller's transaction (Phase 1.46A Revision), so a
+ * contact can be created together with the verification message that will
+ * challenge it. Same rules; the address is validated here too.
+ */
+export async function upsertEmailContactIn(
+  tx: Prisma.TransactionClient,
+  ids: PolicyIdProvider,
+  input: {
+    participantId: string;
+    purpose: EmailContactPurpose;
+    address?: string | null;
+    now: string;
+  },
+): Promise<ParticipantEmailContactRecord> {
+  const address = normalizeContactAddress({
+    purpose: input.purpose,
+    ...(input.address !== undefined && input.address !== null ? { address: input.address } : {}),
+  });
+  const existing = await tx.participantEmailContact.findUnique({
+    where: {
+      participantId_purpose: {
+        participantId: input.participantId,
+        purpose: input.purpose,
+      },
+    },
+  });
+
+  /* An address that did not change keeps its state — re-saving a form must
+     not un-verify a working contact. */
+  if (existing !== null && existing.address === address) {
+    return contactToRecord(existing);
+  }
+
+  const row =
+    existing === null
+      ? await tx.participantEmailContact.create({
+          data: {
+            id: ids.nextEmailContactId(),
             participantId: input.participantId,
             purpose: input.purpose,
+            address,
+            state: "UNVERIFIED",
+            createdAt: new Date(input.now),
           },
-        },
-      });
+        })
+      : await tx.participantEmailContact.update({
+          where: { id: existing.id },
+          data: {
+            address,
+            state: "UNVERIFIED",
+            verifiedAt: null,
+            degradedAt: null,
+          },
+        });
 
-      /* An address that did not change keeps its state — re-saving a form must
-         not un-verify a working contact. */
-      if (existing !== null && existing.address === address) {
-        return contactToRecord(existing);
-      }
+  /* A challenge issued for the old address must not verify the new one. */
+  await tx.emailVerificationChallenge.updateMany({
+    where: { contactId: row.id, state: "PENDING" },
+    data: { state: "SUPERSEDED" },
+  });
 
-      const row =
-        existing === null
-          ? await tx.participantEmailContact.create({
-              data: {
-                id: ids.nextEmailContactId(),
-                participantId: input.participantId,
-                purpose: input.purpose,
-                address,
-                state: "UNVERIFIED",
-                createdAt: new Date(input.now),
-              },
-            })
-          : await tx.participantEmailContact.update({
-              where: { id: existing.id },
-              data: {
-                address,
-                state: "UNVERIFIED",
-                verifiedAt: null,
-                degradedAt: null,
-              },
-            });
-
-      /* A challenge issued for the old address must not verify the new one. */
-      await tx.emailVerificationChallenge.updateMany({
-        where: { contactId: row.id, state: "PENDING" },
-        data: { state: "SUPERSEDED" },
-      });
-
-      return contactToRecord(row);
-    });
-  } catch (error) {
-    if (error instanceof PolicyError) throw error;
-    throw new PolicyPersistenceFailureError("upsertEmailContact", error);
-  }
+  return contactToRecord(row);
 }
 
 export async function getEmailContact(

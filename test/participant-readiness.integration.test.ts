@@ -1,9 +1,9 @@
 /**
- * Phase 1.46A — governed participant and payment readiness.
+ * Phase 1.46A (revised) — governed participant readiness.
  *
- * Before this phase every activation prerequisite had a domain service and no
- * Production caller. This suite proves the callers added here reach those
- * services under the right authority, and only under it:
+ * Before 1.46A every activation prerequisite had a domain service and no
+ * Production caller. This suite proves the callers reach those services under
+ * the right authority, and only under it:
  *
  *   - **the participant's own acts** — profile sections, Marketplace Policy
  *     acceptance, the support-contact verification request, activation
@@ -11,12 +11,20 @@
  *     the session alone names the participant;
  *   - **proof of control** of the support address — only by consuming the token
  *     out of the delivered message, never by the request that sent it;
- *   - **the operator's acts** — payment-account registration, provider sync, the
- *     activation decision — through `operator-readiness`, under persisted
- *     `participant:payment-account` and `activation:review` grants, never on the
- *     operator's own participant;
- *   - **the provider's authority** — readiness moves only by an observed answer
- *     through the 0M.1 transition table, and a Promoter needs its own.
+ *   - **the operator's act** — the activation decision — through
+ *     `operator-readiness`, under a persisted `activation:review` grant, never
+ *     on the operator's own participant;
+ *   - **atomicity** (Phase 1.46A Revision) — a policy acceptance commits with the
+ *     terms gate and status move it causes, or not at all; a verification
+ *     request's outbox delivery commits with its act, before any send, or not
+ *     at all.
+ *
+ * Phase 1.46A Revision (Governance G1-14, Contract §31.7): Sellers and Promoters
+ * hold no provider payment account, so the operator payment-account commands
+ * are gone. Activation approval still requires payment readiness until Phase
+ * 1.46B removes that prerequisite; this suite proves the refusal, and seeds the
+ * pre-revision record shape directly (`seedEnabledPaymentAccount`) only to reach
+ * the approval path.
  *
  * Every transition is attributed by a `ParticipantReadinessAct`, or by the record
  * that already names its actor (acceptance, activation decision).
@@ -25,8 +33,7 @@
  *   RUN_DB_TESTS=1  DATABASE_URL=mysql://root@127.0.0.1:3308/monacado_phase0e2
  * The whole suite self-skips unless RUN_DB_TESTS=1. Never point at production.
  *
- * NO NETWORK: the mail port captures, the provider port is a fake, and the
- * operator CLI is handed both. Cleanup is SCOPED to this suite's prefixes.
+ * NO NETWORK: the mail port captures. Cleanup is SCOPED to this suite's prefixes.
  */
 
 import "dotenv/config";
@@ -48,17 +55,16 @@ import { handleVerifyEmailRequest } from "../src/server/policy/verification-rout
 import { VERIFICATION_TOKEN_PARAM } from "../src/server/policy/verification-link";
 import { createCapturingMailAdapter } from "../src/server/notifications/mail-port";
 import { MONACADO_MARKETPLACE_POLICY_ID } from "../src/contracts/marketplace/marketplace-policy-content";
-import type {
-  PaymentProviderPort,
-  ProviderReadinessObservation,
-} from "../src/contracts/marketplace/payment-account";
-import type { MarketplaceRole, PaymentReadinessStatus } from "../src/contracts/marketplace/participant";
+import {
+  recordObservedProviderState,
+  registerParticipantPaymentAccount,
+} from "../src/server/marketplace/payment-account-service";
+import type { MarketplaceRole } from "../src/contracts/marketplace/participant";
 import { PARTICIPANT_PROFILE_SECTIONS } from "../src/contracts/marketplace/participant-record";
 import {
   main as operatorReadiness,
   operatorReadinessConfirmPhrase,
   parseOperatorReadinessOptions,
-  type OperatorReadinessProviders,
 } from "../scripts/operator-readiness";
 import { grantAccountEntitlement } from "./support/entitlement-fixture";
 import {
@@ -147,7 +153,7 @@ async function signIn(roles: MarketplaceRole[] | null, opts: { verified?: boolea
 }
 type Person = Awaited<ReturnType<typeof signIn>>;
 
-async function seedOperator(capabilities: Array<"activation:review" | "participant:payment-account">): Promise<string> {
+async function seedOperator(capabilities: Array<"activation:review">): Promise<string> {
   const accountId = await seedAccount(true);
   for (const capability of capabilities) {
     await grantAccountEntitlement({ accountId, capability, grantedAt: NOW }, { db });
@@ -161,7 +167,7 @@ function call(
   action: ParticipantReadinessAction,
   cookieHeader: string | null,
   body: unknown,
-  overrides: { originHeader?: string | null; rawBody?: string } = {},
+  overrides: { originHeader?: string | null; rawBody?: string; db?: typeof db } = {},
 ) {
   return handleParticipantReadinessRequest(
     action,
@@ -171,7 +177,7 @@ function call(
       cookieHeader,
       rawBody: overrides.rawBody ?? JSON.stringify(body),
     },
-    { db, now: () => NOW, appOrigin: ORIGIN, verification: { port: mail, origin: ORIGIN } },
+    { db: overrides.db ?? db, now: () => NOW, appOrigin: ORIGIN, verification: { port: mail, origin: ORIGIN } },
   );
 }
 
@@ -201,36 +207,28 @@ async function completeOwnPrerequisites(person: Person): Promise<void> {
   expect((await call("activation", person.cookieHeader, {})).status).toBe(200);
 }
 
-/** A fake provider whose answer the test sets. */
-function fakeProvider(initial: PaymentReadinessStatus, ref = `acct_${TAG}${seq}x`) {
-  const state = { ref, readiness: initial, fetched: 0, created: 0 };
-  const port: PaymentProviderPort = {
-    fetchReadiness: async (asked) => {
-      state.fetched += 1;
-      const observation: ProviderReadinessObservation = {
-        provider: "STRIPE",
-        providerAccountRef: asked,
-        readiness: state.readiness,
-        outstandingRequirements: [],
-      };
-      return observation;
-    },
-  };
-  const providers: OperatorReadinessProviders = {
-    port,
-    createAccount: async () => {
-      state.created += 1;
-      return state.ref;
-    },
-    createLink: async () => "https://connect.stripe.test/setup/one-time",
-  };
-  return { state, providers };
+/**
+ * The pre-revision payment-readiness record shape, written through the 0M.1
+ * services directly. No caller writes it after the 1.46A Revision; approval
+ * still reads it until Phase 1.46B removes the prerequisite.
+ */
+async function seedEnabledPaymentAccount(participantId: string): Promise<void> {
+  const providerAccountRef = `acct_${TAG}${participantId.slice(-6)}`;
+  await registerParticipantPaymentAccount({ participantId, provider: "STRIPE", providerAccountRef }, { db, ids });
+  for (const [readiness, observedAt] of [
+    ["PENDING_PROVIDER", NOW],
+    ["ENABLED", SOON],
+  ] as const) {
+    await recordObservedProviderState(
+      { participantId, provider: "STRIPE", providerAccountRef, readiness, observedAt, outstandingRequirements: [] },
+      { db },
+    );
+  }
 }
 
 /** Run the operator CLI against this database with a confirmed `--execute`. */
 async function operator(
   args: string[],
-  providers: OperatorReadinessProviders = {},
   opts: { execute?: boolean; confirm?: string } = {},
 ): Promise<{ code: number; out: Record<string, unknown> }> {
   const execute = opts.execute ?? true;
@@ -241,9 +239,46 @@ async function operator(
   const code = await operatorReadiness(argv, { ...process.env, MONACADO_APP_ORIGIN: ORIGIN }, (l) => lines.push(l), {
     db,
     now: () => SOON,
-    providers,
   });
   return { code, out: JSON.parse(lines.join("\n")) as Record<string, unknown> };
+}
+
+type Db = typeof db;
+/**
+ * `db`, except that inside any interactive transaction `model.method` throws —
+ * a fault injected after the transaction's earlier writes, to prove they roll
+ * back with it. Outside transactions every call passes through.
+ */
+function faultingInTransaction(model: string, method: string): Db {
+  const bind = (target: object, prop: string | symbol) => {
+    const value = Reflect.get(target, prop) as unknown;
+    return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+  };
+  const wrapTx = (tx: object) =>
+    new Proxy(tx, {
+      get(target, prop) {
+        if (prop !== model) return bind(target, prop);
+        const delegate = Reflect.get(target, prop) as object;
+        return new Proxy(delegate, {
+          get(d, q) {
+            if (q === method) return async () => { throw new Error("injected fault"); };
+            return bind(d, q);
+          },
+        });
+      },
+    });
+  return new Proxy(db, {
+    get(target, prop) {
+      if (prop === "$transaction") {
+        return (fn: (tx: object) => Promise<unknown>, options?: unknown) =>
+          (target.$transaction as (f: (tx: object) => Promise<unknown>, o?: unknown) => Promise<unknown>)(
+            (tx) => fn(wrapTx(tx)),
+            options,
+          );
+      }
+      return bind(target, prop);
+    },
+  }) as Db;
 }
 
 const actsOf = async (participantId: string) =>
@@ -258,15 +293,16 @@ const actsOf = async (participantId: string) =>
 const statusOf = async (participantId: string) =>
   (await db.marketplaceParticipant.findUniqueOrThrow({ where: { id: participantId } })).status;
 
-describe.skipIf(!RUN)("Phase 1.46A — governed participant and payment readiness", () => {
+describe.skipIf(!RUN)("Phase 1.46A (revised) — governed participant readiness", () => {
   let REVIEWER = "";
-  let PAYMENTS = "";
+  /** A staff account holding no grant. */
+  let UNENTITLED = "";
 
   beforeEach(async () => {
     await cleanup();
     mail = createCapturingMailAdapter();
     REVIEWER = await seedOperator(["activation:review"]);
-    PAYMENTS = await seedOperator(["participant:payment-account"]);
+    UNENTITLED = await seedOperator([]);
     await ensureShippedMarketplacePolicyActive(db, { recordedByAccountId: REVIEWER, now: NOW });
   });
   afterAll(async () => {
@@ -274,34 +310,26 @@ describe.skipIf(!RUN)("Phase 1.46A — governed participant and payment readines
     await disconnectPrisma();
   });
 
-  it("takes a Seller from draft to ACTIVE through the participant's own acts and entitled operator acts", async () => {
+  it("takes a Seller from draft to UNDER_REVIEW through its own acts, and to ACTIVE by an entitled decision", async () => {
     const seller = await signIn(["SELLER"]);
     const pid = seller.participantId;
 
     await completeOwnPrerequisites(seller);
     expect(await statusOf(pid)).toBe("UNDER_REVIEW");
 
-    const provider = fakeProvider("NOT_STARTED");
-    const registered = await operator(
-      ["payment-register", `--actor=${PAYMENTS}`, `--participant=${pid}`, "--create"],
-      provider.providers,
-    );
-    expect(registered.code).toBe(0);
-    /* Registration links; it does not make payable. */
-    expect(registered.out).toMatchObject({ result: "REGISTERED", readiness: "NOT_STARTED" });
-    expect(provider.state.created).toBe(1);
+    /* Until Phase 1.46B, approval still requires payment readiness — which no
+       caller can now establish. The refusal is the decision's own. */
+    const blocked = await operator(["activation-decide", `--actor=${REVIEWER}`, `--participant=${pid}`]);
+    expect(blocked).toMatchObject({
+      code: 1,
+      out: { result: "REFUSED", refusal: "ACTIVATION_PREREQUISITES_NOT_MET", reasons: ["PAYMENT_NOT_ENABLED"] },
+    });
+    expect(await statusOf(pid)).toBe("UNDER_REVIEW");
 
-    const link = await operator(["payment-onboarding-link", `--actor=${PAYMENTS}`, `--participant=${pid}`], provider.providers);
-    expect(link.out).toMatchObject({ result: "ONBOARDING_LINK" });
-
-    provider.state.readiness = "PENDING_PROVIDER";
-    expect((await operator(["payment-sync", `--actor=${PAYMENTS}`, `--participant=${pid}`], provider.providers)).code).toBe(0);
-    provider.state.readiness = "ENABLED";
-    const synced = await operator(["payment-sync", `--actor=${PAYMENTS}`, `--participant=${pid}`], provider.providers);
-    expect(synced.out).toMatchObject({ result: "SYNCED", previousReadiness: "PENDING_PROVIDER", readiness: "ENABLED" });
+    await seedEnabledPaymentAccount(pid);
 
     /* The dry run previews against the same rules and writes nothing. */
-    const preview = await operator(["activation-decide", `--actor=${REVIEWER}`, `--participant=${pid}`], {}, { execute: false });
+    const preview = await operator(["activation-decide", `--actor=${REVIEWER}`, `--participant=${pid}`], { execute: false });
     expect(preview.out).toMatchObject({ result: "DRY_RUN", preflight: { participantStatus: "UNDER_REVIEW", approvalRefusals: [] } });
     expect(await statusOf(pid)).toBe("UNDER_REVIEW");
 
@@ -309,20 +337,18 @@ describe.skipIf(!RUN)("Phase 1.46A — governed participant and payment readines
     expect(decided.code).toBe(0);
     expect(decided.out).toMatchObject({ result: "DECIDED", participantStatus: "ACTIVE" });
 
-    /* Attribution. The participant's acts are the participant's; the operator's
-       are the operator's; derived status moves cite the derivation. */
+    /* Attribution. The participant's acts are the participant's; derived status
+       moves cite the derivation; the verification request cites its committed
+       outbox delivery. */
     const acts = await actsOf(pid);
-    const paymentAccountId = (await db.participantPaymentAccount.findFirstOrThrow({ where: { participantId: pid } })).id;
     const activationId = (await db.participantActivation.findFirstOrThrow({ where: { participantId: pid } })).id;
+    const deliveryId = (await db.outboundEmailDelivery.findFirstOrThrow({ where: { recipientParticipantId: pid } })).id;
     expect(acts).toEqual([
       { act: "PROFILE_SECTIONS_ASSERTED", basis: "PARTICIPANT_SESSION", actor: seller.accountId, evidence: "+ID+BS+RP+CP+RK+PC+DC", outcome: "INCOMPLETE" },
       { act: "PROFILE_STATUS_RECONCILED", basis: "PROFILE_DERIVATION", actor: seller.accountId, evidence: "DRAFT", outcome: "PROFILE_INCOMPLETE" },
       { act: "PROFILE_STATUS_RECONCILED", basis: "PROFILE_DERIVATION", actor: seller.accountId, evidence: "PROFILE_INCOMPLETE", outcome: "PROFILE_COMPLETE" },
-      { act: "SUPPORT_CONTACT_VERIFICATION_REQUESTED", basis: "PARTICIPANT_SESSION", actor: seller.accountId, evidence: expect.any(String), outcome: "DELIVERED" },
+      { act: "SUPPORT_CONTACT_VERIFICATION_REQUESTED", basis: "PARTICIPANT_SESSION", actor: seller.accountId, evidence: deliveryId, outcome: "PENDING" },
       { act: "ACTIVATION_SUBMITTED", basis: "PARTICIPANT_SESSION", actor: seller.accountId, evidence: activationId, outcome: "UNDER_REVIEW" },
-      { act: "PAYMENT_ACCOUNT_REGISTERED", basis: "OPERATOR_ENTITLEMENT", actor: PAYMENTS, evidence: paymentAccountId, outcome: "NOT_STARTED" },
-      { act: "PAYMENT_READINESS_OBSERVED", basis: "OPERATOR_ENTITLEMENT", actor: PAYMENTS, evidence: paymentAccountId, outcome: "NOT_STARTED>PENDING_PROVIDER" },
-      { act: "PAYMENT_READINESS_OBSERVED", basis: "OPERATOR_ENTITLEMENT", actor: PAYMENTS, evidence: paymentAccountId, outcome: "PENDING_PROVIDER>ENABLED" },
     ]);
 
     /* The records that name their own actor carry the real one. */
@@ -340,25 +366,15 @@ describe.skipIf(!RUN)("Phase 1.46A — governed participant and payment readines
     const promoter = await signIn(["PROMOTER"]);
     await completeOwnPrerequisites(seller);
     await completeOwnPrerequisites(promoter);
+    await seedEnabledPaymentAccount(seller.participantId);
 
-    const sellerProvider = fakeProvider("PENDING_PROVIDER", `acct_${TAG}seller`);
-    await operator(["payment-register", `--actor=${PAYMENTS}`, `--participant=${seller.participantId}`, `--provider-account=acct_${TAG}seller`], sellerProvider.providers);
-    await operator(["payment-sync", `--actor=${PAYMENTS}`, `--participant=${seller.participantId}`], sellerProvider.providers);
-    sellerProvider.state.readiness = "ENABLED";
-    await operator(["payment-sync", `--actor=${PAYMENTS}`, `--participant=${seller.participantId}`], sellerProvider.providers);
-
-    /* The Seller's enabled account does nothing for the Promoter. */
+    /* The Seller's readiness does nothing for the Promoter. */
     const refused = await operator(["activation-decide", `--actor=${REVIEWER}`, `--participant=${promoter.participantId}`]);
     expect(refused.code).toBe(1);
     expect(refused.out).toMatchObject({ result: "REFUSED", refusal: "ACTIVATION_PREREQUISITES_NOT_MET", reasons: ["PAYMENT_NOT_ENABLED"] });
     expect(await statusOf(promoter.participantId)).toBe("UNDER_REVIEW");
 
-    const promoterProvider = fakeProvider("PENDING_PROVIDER", `acct_${TAG}promoter`);
-    await operator(["payment-register", `--actor=${PAYMENTS}`, `--participant=${promoter.participantId}`, `--provider-account=acct_${TAG}promoter`], promoterProvider.providers);
-    await operator(["payment-sync", `--actor=${PAYMENTS}`, `--participant=${promoter.participantId}`], promoterProvider.providers);
-    promoterProvider.state.readiness = "ENABLED";
-    await operator(["payment-sync", `--actor=${PAYMENTS}`, `--participant=${promoter.participantId}`], promoterProvider.providers);
-
+    await seedEnabledPaymentAccount(promoter.participantId);
     expect((await operator(["activation-decide", `--actor=${REVIEWER}`, `--participant=${promoter.participantId}`])).out).toMatchObject({
       result: "DECIDED",
       participantStatus: "ACTIVE",
@@ -438,11 +454,7 @@ describe.skipIf(!RUN)("Phase 1.46A — governed participant and payment readines
       await call("policy-acceptance", seller.cookieHeader, await activePolicy());
       await call("support-contact-verification", seller.cookieHeader, {});
       await call("activation", seller.cookieHeader, {});
-      const provider = fakeProvider("PENDING_PROVIDER");
-      await operator(["payment-register", `--actor=${PAYMENTS}`, `--participant=${seller.participantId}`, `--provider-account=${provider.state.ref}`], provider.providers);
-      await operator(["payment-sync", `--actor=${PAYMENTS}`, `--participant=${seller.participantId}`], provider.providers);
-      provider.state.readiness = "ENABLED";
-      await operator(["payment-sync", `--actor=${PAYMENTS}`, `--participant=${seller.participantId}`], provider.providers);
+      await seedEnabledPaymentAccount(seller.participantId);
 
       /* The token was sent and never consumed. */
       const refused = await operator(["activation-decide", `--actor=${REVIEWER}`, `--participant=${seller.participantId}`]);
@@ -467,10 +479,63 @@ describe.skipIf(!RUN)("Phase 1.46A — governed participant and payment readines
     });
   });
 
+  describe("transactional consistency (Phase 1.46A Revision)", () => {
+    it("commits a policy acceptance with the terms gate and status move it causes, or none of them", async () => {
+      const seller = await signIn(["SELLER"]);
+      const pid = seller.participantId;
+      await call("profile", seller.cookieHeader, { sections: ALL_SECTIONS });
+      expect(await statusOf(pid)).toBe("PROFILE_INCOMPLETE");
+      const actsBefore = await actsOf(pid);
+
+      /* The fault lands after the acceptance row and the terms gate are written,
+         at the status edge's act. All three roll back together. */
+      const faulted = await call("policy-acceptance", seller.cookieHeader, await activePolicy(), {
+        db: faultingInTransaction("participantReadinessAct", "create"),
+      });
+      expect(faulted.status).toBe(503);
+      expect(await db.participantPolicyAcceptance.count({ where: { participantId: pid } })).toBe(0);
+      const profile = await db.participantProfile.findUniqueOrThrow({ where: { participantId: pid } });
+      expect(profile.termsAcceptedAt).toBeNull();
+      expect(await statusOf(pid)).toBe("PROFILE_INCOMPLETE");
+      expect(await actsOf(pid)).toEqual(actsBefore);
+
+      /* The retry is the whole act, once. */
+      expect((await call("policy-acceptance", seller.cookieHeader, await activePolicy())).status).toBe(200);
+      expect(await db.participantPolicyAcceptance.count({ where: { participantId: pid } })).toBe(1);
+      expect(await statusOf(pid)).toBe("PROFILE_COMPLETE");
+      /* Re-accepting is idempotent: no second row, no second edge. */
+      const actsAfter = await actsOf(pid);
+      expect((await call("policy-acceptance", seller.cookieHeader, await activePolicy())).status).toBe(200);
+      expect(await db.participantPolicyAcceptance.count({ where: { participantId: pid } })).toBe(1);
+      expect(await actsOf(pid)).toEqual(actsAfter);
+    });
+
+    it("commits a verification request's outbox delivery with its act, before any send, or neither", async () => {
+      const seller = await signIn(["SELLER"]);
+      const pid = seller.participantId;
+
+      const faulted = await call("support-contact-verification", seller.cookieHeader, {}, {
+        db: faultingInTransaction("participantReadinessAct", "create"),
+      });
+      expect(faulted.status).toBe(503);
+      /* Nothing committed, so nothing was sent: no link exists without its act. */
+      expect(mail.sent).toHaveLength(0);
+      expect(await db.outboundEmailDelivery.count({ where: { recipientParticipantId: pid } })).toBe(0);
+      expect(await actsOf(pid)).toEqual([]);
+
+      expect((await call("support-contact-verification", seller.cookieHeader, {})).status).toBe(200);
+      expect(mail.sent).toHaveLength(1);
+      const delivery = await db.outboundEmailDelivery.findFirstOrThrow({ where: { recipientParticipantId: pid } });
+      expect(await actsOf(pid)).toEqual([
+        { act: "SUPPORT_CONTACT_VERIFICATION_REQUESTED", basis: "PARTICIPANT_SESSION", actor: seller.accountId, evidence: delivery.id, outcome: "PENDING" },
+      ]);
+    });
+  });
+
   describe("operator acts refuse what the entitlement does not authorize", () => {
     it("refuses an unconfirmed execute as a usage error", async () => {
       const seller = await signIn(["SELLER"]);
-      const result = await operator(["activation-decide", `--actor=${REVIEWER}`, `--participant=${seller.participantId}`], {}, { confirm: "yes" });
+      const result = await operator(["activation-decide", `--actor=${REVIEWER}`, `--participant=${seller.participantId}`], { confirm: "yes" });
       expect(result).toMatchObject({ code: 2, out: { result: "USAGE_ERROR" } });
     });
 
@@ -478,9 +543,9 @@ describe.skipIf(!RUN)("Phase 1.46A — governed participant and payment readines
       const seller = await signIn(["SELLER"]);
       await completeOwnPrerequisites(seller);
 
-      const unentitled = await operator(["activation-decide", `--actor=${PAYMENTS}`, `--participant=${seller.participantId}`]);
+      const unentitled = await operator(["activation-decide", `--actor=${UNENTITLED}`, `--participant=${seller.participantId}`]);
       expect(unentitled.out).toMatchObject({ result: "REFUSED", refusal: "ACTIVATION_REVIEWER_NOT_AUTHORIZED" });
-      const preview = await operator(["activation-decide", `--actor=${PAYMENTS}`, `--participant=${seller.participantId}`], {}, { execute: false });
+      const preview = await operator(["activation-decide", `--actor=${UNENTITLED}`, `--participant=${seller.participantId}`], { execute: false });
       expect(preview.out).toMatchObject({ result: "REFUSED", refusal: "ACTIVATION_REVIEWER_NOT_AUTHORIZED" });
 
       await grantAccountEntitlement({ accountId: seller.accountId, capability: "activation:review", grantedAt: NOW }, { db });
@@ -491,77 +556,21 @@ describe.skipIf(!RUN)("Phase 1.46A — governed participant and payment readines
       expect(activation.decision).toBeNull();
     });
 
-    it("refuses payment registration without the grant, before any provider account is created", async () => {
+    it("no longer offers the participant payment-account commands, and they write nothing", async () => {
       const seller = await signIn(["SELLER"]);
-      const provider = fakeProvider("NOT_STARTED");
-      const refused = await operator(["payment-register", `--actor=${REVIEWER}`, `--participant=${seller.participantId}`, "--create"], provider.providers);
-      expect(refused).toMatchObject({ code: 1, out: { result: "REFUSED", refusal: "ACTOR_NOT_AUTHORIZED" } });
-      expect(provider.state.created).toBe(0);
-      expect(provider.state.fetched).toBe(0);
-      expect(await db.participantPaymentAccount.count({ where: { participantId: seller.participantId } })).toBe(0);
-    });
-
-    it("refuses an operator registering or syncing their own participant's payment account", async () => {
-      const seller = await signIn(["SELLER"]);
-      await grantAccountEntitlement({ accountId: seller.accountId, capability: "participant:payment-account", grantedAt: NOW }, { db });
-      const provider = fakeProvider("NOT_STARTED");
-      for (const args of [
-        ["payment-register", `--actor=${seller.accountId}`, `--participant=${seller.participantId}`, `--provider-account=${provider.state.ref}`],
-        ["payment-sync", `--actor=${seller.accountId}`, `--participant=${seller.participantId}`],
-      ]) {
-        expect((await operator(args, provider.providers)).out).toMatchObject({ result: "REFUSED", refusal: "SELF_ACTION_NOT_PERMITTED" });
-      }
-      expect(provider.state.fetched).toBe(0);
-    });
-
-    it("refuses a provider account the provider does not confirm", async () => {
-      const seller = await signIn(["SELLER"]);
-      const unknown: OperatorReadinessProviders = {
-        port: { fetchReadiness: async () => { throw new Error("No such account"); } },
-      };
-      const renamed: OperatorReadinessProviders = {
-        port: {
-          fetchReadiness: async () => ({ provider: "STRIPE", providerAccountRef: "acct_someoneElse", readiness: "ENABLED", outstandingRequirements: [] }),
-        },
-      };
-      for (const providers of [unknown, renamed]) {
-        const result = await operator(["payment-register", `--actor=${PAYMENTS}`, `--participant=${seller.participantId}`, "--provider-account=acct_claimed"], providers);
-        expect(result.out).toMatchObject({ result: "REFUSED", refusal: "PROVIDER_ACCOUNT_NOT_VERIFIED" });
+      for (const command of ["payment-register", "payment-onboarding-link", "payment-sync"]) {
+        const lines: string[] = [];
+        const code = await operatorReadiness(
+          [command, `--actor=${REVIEWER}`, `--participant=${seller.participantId}`, "--target=local"],
+          { ...process.env, MONACADO_APP_ORIGIN: ORIGIN },
+          (l) => lines.push(l),
+          { db, now: () => SOON },
+        );
+        expect(code).toBe(2);
+        expect(JSON.parse(lines.join("\n"))).toMatchObject({ result: "USAGE_ERROR" });
       }
       expect(await db.participantPaymentAccount.count({ where: { participantId: seller.participantId } })).toBe(0);
       expect(await actsOf(seller.participantId)).toEqual([]);
-    });
-
-    it("never re-points: a second registration, or a reference linked elsewhere, is refused", async () => {
-      const first = await signIn(["SELLER"]);
-      const second = await signIn(["SELLER"]);
-      const provider = fakeProvider("NOT_STARTED", `acct_${TAG}shared`);
-      const register = (pid: string, ref: string) =>
-        operator(["payment-register", `--actor=${PAYMENTS}`, `--participant=${pid}`, `--provider-account=${ref}`], provider.providers);
-
-      expect((await register(first.participantId, `acct_${TAG}shared`)).code).toBe(0);
-      expect((await register(first.participantId, `acct_${TAG}other`)).out).toMatchObject({ refusal: "PAYMENT_ACCOUNT_ALREADY_REGISTERED" });
-      expect((await register(second.participantId, `acct_${TAG}shared`)).out).toMatchObject({ refusal: "PROVIDER_ACCOUNT_ALREADY_LINKED" });
-      expect(await db.participantPaymentAccount.count({ where: { participantId: second.participantId } })).toBe(0);
-    });
-
-    it("refuses an illegal readiness move and records no act for it", async () => {
-      const seller = await signIn(["SELLER"]);
-      const provider = fakeProvider("ENABLED");
-      await operator(["payment-register", `--actor=${PAYMENTS}`, `--participant=${seller.participantId}`, `--provider-account=${provider.state.ref}`], provider.providers);
-
-      /* NOT_STARTED → ENABLED skips the provider's own review; 0M.1 forbids it. */
-      const result = await operator(["payment-sync", `--actor=${PAYMENTS}`, `--participant=${seller.participantId}`], provider.providers);
-      expect(result.out).toMatchObject({ result: "REFUSED", refusal: "INVALID_READINESS_TRANSITION" });
-      const account = await db.participantPaymentAccount.findFirstOrThrow({ where: { participantId: seller.participantId } });
-      expect(account.readiness).toBe("NOT_STARTED");
-      expect((await actsOf(seller.participantId)).map((a) => a.act)).toEqual(["PAYMENT_ACCOUNT_REGISTERED"]);
-    });
-
-    it("refuses a sync with nothing registered", async () => {
-      const seller = await signIn(["SELLER"]);
-      const result = await operator(["payment-sync", `--actor=${PAYMENTS}`, `--participant=${seller.participantId}`], fakeProvider("ENABLED").providers);
-      expect(result.out).toMatchObject({ result: "REFUSED", refusal: "PAYMENT_ACCOUNT_NOT_FOUND" });
     });
   });
 });

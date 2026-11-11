@@ -1,29 +1,22 @@
 /**
- * Participant admission operator commands (Phase 1.46A). SERVER ONLY.
+ * Participant admission operator command (Phase 1.46A, revised). SERVER ONLY.
  *
  * ```
  *   npm run operator:activation-decide -- --target=production --actor=<mon:acct:…> \
  *     --participant=<participant id> [--decision=APPROVED] [--reason=PREREQUISITES_SATISFIED]
- *   npm run operator:payment-register -- --target=production --actor=<mon:acct:…> \
- *     --participant=<participant id> (--provider-account=<acct_…> | --create [--country=US])
- *   npm run operator:payment-onboarding-link -- --target=production --actor=<mon:acct:…> \
- *     --participant=<participant id>
- *   npm run operator:payment-sync -- --target=production --actor=<mon:acct:…> \
- *     --participant=<participant id>
  * ```
  *
  * The actor is the separate operational staff account (owner ruling), holding
- * `activation:review` (decide) or `participant:payment-account` (the payment
- * commands) through a governed grant (`operator:grant`). Each act goes through
- * its governed service unchanged: the entitlement check, the self-action
- * refusal, every activation prerequisite, the readiness transition table, and
- * the audit records are theirs.
+ * `activation:review` through a governed grant (`operator:grant`). The decision
+ * goes through `decideParticipantActivation` unchanged: the entitlement check,
+ * the self-review refusal, every activation prerequisite, and the decision's
+ * own audit record are its.
  *
- * The payment commands reach Stripe in TEST mode only, through the existing
- * adapter: `MONACADO_STRIPE_ENABLED`, `MONACADO_STRIPE_MODE=TEST`, and a test
- * secret key must be in the operator's environment (`stripe-runtime-config`
- * refuses a live key). The onboarding link's return address is
- * `MONACADO_APP_ORIGIN` + `/account`.
+ * Phase 1.46A Revision (Governance G1-14) removed the payment-account
+ * registration, onboarding-link, and readiness-sync commands: Sellers and
+ * Promoters do not hold provider payment accounts (Contract §31.7). Until
+ * Phase 1.46B removes the payment-readiness prerequisite, an approval still
+ * refuses with `PAYMENT_NOT_READY`; the dry run reports it.
  *
  * Dry run unless `--execute` and the exact `--confirm=` phrase it prints. A dry
  * run reads and writes nothing and contacts no provider. Target isolation,
@@ -39,19 +32,6 @@ import {
 } from "../src/server/marketplace/activation-service";
 import { ParticipantError, ParticipantPersistenceFailureError } from "../src/server/marketplace/participant-errors";
 import {
-  createOnboardingLinkAsOperator,
-  registerPaymentAccountAsOperator,
-  syncPaymentReadinessAsOperator,
-} from "../src/server/marketplace/participant-payment-onboarding-service";
-import { OperatorPaymentAccountRefusedError } from "../src/server/marketplace/participant-readiness-errors";
-import {
-  createConnectOnboardingLink,
-  createStripeConnectReadinessPort,
-  createTestModeConnectAccount,
-} from "../src/server/payments/stripe-connect-account-adapter";
-import { readVerificationLinkOrigin } from "../src/server/policy/verification-link";
-import type { PaymentProviderPort } from "../src/contracts/marketplace/payment-account";
-import {
   OperatorUsageError,
   createOperatorClient,
   evaluateExecution,
@@ -63,12 +43,7 @@ import {
 } from "./operator-target";
 import type { OperatorCommandDeps } from "./operator-entitlement";
 
-export const OPERATOR_READINESS_COMMANDS = [
-  "activation-decide",
-  "payment-register",
-  "payment-onboarding-link",
-  "payment-sync",
-] as const;
+export const OPERATOR_READINESS_COMMANDS = ["activation-decide"] as const;
 export type OperatorReadinessCommand = (typeof OPERATOR_READINESS_COMMANDS)[number];
 
 interface Common {
@@ -79,33 +54,20 @@ interface Common {
   confirm: string | undefined;
 }
 
-export type OperatorReadinessOptions =
-  | (Common & { command: "activation-decide"; decision: string; reasonCode: string })
-  | (Common & { command: "payment-register"; providerAccountRef: string | null; country: string })
-  | (Common & { command: "payment-onboarding-link" })
-  | (Common & { command: "payment-sync" });
-
-/** Provider seams, injectable so a test never reaches Stripe. */
-export interface OperatorReadinessProviders {
-  port?: PaymentProviderPort;
-  createAccount?: (country: string) => Promise<string>;
-  createLink?: (args: { providerAccountRef: string; refreshUrl: string; returnUrl: string }) => Promise<string>;
-}
+export type OperatorReadinessOptions = Common & {
+  command: "activation-decide";
+  decision: string;
+  reasonCode: string;
+};
 
 export function parseOperatorReadinessOptions(argv: readonly string[]): OperatorReadinessOptions {
   const [command, ...rest] = argv;
   if (!(OPERATOR_READINESS_COMMANDS as readonly string[]).includes(command ?? "")) {
     throw new OperatorUsageError(`first argument must be one of ${OPERATOR_READINESS_COMMANDS.join(", ")}`);
   }
-  const extra =
-    command === "activation-decide"
-      ? ["decision", "reason"]
-      : command === "payment-register"
-        ? ["provider-account", "country"]
-        : [];
   const { values, flags } = parseOperatorArgs(rest, {
-    values: ["target", "actor", "participant", "confirm", ...extra],
-    flags: command === "payment-register" ? ["execute", "create"] : ["execute"],
+    values: ["target", "actor", "participant", "confirm", "decision", "reason"],
+    flags: ["execute"],
   });
   const target = parseOperatorTarget(values.target);
   const actorAccountId = (values.actor ?? "").trim();
@@ -114,52 +76,23 @@ export function parseOperatorReadinessOptions(argv: readonly string[]): Operator
   if (participantId === "") throw new OperatorUsageError("--participant=<participantId> is required");
   const common: Common = { target, actorAccountId, participantId, execute: flags.has("execute"), confirm: values.confirm };
 
-  if (command === "activation-decide") {
-    return {
-      ...common,
-      command,
-      decision: (values.decision ?? "APPROVED").trim(),
-      reasonCode: (values.reason ?? "PREREQUISITES_SATISFIED").trim(),
-    };
-  }
-  if (command === "payment-register") {
-    const ref = (values["provider-account"] ?? "").trim();
-    const create = flags.has("create");
-    if ((ref === "") === !create) {
-      throw new OperatorUsageError("exactly one of --provider-account=<ref> or --create is required");
-    }
-    return { ...common, command, providerAccountRef: create ? null : ref, country: (values.country ?? "US").trim() };
-  }
-  return { ...common, command: command as "payment-onboarding-link" | "payment-sync" };
+  return {
+    ...common,
+    command: "activation-decide",
+    decision: (values.decision ?? "APPROVED").trim(),
+    reasonCode: (values.reason ?? "PREREQUISITES_SATISFIED").trim(),
+  };
 }
 
 export function operatorReadinessConfirmPhrase(options: OperatorReadinessOptions): string {
-  const tail = `BY ${options.actorAccountId} ON ${options.target}`;
-  switch (options.command) {
-    case "activation-decide":
-      return `ACTIVATION ${options.decision} ${options.participantId} (${options.reasonCode}) ${tail}`;
-    case "payment-register":
-      return `PAYMENT-REGISTER ${options.participantId} TO ${options.providerAccountRef ?? `NEW TEST ACCOUNT (${options.country})`} ${tail}`;
-    case "payment-onboarding-link":
-      return `PAYMENT-ONBOARDING-LINK ${options.participantId} ${tail}`;
-    case "payment-sync":
-      return `PAYMENT-SYNC ${options.participantId} ${tail}`;
-  }
-}
-
-function stripeProviders(env: Record<string, string | undefined>, given: OperatorReadinessProviders) {
-  return {
-    port: given.port ?? createStripeConnectReadinessPort({ env }),
-    createAccount: given.createAccount ?? ((country: string) => createTestModeConnectAccount({ country }, { env })),
-    createLink: given.createLink ?? ((args: { providerAccountRef: string; refreshUrl: string; returnUrl: string }) => createConnectOnboardingLink(args, { env })),
-  };
+  return `ACTIVATION ${options.decision} ${options.participantId} (${options.reasonCode}) BY ${options.actorAccountId} ON ${options.target}`;
 }
 
 export async function main(
   argv: readonly string[] = process.argv.slice(2),
   env: Record<string, string | undefined> = process.env,
   out: (line: string) => void = (line) => process.stdout.write(`${line}\n`),
-  deps: OperatorCommandDeps & { providers?: OperatorReadinessProviders } = {},
+  deps: OperatorCommandDeps = {},
 ): Promise<number> {
   let options: OperatorReadinessOptions;
   let mode: "DRY_RUN" | "EXECUTE";
@@ -183,106 +116,33 @@ export async function main(
   const base = { ...described, mode };
   const now = (deps.now ?? (() => new Date().toISOString()))();
   try {
-    if (options.command === "activation-decide") {
-      if (mode === "DRY_RUN") {
-        /* Authorized and self-review-checked exactly as the decision is. */
-        const preview = await previewActivationDecision(
-          { participantId: options.participantId, reviewerAccountId: options.actorAccountId },
-          { db },
-        );
-        out(formatOperatorJson({ ...base, result: "DRY_RUN", preflight: preview, confirmPhrase: operatorReadinessConfirmPhrase(options) }));
-        return 0;
-      }
-      const snapshot = await decideParticipantActivation(
-        {
-          participantId: options.participantId,
-          decision: options.decision,
-          decisionReasonCode: options.reasonCode,
-          reviewerAccountId: options.actorAccountId,
-          decidedAt: now,
-        },
-        { db },
-      );
-      out(formatOperatorJson({
-        ...base,
-        result: "DECIDED",
-        activationId: snapshot.activation.activationId,
-        participantStatus: snapshot.participantStatus,
-      }));
-      return 0;
-    }
-
     if (mode === "DRY_RUN") {
-      const account = await db.participantPaymentAccount.findFirst({
-        where: { participantId: options.participantId },
-        select: { readiness: true, readinessObservedAt: true },
-      });
-      out(formatOperatorJson({
-        ...base,
-        result: "DRY_RUN",
-        preflight: {
-          paymentAccountRegistered: account !== null,
-          readiness: account?.readiness ?? null,
-          readinessObservedAt: account?.readinessObservedAt?.toISOString() ?? null,
-        },
-        confirmPhrase: operatorReadinessConfirmPhrase(options),
-      }));
-      return 0;
-    }
-
-    const providers = stripeProviders(env, deps.providers ?? {});
-    if (options.command === "payment-register") {
-      const country = options.country;
-      const result = await registerPaymentAccountAsOperator(
-        {
-          actorAccountId: options.actorAccountId,
-          participantId: options.participantId,
-          account: options.providerAccountRef === null ? { create: true } : { providerAccountRef: options.providerAccountRef },
-          now,
-        },
-        { port: providers.port, createAccount: () => providers.createAccount(country) },
+      /* Authorized and self-review-checked exactly as the decision is. */
+      const preview = await previewActivationDecision(
+        { participantId: options.participantId, reviewerAccountId: options.actorAccountId },
         { db },
       );
-      out(formatOperatorJson({
-        ...base,
-        result: "REGISTERED",
-        paymentAccountId: result.account.paymentAccountId,
-        providerAccountRef: result.account.providerAccountRef,
-        readiness: result.account.readiness,
-        providerReadinessAtVerification: result.providerReadinessAtVerification,
-      }));
+      out(formatOperatorJson({ ...base, result: "DRY_RUN", preflight: preview, confirmPhrase: operatorReadinessConfirmPhrase(options) }));
       return 0;
     }
-    if (options.command === "payment-sync") {
-      const { account, previous } = await syncPaymentReadinessAsOperator(
-        { actorAccountId: options.actorAccountId, participantId: options.participantId, now },
-        { port: providers.port },
-        { db },
-      );
-      out(formatOperatorJson({
-        ...base,
-        result: "SYNCED",
-        previousReadiness: previous,
-        readiness: account.readiness,
-        outstandingRequirements: account.outstandingRequirements,
-      }));
-      return 0;
-    }
-    const returnUrl = `${readVerificationLinkOrigin(env)}/account`;
-    const { url: link } = await createOnboardingLinkAsOperator(
-      { actorAccountId: options.actorAccountId, participantId: options.participantId, returnUrl },
-      { createLink: providers.createLink },
+    const snapshot = await decideParticipantActivation(
+      {
+        participantId: options.participantId,
+        decision: options.decision,
+        decisionReasonCode: options.reasonCode,
+        reviewerAccountId: options.actorAccountId,
+        decidedAt: now,
+      },
       { db },
     );
-    /* A one-time, short-lived link for the participant. Printed for the operator
-       to hand over; persisted nowhere. */
-    out(formatOperatorJson({ ...base, result: "ONBOARDING_LINK", onboardingUrl: link }));
+    out(formatOperatorJson({
+      ...base,
+      result: "DECIDED",
+      activationId: snapshot.activation.activationId,
+      participantStatus: snapshot.participantStatus,
+    }));
     return 0;
   } catch (error) {
-    if (error instanceof OperatorPaymentAccountRefusedError) {
-      out(formatOperatorJson({ ...base, result: "REFUSED", refusal: error.code }));
-      return 1;
-    }
     if (error instanceof ParticipantError && !(error instanceof ParticipantPersistenceFailureError)) {
       const reasons = (error as { refusalCodes?: string[] }).refusalCodes;
       out(formatOperatorJson({ ...base, result: "REFUSED", refusal: error.code, ...(reasons !== undefined ? { reasons } : {}) }));

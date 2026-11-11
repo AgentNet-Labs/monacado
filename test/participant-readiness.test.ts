@@ -1,8 +1,9 @@
 /**
- * Phase 1.46A — the pure halves of participant and payment readiness: the act
- * vocabulary and strict request shapes, the payment-account capability, the
- * browser submission helper, and the operator CLI's argument and confirmation
- * rules. The database flows are `participant-readiness.integration.test.ts`.
+ * Phase 1.46A (revised) — the pure halves of participant readiness: the act
+ * vocabulary and strict request shapes, the removal of the payment-account
+ * grant, the browser submission helper, and the operator CLI's argument and
+ * confirmation rules. The database flows are
+ * `participant-readiness.integration.test.ts`.
  */
 
 import { describe, expect, it } from "vitest";
@@ -15,13 +16,8 @@ import {
   profileAssertionEvidence,
 } from "../src/contracts/marketplace/participant-readiness";
 import { PARTICIPANT_READINESS_ACT_ID_RE } from "../src/contracts/marketplace/identity";
-import {
-  PARTICIPANT_PAYMENT_ACCOUNT_CAPABILITY,
-  canManageParticipantPaymentAccount,
-  canReviewParticipantActivation,
-  isInternallyAuthorized,
-} from "../src/contracts/account/internal-authorization";
 import { ACCOUNT_CAPABILITIES } from "../src/contracts/account/account";
+import { ENTITLEMENT_GOVERNED_CAPABILITIES } from "../src/contracts/account/entitlement-governance";
 import {
   READINESS_ENDPOINTS,
   READINESS_FAILURE,
@@ -45,10 +41,8 @@ describe("readiness act vocabulary", () => {
       "PROFILE_STATUS_RECONCILED",
       "SUPPORT_CONTACT_VERIFICATION_REQUESTED",
       "ACTIVATION_SUBMITTED",
-      "PAYMENT_ACCOUNT_REGISTERED",
-      "PAYMENT_READINESS_OBSERVED",
     ]);
-    expect(PARTICIPANT_READINESS_BASES).toEqual(["PARTICIPANT_SESSION", "OPERATOR_ENTITLEMENT", "PROFILE_DERIVATION"]);
+    expect(PARTICIPANT_READINESS_BASES).toEqual(["PARTICIPANT_SESSION", "PROFILE_DERIVATION"]);
     expect(PARTICIPANT_READINESS_ACT_ID_RE.test("mon:prdy:01J0000000000000000000000A")).toBe(true);
     expect(PARTICIPANT_READINESS_ACT_ID_RE.test("mon:mpart:01J0000000000000000000000A")).toBe(false);
   });
@@ -77,24 +71,11 @@ describe("participant request shapes", () => {
   });
 });
 
-describe("participant:payment-account", () => {
-  const subject = (capabilities: string[]) => ({
-    accountId: "mon:acct:ABCDEFGHJKMNPQRSTVWXYZ0123",
-    accountStatus: "ACTIVE" as const,
-    capabilities: capabilities as never,
-  });
-
-  it("is a narrow capability, independent of activation review", () => {
-    expect(ACCOUNT_CAPABILITIES).toContain(PARTICIPANT_PAYMENT_ACCOUNT_CAPABILITY);
-    expect(isInternallyAuthorized(canManageParticipantPaymentAccount(subject(["participant:payment-account"])))).toBe(true);
-    expect(isInternallyAuthorized(canManageParticipantPaymentAccount(subject(["activation:review"])))).toBe(false);
-    expect(isInternallyAuthorized(canReviewParticipantActivation(subject(["participant:payment-account"])))).toBe(false);
-    expect(isInternallyAuthorized(canManageParticipantPaymentAccount(null))).toBe(false);
-    expect(
-      isInternallyAuthorized(
-        canManageParticipantPaymentAccount({ ...subject(["participant:payment-account"]), accountStatus: "DISABLED" as never }),
-      ),
-    ).toBe(false);
+describe("1.46A Revision — no participant payment-account grant (G1-14)", () => {
+  it("is not a capability, and not governable", () => {
+    expect(ACCOUNT_CAPABILITIES as readonly string[]).not.toContain("participant:payment-account");
+    expect(ENTITLEMENT_GOVERNED_CAPABILITIES as readonly string[]).not.toContain("participant:payment-account");
+    expect(ENTITLEMENT_GOVERNED_CAPABILITIES as readonly string[]).toContain("activation:review");
   });
 });
 
@@ -140,16 +121,16 @@ describe("operator-readiness arguments", () => {
   const A = "--actor=mon:acct:OPERATOR";
   const P = "--participant=mon:mpart:SELLER";
 
-  it("requires an actor, a participant, and exactly one provider-account source", () => {
+  it("requires an actor and a participant, and offers only the activation decision", () => {
     expect(() => parseOperatorReadinessOptions(["activation-decide", P, "--target=local"])).toThrow(OperatorUsageError);
-    expect(() => parseOperatorReadinessOptions(["payment-sync", A, "--target=local"])).toThrow(OperatorUsageError);
-    expect(() => parseOperatorReadinessOptions(["payment-register", A, P, "--target=local"])).toThrow(OperatorUsageError);
-    expect(() =>
-      parseOperatorReadinessOptions(["payment-register", A, P, "--create", "--provider-account=acct_1", "--target=local"]),
-    ).toThrow(OperatorUsageError);
-    expect(() => parseOperatorReadinessOptions(["payment-delete", A, P, "--target=local"])).toThrow(OperatorUsageError);
-    /* `--create` is a registration flag only. */
-    expect(() => parseOperatorReadinessOptions(["payment-sync", A, P, "--create", "--target=local"])).toThrow(OperatorUsageError);
+    expect(() => parseOperatorReadinessOptions(["activation-decide", A, "--target=local"])).toThrow(OperatorUsageError);
+    /* The removed payment commands are unknown, not silently accepted. */
+    for (const removed of ["payment-register", "payment-onboarding-link", "payment-sync"]) {
+      expect(() => parseOperatorReadinessOptions([removed, A, P, "--target=local"])).toThrow(OperatorUsageError);
+    }
+    expect(() => parseOperatorReadinessOptions(["activation-decide", A, P, "--create", "--target=local"])).toThrow(
+      OperatorUsageError,
+    );
   });
 
   it("binds the confirmation to the decision, the subject, the actor, and the target", () => {
@@ -157,14 +138,11 @@ describe("operator-readiness arguments", () => {
     expect(operatorReadinessConfirmPhrase(decide)).toBe(
       "ACTIVATION APPROVED mon:mpart:SELLER (PREREQUISITES_SATISFIED) BY mon:acct:OPERATOR ON production",
     );
-    const create = parseOperatorReadinessOptions(["payment-register", A, P, "--create", "--target=local"]);
-    expect(operatorReadinessConfirmPhrase(create)).toBe(
-      "PAYMENT-REGISTER mon:mpart:SELLER TO NEW TEST ACCOUNT (US) BY mon:acct:OPERATOR ON local",
-    );
-    const linked = parseOperatorReadinessOptions(["payment-register", A, P, "--provider-account=acct_1", "--target=local"]);
-    expect(operatorReadinessConfirmPhrase(linked)).toContain("TO acct_1 BY");
-    expect(operatorReadinessConfirmPhrase(parseOperatorReadinessOptions(["payment-sync", A, P, "--target=local"]))).toBe(
-      "PAYMENT-SYNC mon:mpart:SELLER BY mon:acct:OPERATOR ON local",
+    const reject = parseOperatorReadinessOptions([
+      "activation-decide", A, P, "--decision=REJECTED", "--reason=PROFILE_INSUFFICIENT", "--target=local",
+    ]);
+    expect(operatorReadinessConfirmPhrase(reject)).toBe(
+      "ACTIVATION REJECTED mon:mpart:SELLER (PROFILE_INSUFFICIENT) BY mon:acct:OPERATOR ON local",
     );
   });
 });

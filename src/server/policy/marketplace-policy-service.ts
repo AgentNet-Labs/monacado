@@ -57,7 +57,7 @@ export interface PolicyServiceDeps {
 }
 
 const resolveDocument = (
-  deps: PolicyServiceDeps,
+  deps: Pick<PolicyServiceDeps, "documents">,
   policyVersion: string,
 ): MarketplacePolicyDocument | null =>
   (deps.documents ?? MARKETPLACE_POLICY_DOCUMENTS).get(policyVersion) ?? null;
@@ -241,16 +241,23 @@ export async function getActiveMarketplacePolicyVersion(
   return getActiveMarketplacePolicyVersionIn(deps.db ?? getPrisma(), policyId);
 }
 
+export async function getMarketplacePolicyVersionIn(
+  tx: Tx,
+  policyId: string,
+  policyVersion: string,
+): Promise<MarketplacePolicyVersionRecord | null> {
+  const row = await tx.marketplacePolicyVersionRow.findUnique({
+    where: { policyId_policyVersion: { policyId, policyVersion } },
+  });
+  return row === null ? null : rowToRecord(row);
+}
+
 export async function getMarketplacePolicyVersion(
   policyId: string,
   policyVersion: string,
   deps: PolicyServiceDeps = {},
 ): Promise<MarketplacePolicyVersionRecord | null> {
-  const db = deps.db ?? getPrisma();
-  const row = await db.marketplacePolicyVersionRow.findUnique({
-    where: { policyId_policyVersion: { policyId, policyVersion } },
-  });
-  return row === null ? null : rowToRecord(row);
+  return getMarketplacePolicyVersionIn(deps.db ?? getPrisma(), policyId, policyVersion);
 }
 
 /**
@@ -265,7 +272,17 @@ export async function readMarketplacePolicy(
   policyVersion: string,
   deps: PolicyServiceDeps = {},
 ): Promise<{ version: MarketplacePolicyVersionRecord; document: MarketplacePolicyDocument }> {
-  const version = await getMarketplacePolicyVersion(policyId, policyVersion, deps);
+  return readMarketplacePolicyIn(deps.db ?? getPrisma(), policyId, policyVersion, deps);
+}
+
+/** `readMarketplacePolicy` on a caller's transaction (Phase 1.46A Revision). */
+export async function readMarketplacePolicyIn(
+  tx: Tx,
+  policyId: string,
+  policyVersion: string,
+  deps: Pick<PolicyServiceDeps, "documents"> = {},
+): Promise<{ version: MarketplacePolicyVersionRecord; document: MarketplacePolicyDocument }> {
+  const version = await getMarketplacePolicyVersionIn(tx, policyId, policyVersion);
   if (version === null) throw new PolicyVersionNotFoundError();
 
   const document = resolveDocument(deps, policyVersion);
@@ -281,7 +298,20 @@ export async function readActiveMarketplacePolicy(
   policyId: string,
   deps: PolicyServiceDeps = {},
 ): Promise<{ version: MarketplacePolicyVersionRecord; document: MarketplacePolicyDocument }> {
-  const active = await getActiveMarketplacePolicyVersion(policyId, deps);
+  return readActiveMarketplacePolicyIn(deps.db ?? getPrisma(), policyId, deps);
+}
+
+/**
+ * `readActiveMarketplacePolicy` on a caller's transaction (Phase 1.46A
+ * Revision), so a caller can check "is this still the ACTIVE version" and act on
+ * the answer without another transaction in between.
+ */
+export async function readActiveMarketplacePolicyIn(
+  tx: Tx,
+  policyId: string,
+  deps: Pick<PolicyServiceDeps, "documents"> = {},
+): Promise<{ version: MarketplacePolicyVersionRecord; document: MarketplacePolicyDocument }> {
+  const active = await getActiveMarketplacePolicyVersionIn(tx, policyId);
   if (active === null) throw new NoActivePolicyError();
-  return readMarketplacePolicy(policyId, active.policyVersion, deps);
+  return readMarketplacePolicyIn(tx, policyId, active.policyVersion, deps);
 }

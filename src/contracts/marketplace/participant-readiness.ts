@@ -5,8 +5,7 @@
  * path goes through the domain service that already owns it. What those services
  * did not all record is WHO acted and ON WHAT AUTHORITY: a profile row has no
  * actor, an activation submission records when but not by whom, a verification
- * request is a delivery row, and a payment-account link and a provider
- * observation name no one at all. `ParticipantReadinessAct` is that missing
+ * request is a delivery row. `ParticipantReadinessAct` is that missing
  * attribution, written in the same transaction as the change wherever the owning
  * service can host it.
  *
@@ -22,16 +21,20 @@
  *      what was done, by whom, and what came of it.
  *   2. **Authority basis is explicit.** `PARTICIPANT_SESSION` — the participant's
  *      own authenticated account acting on its own participant.
- *      `OPERATOR_ENTITLEMENT` — a Monacado staff account acting under a named
- *      governed grant. `PROFILE_DERIVATION` — a status that followed mechanically
+ *      `PROFILE_DERIVATION` — a status that followed mechanically
  *      from the derived profile completeness, attributed to the account whose act
  *      caused it.
  *   3. **Evidence is a reference or a bounded code, never content.** An id of the
  *      row the act produced, a policy version, or the short section codes — no
  *      address, name, provider payload, or free text.
- *   4. **Readiness is never asserted here.** A payment-readiness act records the
- *      provider's observed answer; it cannot carry a value the provider did not
- *      give.
+ *   4. **No prerequisite is asserted here.** An act attributes a change made by
+ *      its owning service; it never carries a gate value of its own.
+ *
+ * Phase 1.46A Revision (Governance G1-14): the operator payment-account acts
+ * (`PAYMENT_ACCOUNT_REGISTERED`, `PAYMENT_READINESS_OBSERVED`) and the
+ * `OPERATOR_ENTITLEMENT` basis are removed; Sellers and Promoters hold no
+ * provider payment account (Contract §31.7). No row ever carried them outside
+ * local development, and the column is free text, so no migration follows.
  *
  * Pure. No I/O.
  */
@@ -58,19 +61,11 @@ export const PARTICIPANT_READINESS_ACTS = [
   "SUPPORT_CONTACT_VERIFICATION_REQUESTED",
   /** The participant submitted itself for activation review. */
   "ACTIVATION_SUBMITTED",
-  /** Staff linked the participant to a provider account (created NOT_STARTED). */
-  "PAYMENT_ACCOUNT_REGISTERED",
-  /** Staff asked the provider where the account stands and recorded the answer. */
-  "PAYMENT_READINESS_OBSERVED",
 ] as const;
 export const ParticipantReadinessActKind = z.enum(PARTICIPANT_READINESS_ACTS);
 export type ParticipantReadinessActKind = z.infer<typeof ParticipantReadinessActKind>;
 
-export const PARTICIPANT_READINESS_BASES = [
-  "PARTICIPANT_SESSION",
-  "OPERATOR_ENTITLEMENT",
-  "PROFILE_DERIVATION",
-] as const;
+export const PARTICIPANT_READINESS_BASES = ["PARTICIPANT_SESSION", "PROFILE_DERIVATION"] as const;
 export const ParticipantReadinessBasis = z.enum(PARTICIPANT_READINESS_BASES);
 export type ParticipantReadinessBasis = z.infer<typeof ParticipantReadinessBasis>;
 
@@ -171,22 +166,3 @@ export const PARTICIPANT_READINESS_REFUSALS = [
   "POLICY_VERSION_NOT_CURRENT",
 ] as const;
 export type ParticipantReadinessRefusal = (typeof PARTICIPANT_READINESS_REFUSALS)[number];
-
-export const OPERATOR_PAYMENT_ACCOUNT_REFUSALS = [
-  /** The acting account lacks an active `participant:payment-account`. */
-  "ACTOR_NOT_AUTHORIZED",
-  /** The acting account owns the participant. */
-  "SELF_ACTION_NOT_PERMITTED",
-  "PARTICIPANT_NOT_FOUND",
-  /** The provider has no such account, or named a different one. */
-  "PROVIDER_ACCOUNT_NOT_VERIFIED",
-  /** The participant already has a payment account. */
-  "PAYMENT_ACCOUNT_ALREADY_REGISTERED",
-  /** That provider account is already linked to another participant. */
-  "PROVIDER_ACCOUNT_ALREADY_LINKED",
-  /** The participant has no payment account to sync or onboard. */
-  "PAYMENT_ACCOUNT_NOT_FOUND",
-  /** The provider answer would be an illegal readiness transition. */
-  "INVALID_READINESS_TRANSITION",
-] as const;
-export type OperatorPaymentAccountRefusal = (typeof OPERATOR_PAYMENT_ACCOUNT_REFUSALS)[number];

@@ -73,10 +73,9 @@ export type FirstGrantBootstrapCapability = (typeof FIRST_GRANT_BOOTSTRAP_CAPABI
  * keeps its own self-action rule where it has one; this list decides only who
  * may be handed the grant.
  *
- * Phase 1.46A (owner ruling) adds the two acts that admit a participant:
- * activation review (`activation:review`, whose service refuses self-review) and
- * payment-account linkage and readiness sync (`participant:payment-account`,
- * which refuses acting on one's own participant and never supplies readiness).
+ * Phase 1.46A (owner ruling) adds the act that admits a participant: activation
+ * review (`activation:review`, whose service refuses self-review). Its
+ * payment-account grant was removed by the 1.46A Revision (Governance G1-14).
  */
 export const ENTITLEMENT_GOVERNED_CAPABILITIES = [
   "commercial-policy:govern",
@@ -85,7 +84,6 @@ export const ENTITLEMENT_GOVERNED_CAPABILITIES = [
   "participant:commerce-approve",
   "risk-policy:govern",
   "activation:review",
-  "participant:payment-account",
 ] as const satisfies readonly AccountCapability[];
 export type EntitlementGovernedCapability = (typeof ENTITLEMENT_GOVERNED_CAPABILITIES)[number];
 

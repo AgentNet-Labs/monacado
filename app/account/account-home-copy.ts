@@ -571,18 +571,6 @@ export const SUPPORT_UNVERIFIED_NOTE =
   "Buyers reach you at your account email. We'll send a link to it; open it to confirm you control that address.";
 export const SUPPORT_REQUESTED = "Check your email for the verification link.";
 
-export const PAYMENT_READINESS_LABELS: Readonly<Record<string, string>> = {
-  NOT_STARTED: "Payment setup not started",
-  DETAILS_REQUIRED: "Payment setup needs more details",
-  PENDING_PROVIDER: "Payment setup under review by our payment provider",
-  ENABLED: "Payment setup complete",
-  RESTRICTED: "Payment setup restricted by our payment provider",
-  DISABLED: "Payment setup disabled by our payment provider",
-};
-export const PAYMENT_READINESS_UNKNOWN = "Payment setup status unavailable";
-export const PAYMENT_READINESS_NOTE =
-  "Payment setup is completed with our payment provider. Monacado will send you a link when it's time.";
-
 export const ACTIVATION_DECISION_LABELS: Readonly<Record<string, string>> = {
   APPROVED: "Approved",
   REJECTED: "Not approved",

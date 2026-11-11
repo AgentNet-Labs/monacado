@@ -5,8 +5,8 @@
  *
  * Four acts the participant takes itself — confirm its setup checklist, accept
  * the Marketplace Policy it is shown, ask for its support email to be verified,
- * and submit for review — and two it can only watch: payment setup (the
- * provider's answer) and the review decision (Monacado's). Each act refreshes
+ * and submit for review — and one it can only watch: the review decision
+ * (Monacado's). Each act refreshes
  * the page so the server renders the new state; nothing here holds a copy of
  * what the participant has done.
  */

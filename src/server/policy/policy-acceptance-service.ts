@@ -41,6 +41,7 @@ import { cryptoPolicyIdProvider, type PolicyIdProvider } from "./policy-ids";
 import { PolicyError, PolicyPersistenceFailureError } from "./policy-errors";
 import {
   readMarketplacePolicy,
+  readMarketplacePolicyIn,
   type PolicyServiceDeps,
 } from "./marketplace-policy-service";
 
@@ -166,6 +167,68 @@ export async function recordPolicyAcceptance(
     if (error instanceof PolicyError) throw error;
     throw new PolicyPersistenceFailureError("recordPolicyAcceptance", error);
   }
+}
+
+/**
+ * Record one acceptance on a CALLER'S transaction (Phase 1.46A Revision).
+ *
+ * Same rules as `recordPolicyAcceptance` — the content hash is read from the
+ * governed version and checked against its source; a repeat returns the
+ * existing row — so a caller can record an acceptance together with whatever it
+ * advances, all or nothing.
+ *
+ * Idempotence here is a read before the insert, not a caught unique violation:
+ * a failed statement must not be the normal path inside a transaction the
+ * caller is still using. A concurrent identical acceptance can still win the
+ * race; the unique index then refuses this insert, the caller's transaction
+ * fails as a whole, and a retry finds the winner's row.
+ */
+export async function recordPolicyAcceptanceIn(
+  tx: Prisma.TransactionClient,
+  input: {
+    participantId: string;
+    policyId: string;
+    policyVersion: string;
+    audience: AcceptanceRequiredAudience;
+    mechanism: AcceptanceMechanism;
+    acceptedByAccountId: string;
+    acceptedAt: string;
+    recordedAt: string;
+  },
+  deps: Pick<AcceptanceDeps, "ids" | "documents"> = {},
+): Promise<RecordedAcceptance> {
+  const ids = deps.ids ?? cryptoPolicyIdProvider;
+  const { version } = await readMarketplacePolicyIn(tx, input.policyId, input.policyVersion, {
+    documents: deps.documents,
+  });
+
+  const existing = await tx.participantPolicyAcceptance.findUnique({
+    where: {
+      participantId_policyId_policyVersion_audience: {
+        participantId: input.participantId,
+        policyId: input.policyId,
+        policyVersion: input.policyVersion,
+        audience: input.audience,
+      },
+    },
+  });
+  if (existing !== null) return { acceptance: rowToRecord(existing), alreadyAccepted: true };
+
+  const row = await tx.participantPolicyAcceptance.create({
+    data: {
+      id: ids.nextAcceptanceId(),
+      participantId: input.participantId,
+      policyId: input.policyId,
+      policyVersion: input.policyVersion,
+      audience: input.audience,
+      contentHash: version.contentHash,
+      mechanism: input.mechanism,
+      acceptedAt: new Date(input.acceptedAt),
+      acceptedByAccountId: input.acceptedByAccountId,
+      recordedAt: new Date(input.recordedAt),
+    },
+  });
+  return { acceptance: rowToRecord(row), alreadyAccepted: false };
 }
 
 // — Reads —

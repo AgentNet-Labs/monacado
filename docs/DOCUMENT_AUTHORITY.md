@@ -111,7 +111,7 @@ mechanism works, never for business policy.
 | [`TAX_TRANSACTION_RECORDING_AND_PRIVATE_CAPSULE.md`](TAX_TRANSACTION_RECORDING_AND_PRIVATE_CAPSULE.md) | Tax transaction recording and private tax capsule (1.7) |
 | [`TAX_RECORDING_OPERATIONS.md`](TAX_RECORDING_OPERATIONS.md) | Tax recording operations and recovery (1.8) |
 | [`REFUNDS_AND_TAX_REVERSALS.md`](REFUNDS_AND_TAX_REVERSALS.md) | Refund and tax-reversal execution (1.9) |
-| [`PARTICIPANT_AND_PAYMENT_READINESS.md`](PARTICIPANT_AND_PAYMENT_READINESS.md) | Participant activation-prerequisite routes, operator payment and activation CLI, readiness-act audit, first-sale operator runbook (1.46A, local). **G1-14:** its payment-account registration, onboarding-link, and sync parts are superseded and are removed by the 1.46A Revision |
+| [`PARTICIPANT_AND_PAYMENT_READINESS.md`](PARTICIPANT_AND_PAYMENT_READINESS.md) | Participant activation-prerequisite routes, operator activation CLI, readiness-act audit and transaction boundaries, first-sale operator runbook (1.46A, revised locally by the 1.46A Revision under G1-14: payment-account registration, onboarding-link, and sync removed) |
 
 ## 5. ROADMAP / STATUS
 

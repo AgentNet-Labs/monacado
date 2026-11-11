@@ -56,6 +56,7 @@
 import "../server-only";
 import type { EmailContactPurpose } from "../../contracts/marketplace/participant-email-contact";
 import type { MailPort } from "../../contracts/marketplace/notification-delivery";
+import type { Prisma } from "@prisma/client";
 import type { OutboundEmailDeliveryRecord } from "../../contracts/marketplace/outbound-email";
 import { getPrisma } from "../db/client";
 import { dispatchEmailDeliveriesNow } from "../notifications/email-dispatcher";
@@ -64,12 +65,21 @@ import {
   type OutboundEmailIdProvider,
 } from "../notifications/outbound-email-ids";
 import { outboundDeliveryRowToRecord } from "../notifications/outbound-email-mapper";
-import { enqueueEmailDelivery } from "../notifications/outbound-email-service";
-import { upsertEmailContact, type VerificationDeps } from "./email-verification-service";
-import { PolicyError } from "./policy-errors";
+import { enqueueEmailDeliveryIn } from "../notifications/outbound-email-service";
+import { upsertEmailContactIn, type VerificationDeps } from "./email-verification-service";
+import { cryptoPolicyIdProvider } from "./policy-ids";
+import { PolicyError, PolicyPersistenceFailureError } from "./policy-errors";
 import { readVerificationLinkOrigin, type Env } from "./verification-link";
 
 type Db = ReturnType<typeof getPrisma>;
+
+/** A Prisma client error (`P…` code), as opposed to a domain refusal. */
+const isPrismaError = (error: unknown): boolean =>
+  typeof error === "object" &&
+  error !== null &&
+  "code" in error &&
+  typeof (error as { code?: unknown }).code === "string" &&
+  (error as { code: string }).code.startsWith("P");
 
 export interface VerificationNoticeDeps extends VerificationDeps {
   env?: Env;
@@ -77,6 +87,13 @@ export interface VerificationNoticeDeps extends VerificationDeps {
   origin?: string;
   /** Identity for the durable delivery row and its message discriminator. */
   outboundIds?: OutboundEmailIdProvider;
+  /**
+   * Phase 1.46A Revision — runs inside the transaction that commits the
+   * delivery, after its writes and BEFORE anything is sent, so a caller can
+   * record who asked atomically with the commitment. A throw rolls the whole
+   * request back and nothing is sent.
+   */
+  afterEnqueueIn?: (tx: Prisma.TransactionClient, delivery: OutboundEmailDeliveryRecord) => Promise<void>;
 }
 
 /**
@@ -205,52 +222,70 @@ export async function requestEmailContactVerification(
      rendered. The dispatcher checks this again on every attempt. */
   if (deps.origin === undefined) readVerificationLinkOrigin(deps.env ?? process.env);
 
-  let contactId: string;
-  if (input.purpose === "PRIMARY_PROFILE") {
-    /* The primary contact records the STATE of the address on `Account`; it
-       stores no copy. Creating it here is idempotent, and an existing row is
-       returned untouched — `upsertEmailContact` only resets state when the
-       address changes, and a primary contact's address is always `null`. */
-    const contact = await upsertEmailContact(
-      { participantId: input.participantId, purpose: "PRIMARY_PROFILE", now: input.now },
-      deps,
-    );
-    contactId = contact.contactId;
-  } else {
-    const contact = await db.participantEmailContact.findUnique({
-      where: {
-        participantId_purpose: {
+  /* The contact (created for a primary address), the durable delivery, and the
+     caller's attribution commit together or not at all (Phase 1.46A
+     Revision). Before, the delivery committed and the link was sent before the
+     caller could record who asked, so a failure there left a sent message with
+     no audit row. Nothing is sent until this commits. */
+  let delivery: OutboundEmailDeliveryRecord;
+  try {
+    delivery = await db.$transaction(async (tx) => {
+      let contactId: string;
+      if (input.purpose === "PRIMARY_PROFILE") {
+        /* The primary contact records the STATE of the address on `Account`; it
+           stores no copy. Creating it here is idempotent, and an existing row is
+           returned untouched — a primary contact's address is always `null`. */
+        const contact = await upsertEmailContactIn(tx, deps.ids ?? cryptoPolicyIdProvider, {
           participantId: input.participantId,
-          purpose: "DEDICATED_SUPPORT",
-        },
-      },
-      select: { id: true, address: true },
-    });
-    if (contact === null || contact.address === null) {
-      /* Nominating the address is a separate, deliberate act — `upsertEmailContact`
-         — and doing it implicitly here would let one call both choose a support
-         address and mail it. */
-      throw new PolicyError("EMAIL_CONTACT_NOT_FOUND", "No such email contact");
-    }
-    contactId = contact.id;
-  }
+          purpose: "PRIMARY_PROFILE",
+          now: input.now,
+        });
+        contactId = contact.contactId;
+      } else {
+        const contact = await tx.participantEmailContact.findUnique({
+          where: {
+            participantId_purpose: {
+              participantId: input.participantId,
+              purpose: "DEDICATED_SUPPORT",
+            },
+          },
+          select: { id: true, address: true },
+        });
+        if (contact === null || contact.address === null) {
+          /* Nominating the address is a separate, deliberate act — `upsertEmailContact`
+             — and doing it implicitly here would let one call both choose a support
+             address and mail it. */
+          throw new PolicyError("EMAIL_CONTACT_NOT_FOUND", "No such email contact");
+        }
+        contactId = contact.id;
+      }
 
-  const { delivery } = await enqueueEmailDelivery(
-    {
-      purpose: "EMAIL_VERIFICATION",
-      audience: "SELLER",
-      recipientParticipantId: input.participantId,
-      /* Owed to nobody. This is the nullability the whole 1.5 delivery model
-         exists for — see the note at the top of this file. */
-      obligationId: null,
-      subjectKind: "EMAIL_CONTACT",
-      subjectRef: contactId,
-      /* A fresh discriminator per request: asking again IS a new message. */
-      discriminator: outboundIds.nextMessageDiscriminator(),
-      now: input.now,
-    },
-    { ...deps, ids: outboundIds },
-  );
+      const enqueued = await enqueueEmailDeliveryIn(
+        tx,
+        {
+          purpose: "EMAIL_VERIFICATION",
+          audience: "SELLER",
+          recipientParticipantId: input.participantId,
+          /* Owed to nobody. This is the nullability the whole 1.5 delivery model
+             exists for — see the note at the top of this file. */
+          obligationId: null,
+          subjectKind: "EMAIL_CONTACT",
+          subjectRef: contactId,
+          /* A fresh discriminator per request: asking again IS a new message. */
+          discriminator: outboundIds.nextMessageDiscriminator(),
+          now: input.now,
+        },
+        outboundIds,
+      );
+      if (deps.afterEnqueueIn !== undefined) await deps.afterEnqueueIn(tx, enqueued.delivery);
+      return enqueued.delivery;
+    });
+  } catch (error) {
+    /* A database failure is classified; a refusal, or whatever the caller's
+       hook threw, passes through as itself. */
+    if (isPrismaError(error)) throw new PolicyPersistenceFailureError("requestEmailContactVerification", error);
+    throw error;
+  }
 
   /* Best effort, and after the commitment is durable. A seller should not wait
      for a scheduler; a provider blip now schedules a retry rather than stranding

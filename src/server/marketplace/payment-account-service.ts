@@ -73,18 +73,6 @@ type Db = ReturnType<typeof getPrisma>;
 export interface PaymentAccountServiceDeps {
   db?: Db;
   ids?: ParticipantIdProvider;
-  /**
-   * Phase 1.46A — run inside the registration's / observation's own
-   * transaction, after its writes, so a caller can attribute the change
-   * atomically. A throw rolls the change back. Neither can alter what was
-   * written: they receive the committed-to-be record, not the input.
-   */
-  afterRegisterIn?: (tx: Prisma.TransactionClient, record: ParticipantPaymentAccountRecord) => Promise<void>;
-  afterObserveIn?: (
-    tx: Prisma.TransactionClient,
-    record: ParticipantPaymentAccountRecord,
-    previous: PaymentReadinessStatus,
-  ) => Promise<void>;
 }
 
 const prismaCode = (error: unknown): string | undefined => {
@@ -176,9 +164,7 @@ export async function registerParticipantPaymentAccount(
         },
       });
 
-      const record = await readAccountInTx(tx, participantId, provider);
-      if (deps.afterRegisterIn !== undefined) await deps.afterRegisterIn(tx, record);
-      return record;
+      return await readAccountInTx(tx, participantId, provider);
     });
   } catch (error) {
     if (isDomainError(error)) throw error;
@@ -290,9 +276,7 @@ export async function recordObservedProviderState(
         });
       }
 
-      const record = await readAccountInTx(tx, participantId, provider);
-      if (deps.afterObserveIn !== undefined) await deps.afterObserveIn(tx, record, from);
-      return record;
+      return await readAccountInTx(tx, participantId, provider);
     });
   } catch (error) {
     if (isDomainError(error)) throw error;

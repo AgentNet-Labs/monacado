@@ -4,9 +4,12 @@
  *
  * Each item is read from the record that owns it — the profile's section
  * markers and derived completeness, the ACTIVE Marketplace Policy and this
- * participant's acceptances of it, the support-contact resolver, the provider's
- * last observed payment readiness, the latest activation — and each `can…` flag
- * only decides which control to show. The routes decide again.
+ * participant's acceptances of it, the support-contact resolver, the latest
+ * activation — and each `can…` flag only decides which control to show. The
+ * routes decide again.
+ *
+ * Phase 1.46A Revision: no payment-setup step. Sellers and Promoters hold no
+ * provider payment account (Contract §31.7, Governance G1-14).
  *
  * No internal identifier reaches the page: the policy is named by its public
  * version and content hash, which is exactly what an acceptance must quote.
@@ -14,7 +17,7 @@
 
 import "../server-only";
 import type { Prisma } from "@prisma/client";
-import type { ParticipantStatus, PaymentReadinessStatus } from "../../contracts/marketplace/participant";
+import type { ParticipantStatus } from "../../contracts/marketplace/participant";
 import {
   PARTICIPANT_PROFILE_SECTIONS,
   isDraftWritableParticipantStatus,
@@ -22,7 +25,6 @@ import {
 } from "../../contracts/marketplace/participant-record";
 import { MONACADO_MARKETPLACE_POLICY_ID } from "../../contracts/marketplace/marketplace-policy-content";
 import { profileRowToRecord } from "../marketplace/participant-mapper";
-import { readReadinessIn } from "../marketplace/payment-account-service";
 import { readActiveMarketplacePolicy } from "../policy/marketplace-policy-service";
 import { outstandingAcceptanceAudiences, requiredAcceptanceAudiences } from "../policy/policy-acceptance-service";
 import { hasUsableSupportContactIn } from "../policy/support-contact-service";
@@ -42,8 +44,6 @@ export interface AccountHomeReadiness {
     accepted: boolean;
   } | null;
   supportContactVerified: boolean;
-  /** The provider's last observed answer; `null` if it cannot be read unambiguously. */
-  paymentReadiness: PaymentReadinessStatus | null;
   latestActivation: { decision: string | null; reasonCode: string | null } | null;
   canEditProfile: boolean;
   canAcceptPolicy: boolean;
@@ -93,12 +93,6 @@ export async function readAccountReadiness(
   }
 
   const supportContactVerified = await hasUsableSupportContactIn(db, participant.id);
-  let paymentReadiness: PaymentReadinessStatus | null;
-  try {
-    paymentReadiness = await readReadinessIn(db, participant.id);
-  } catch {
-    paymentReadiness = null;
-  }
   const latest = await db.participantActivation.findFirst({
     where: { participantId: participant.id },
     orderBy: [{ submittedAt: "desc" }, { id: "desc" }],
@@ -110,7 +104,6 @@ export async function readAccountReadiness(
     profileComplete: profile?.completeness === "COMPLETE",
     policy,
     supportContactVerified,
-    paymentReadiness,
     latestActivation: latest === null ? null : { decision: latest.decision, reasonCode: latest.decisionReasonCode },
     canEditProfile: isDraftWritableParticipantStatus(status),
     canAcceptPolicy: ACCEPTING.includes(status) && policy !== null && !policy.accepted,

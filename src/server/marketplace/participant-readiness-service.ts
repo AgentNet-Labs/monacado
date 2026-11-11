@@ -33,7 +33,9 @@
  *      `deriveProfileCompleteness` through the 0M.1 transition table.
  *
  *   4. **Attributed.** Each transition whose own record names no actor gets a
- *      `ParticipantReadinessAct` in the same transaction. A policy acceptance
+ *      `ParticipantReadinessAct` in the same transaction — including the
+ *      verification request, whose act commits with its outbox delivery before
+ *      anything is sent (Phase 1.46A Revision). A policy acceptance
  *      needs none — its row already records the accepting account, the exact
  *      version and content hash, the mechanism, and the instants.
  */
@@ -55,8 +57,8 @@ import {
 import { MONACADO_MARKETPLACE_POLICY_ID } from "../../contracts/marketplace/marketplace-policy-content";
 import type { ActingAccount } from "../account/acting-participant-boundary";
 import { getPrisma } from "../db/client";
-import { readActiveMarketplacePolicy } from "../policy/marketplace-policy-service";
-import { recordPolicyAcceptance, requiredAcceptanceAudiences } from "../policy/policy-acceptance-service";
+import { readActiveMarketplacePolicyIn } from "../policy/marketplace-policy-service";
+import { recordPolicyAcceptanceIn, requiredAcceptanceAudiences } from "../policy/policy-acceptance-service";
 import { NoActivePolicyError } from "../policy/policy-errors";
 import { requestEmailContactVerification } from "../policy/verification-notice-service";
 import { submitParticipantForActivation } from "./activation-service";
@@ -197,7 +199,8 @@ export interface PolicyAcceptanceResult {
  *
  * While drafting, the acceptance also discharges the profile's terms gate — the
  * accepted instant and version, which is what 0M.5 Decision 2 requires ("they
- * agreed" with "to what") — and the status is reconciled.
+ * agreed" with "to what") — and the status is reconciled, in the SAME
+ * transaction as the acceptances (Phase 1.46A Revision).
  */
 export async function acceptOwnMarketplacePolicyAs(
   actor: ActingAccount,
@@ -211,36 +214,42 @@ export async function acceptOwnMarketplacePolicyAs(
   const db = deps.db ?? getPrisma();
   const ids = deps.ids ?? cryptoParticipantIdProvider;
 
-  const participant = await ownParticipant(db, actor);
-  if (!ACCEPTING_STATUSES.includes(participant.status as ParticipantStatus)) {
-    throw new ParticipantReadinessRefusedError("PARTICIPANT_NOT_DRAFTING");
-  }
-  const audiences = requiredAcceptanceAudiences(
-    participant.roles.filter((r) => r.status !== "REVOKED").map((r) => r.role),
-  );
-  if (audiences.length === 0) throw new ParticipantReadinessRefusedError("NO_ACTIVATABLE_ROLE");
+  /* ONE transaction (Phase 1.46A Revision): the ACTIVE-version check, every
+     audience's acceptance, the terms gate, and the status reconciliation commit
+     together or not at all. Before, each acceptance committed on its own and
+     the gate followed in a second transaction, so a failure in between left the
+     participant having accepted with its readiness never advanced — or having
+     accepted for one role and not the other. */
+  return await db.$transaction(async (tx) => {
+    const participant = await ownParticipant(tx, actor);
+    if (!ACCEPTING_STATUSES.includes(participant.status as ParticipantStatus)) {
+      throw new ParticipantReadinessRefusedError("PARTICIPANT_NOT_DRAFTING");
+    }
+    const audiences = requiredAcceptanceAudiences(
+      participant.roles.filter((r) => r.status !== "REVOKED").map((r) => r.role),
+    );
+    if (audiences.length === 0) throw new ParticipantReadinessRefusedError("NO_ACTIVATABLE_ROLE");
 
-  let active: Awaited<ReturnType<typeof readActiveMarketplacePolicy>>;
-  try {
-    active = await readActiveMarketplacePolicy(MONACADO_MARKETPLACE_POLICY_ID, { db });
-  } catch (error) {
-    if (error instanceof NoActivePolicyError) throw new ParticipantReadinessRefusedError("NO_ACTIVE_POLICY");
-    throw error;
-  }
-  if (
-    active.version.policyVersion !== request.policyVersion ||
-    active.version.contentHash !== request.contentHash
-  ) {
-    throw new ParticipantReadinessRefusedError("POLICY_VERSION_NOT_CURRENT");
-  }
+    let active: Awaited<ReturnType<typeof readActiveMarketplacePolicyIn>>;
+    try {
+      active = await readActiveMarketplacePolicyIn(tx, MONACADO_MARKETPLACE_POLICY_ID);
+    } catch (error) {
+      if (error instanceof NoActivePolicyError) throw new ParticipantReadinessRefusedError("NO_ACTIVE_POLICY");
+      throw error;
+    }
+    if (
+      active.version.policyVersion !== request.policyVersion ||
+      active.version.contentHash !== request.contentHash
+    ) {
+      throw new ParticipantReadinessRefusedError("POLICY_VERSION_NOT_CURRENT");
+    }
 
-  const acceptances: PolicyAcceptanceResult["acceptances"] = [];
-  /* The terms gate records when the participant had accepted for EVERY role it
-     holds — the latest of the acceptance instants, earlier ones included. */
-  let acceptedAt = "";
-  for (const audience of audiences) {
-    const { acceptance, alreadyAccepted } = await recordPolicyAcceptance(
-      {
+    const acceptances: PolicyAcceptanceResult["acceptances"] = [];
+    /* The terms gate records when the participant had accepted for EVERY role it
+       holds — the latest of the acceptance instants, earlier ones included. */
+    let acceptedAt = "";
+    for (const audience of audiences) {
+      const { acceptance, alreadyAccepted } = await recordPolicyAcceptanceIn(tx, {
         participantId: participant.id,
         policyId: active.version.policyId,
         policyVersion: active.version.policyVersion,
@@ -249,33 +258,37 @@ export async function acceptOwnMarketplacePolicyAs(
         acceptedByAccountId: actor.accountId,
         acceptedAt: input.now,
         recordedAt: input.now,
-      },
-      { db },
-    );
-    acceptances.push({ audience, acceptanceId: acceptance.acceptanceId, alreadyAccepted });
-    if (acceptance.acceptedAt > acceptedAt) acceptedAt = acceptance.acceptedAt;
-  }
+      });
+      acceptances.push({ audience, acceptanceId: acceptance.acceptanceId, alreadyAccepted });
+      if (acceptance.acceptedAt > acceptedAt) acceptedAt = acceptance.acceptedAt;
+    }
 
-  const participantStatus = await db.$transaction(async (tx) => {
-    const current = await ownParticipant(tx, actor);
-    if (!isDraftWritableParticipantStatus(current.status as ParticipantStatus)) {
-      return current.status as ParticipantStatus;
+    /* Past drafting (UNDER_REVIEW) the acceptance stands but the profile is no
+       longer self-editable, so the gate is left as it is. */
+    if (!isDraftWritableParticipantStatus(participant.status as ParticipantStatus)) {
+      return {
+        policyVersion: active.version.policyVersion,
+        acceptances,
+        participantStatus: participant.status as ParticipantStatus,
+      };
     }
     await upsertParticipantProfileIn(tx, ids, {
-      participantId: current.id,
+      participantId: participant.id,
       gates: { termsAcceptedAt: acceptedAt, termsVersion: active.version.policyVersion },
     });
-    const edges = await reconcileParticipantProfileStatusIn(tx, current.id);
+    const edges = await reconcileParticipantProfileStatusIn(tx, participant.id);
     await recordStatusEdgesIn(tx, edges, {
-      participantId: current.id,
+      participantId: participant.id,
       actorAccountId: actor.accountId,
       actedAt: input.now,
       actIds: deps.actIds,
     });
-    return edges.at(-1)?.to ?? (current.status as ParticipantStatus);
+    return {
+      policyVersion: active.version.policyVersion,
+      acceptances,
+      participantStatus: edges.at(-1)?.to ?? (participant.status as ParticipantStatus),
+    };
   });
-
-  return { policyVersion: active.version.policyVersion, acceptances, participantStatus };
 }
 
 /**
@@ -304,23 +317,29 @@ export async function requestOwnSupportContactVerificationAs(
       now: input.now,
     },
     port,
-    { db, ...(deps.origin !== undefined ? { origin: deps.origin } : {}) },
-  );
-  /* The delivery row is already durable; this attributes the request to the
-     account that made it. It cannot share that transaction — the notice
-     service commits the delivery and attempts the send on its own. */
-  await recordReadinessActIn(
-    db,
     {
-      participantId: participant.id,
-      act: "SUPPORT_CONTACT_VERIFICATION_REQUESTED",
-      basis: "PARTICIPANT_SESSION",
-      actorAccountId: actor.accountId,
-      evidenceRef: delivery.deliveryId,
-      outcome: delivery.status,
-      actedAt: input.now,
+      db,
+      ...(deps.origin !== undefined ? { origin: deps.origin } : {}),
+      /* Attributed in the transaction that commits the delivery, before any
+         send (Phase 1.46A Revision): there is no sent link without its act, and
+         no act without its committed delivery. The outcome is the commitment
+         (`PENDING`); the delivery row carries every later attempt. */
+      afterEnqueueIn: async (tx, committed) => {
+        await recordReadinessActIn(
+          tx,
+          {
+            participantId: participant.id,
+            act: "SUPPORT_CONTACT_VERIFICATION_REQUESTED",
+            basis: "PARTICIPANT_SESSION",
+            actorAccountId: actor.accountId,
+            evidenceRef: committed.deliveryId,
+            outcome: committed.status,
+            actedAt: input.now,
+          },
+          deps.actIds,
+        );
+      },
     },
-    deps.actIds,
   );
   return { deliveryStatus: delivery.status };
 }

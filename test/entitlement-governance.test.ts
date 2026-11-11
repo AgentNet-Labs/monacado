@@ -80,7 +80,6 @@ describe("entitlement governance vocabulary", () => {
       "participant:commerce-approve",
       "risk-policy:govern",
       "activation:review",
-      "participant:payment-account",
     ];
     expect([...ENTITLEMENT_GOVERNED_CAPABILITIES]).toEqual(governed);
     for (const capability of ACCOUNT_CAPABILITIES) {

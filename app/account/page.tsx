@@ -19,8 +19,8 @@
  * Storefront's handle. Phase 1.46A adds the participant's OWN activation
  * prerequisites — its setup checklist, Marketplace Policy acceptance, a support
  * email verification request, and submission for review — and shows, without
- * any control over them, the provider's payment readiness and Monacado's review
- * decision.
+ * any control over it, Monacado's review decision. (The 1.46A payment-setup
+ * step was removed by the 1.46A Revision, Governance G1-14.)
  *
  * ## The guard is here, in the page that renders the content
  *
@@ -95,9 +95,6 @@ import {
   formatRetailPrice,
   READINESS_HEADING,
   READINESS_INTRO,
-  PAYMENT_READINESS_LABELS,
-  PAYMENT_READINESS_UNKNOWN,
-  PAYMENT_READINESS_NOTE,
   ACTIVATION_DECISION_LABELS,
   ACTIVATION_PENDING_LABEL,
 } from "./account-home-copy";
@@ -200,8 +197,8 @@ export default async function AccountPage() {
         </section>
 
         {/* Phase 1.46A — the activation prerequisites. The participant acts on
-            the first four; payment setup is the provider's answer and the
-            review is Monacado's, so those two are shown, never controlled. */}
+            the first three and submits; the review is Monacado's, so it is
+            shown, never controlled. */}
         {home.readiness !== null ? (
           <section className="account-section" aria-labelledby="account-readiness-heading">
             <h2 id="account-readiness-heading">{READINESS_HEADING}</h2>
@@ -221,16 +218,7 @@ export default async function AccountPage() {
               verified={home.readiness.supportContactVerified}
               canRequest={home.readiness.canRequestVerification}
             />
-            <h3>4. Payment setup</h3>
-            <p className="auth-hint">
-              {home.readiness.paymentReadiness === null
-                ? PAYMENT_READINESS_UNKNOWN
-                : PAYMENT_READINESS_LABELS[home.readiness.paymentReadiness]}
-            </p>
-            {home.readiness.paymentReadiness !== "ENABLED" ? (
-              <p className="auth-hint">{PAYMENT_READINESS_NOTE}</p>
-            ) : null}
-            <h3>5. Review</h3>
+            <h3>4. Review</h3>
             {home.readiness.latestActivation !== null ? (
               <p className="auth-hint">
                 {home.readiness.latestActivation.decision === null
