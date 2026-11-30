@@ -3,6 +3,10 @@
     {
       "path": "/api/internal/operations/email-dispatcher/scheduled",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/internal/operations/security-events/purge",
+      "schedule": "17 4 * * *"
     }
   ]
 }

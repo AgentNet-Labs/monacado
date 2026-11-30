@@ -19,21 +19,30 @@
 import { after } from "next/server";
 import { handleSignUpRequest } from "../../../../src/server/account/sign-up-route-handler";
 import { observeTrustedNetwork } from "../../../../src/server/security/trusted-network";
+import { securityEventSink } from "../../../../src/server/security/security-event-service";
+import { classifyAuthResult, submittedEmailOf } from "../../../../src/server/security/auth-security-events";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export async function POST(request: Request): Promise<Response> {
+  const rawBody = await request.text();
+  const network = observeTrustedNetwork(request.headers);
   const result = await handleSignUpRequest(
     {
       contentType: request.headers.get("content-type"),
       originHeader: request.headers.get("origin"),
-      rawBody: await request.text(),
+      rawBody,
       /* SEC-1: trusted only on Vercel and only when configured; see the module. */
-      network: observeTrustedNetwork(request.headers),
+      network,
     },
     /* SEC-1: verification mail runs after the response, on every branch. */
     { defer: (task) => after(task) },
+  );
+
+  /* SEC-1: durable, pseudonymous evidence, written after the response. */
+  securityEventSink(network, (task) => after(task))(
+    classifyAuthResult("SIGN_UP", result, { subjectEmail: submittedEmailOf(rawBody) }),
   );
 
   return new Response(JSON.stringify(result.body), {
