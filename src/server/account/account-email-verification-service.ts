@@ -258,10 +258,15 @@ export async function consumeAccountEmailChallenge(
       throw new AccountVerificationRefusedError("INVALID_OR_EXPIRED");
     }
 
-    await tx.accountEmailVerificationChallenge.update({
-      where: { id: row.id },
+    /* SEC-1: conditional on still being PENDING. Two concurrent confirmations
+       of one link can both pass the read above; only one may move it out of
+       PENDING, and the other is refused as already used — the same guarantee
+       password-reset completion gives. */
+    const consumed = await tx.accountEmailVerificationChallenge.updateMany({
+      where: { id: row.id, state: "PENDING" },
       data: { state: "CONSUMED", consumedAt: at },
     });
+    if (consumed.count !== 1) throw new AccountVerificationRefusedError("ALREADY_CONSUMED");
 
     await tx.account.update({
       where: { id: account.id },
