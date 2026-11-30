@@ -169,8 +169,9 @@ Responsible party: Monacado (seller of record) and Buyer.
 | F7 | Retention and deletion obligations | §32 | LEGAL | — | — | Privacy review |
 | F8 | Applicable information reporting (forms and thresholds) | §32 | EXTERNAL | T3a | Filing evidence | Tax adviser |
 | F9 | Supersede the "never persist legal name, address, tax ID, bank data" rule of `PAYMENT_PROVIDER_ONBOARDING_AND_ACTIVATION.md` §5 for payee records, with replacement controls | §31.7 | APPROVED (supersession) | T3a | — | F6, F7 |
-| F10 | Network-origin and risk evidence: what is collected, why, who may access it, how long it is kept; disclosure of any secondary probe; no undisclosed fingerprinting | §8.2–§8.4 | APPROVED (rule) / LEGAL / OPEN (periods) | Market / risk phase | Access audit; retention jobs | D21; privacy review |
+| F10 | Network-origin and risk evidence: what is collected, why, who may access it, how long it is kept; disclosure of any secondary probe; no undisclosed fingerprinting | §8.2–§8.4 | APPROVED (rule) / LEGAL / OPEN (risk-evidence periods; auth security events: see F12) | Market / risk phase | Access audit; retention jobs | D21; privacy review |
 | F11 | Market eligibility evidence for participants (residence, business location) | §8.1, §8.2 | APPROVED (rule) / EXTERNAL (verification) | Market / risk phase, 1.46B (decision of record) | Participant eligibility record | D10 |
+| F12 | Authentication security evidence (interim, SEC-1-D21, 2026-11-30): keyed network pseudonym under a dedicated secret, no raw IP stored; source, country, anonymizer flags, confidence, policy version; 90-day automatic audited purge; operator-only audited read-only access; ephemeral counters TTL ≤ 1 h; treated as potentially personal data; privacy disclosure before activation | Appendix (SEC-1 interim D21), §8.4 | APPROVED (interim) / LEGAL (privacy notice) | SEC-1 | `SecurityEvent`, `SecurityEventAudit` (PURGE / READ) | D21; privacy review before activation |
 
 ## G. Banking, Processor, and Regulatory Review Materials
 
@@ -197,8 +198,9 @@ documents, not an assertion.
 Every G1 decision maps to at least one requirement: pricing (A2–A4, B3–B4a, C2),
 title (A5–A6, C4), risk (A11–A13, B8, C8), care (C6, D-10), shipping (A9,
 D-1–D-9), tax (A15, F2, F8, G6), payables and settlement (A14, B5, E1–E12),
-identity and privacy (F1–F11), external review (G1–G10). G1-C and G1-M:
+identity and privacy (F1–F12), external review (G1–G10). G1-C and G1-M:
 cart and checkout (A19–A20, B11, C11–C14, D-11–D-12), market eligibility
 (A21, B12, C15, F11), network risk and privacy (C16, F10). G1-S: shipping
 profiles, pricing groups and planned shipments, compensation, estimates, and
-shipping refunds (A9, C17, D-2–D-4, D-12–D-15).
+shipping refunds (A9, C17, D-2–D-4, D-12–D-15). SEC-1 interim D21:
+authentication security evidence (F12).

@@ -2238,7 +2238,7 @@ interim rule is the pre-G1 rule or the absence of any authority to act:
 | D18 | A percentage commission applies to which basis amount stated by the Offer version — the Seller-defined price `P`, or a reference wholesale amount computed when the Offer version is authored? (Either way the amount is fixed by the Offer version, §18) | No percentage commission is computed; fixed commissions only. Recommended ruling: the reference wholesale amount computed at Offer-version authoring, recorded on the version (closest to the pre-G1-M "percentage of `W`" text) |
 | D19 | US territories, possessions, and military addresses (APO / FPO / DPO): which are authorized, for which participant types and destinations? | None authorized (§8.1) |
 | D20 | Risk Policy content per action: which signals, thresholds, and evidence (including when a secondary probe is required) lead to `ALLOW` / `VERIFY` / `REVIEW` / `DENY`, and what `VERIFY` and `REVIEW` workflows are | No network-risk policy exists; LIVE commerce is not authorized until defined (§32) |
-| D21 | Retention periods, access roles, and privacy disclosures for network and risk evidence; IP-intelligence vendor selection | Not collected beyond present behavior; no vendor selected |
+| D21 | Retention periods, access roles, and privacy disclosures for network and risk evidence; IP-intelligence vendor selection | **Interim ruling SEC-1-D21 (2026-11-30)** for authentication security events only: keyed pseudonym, no raw IP, 90-day automatic audited purge, operator-only audited read-only access, disclosures before activation (see the SEC-1 interim ruling below). Still open: risk-decision evidence (§8.4), its retention and roles, and IP-intelligence vendor selection; no vendor selected |
 | D22 | How a Seller-defined shipping charge applies across multiple units and lines in one shipment (per unit, per line, per shipment group) | **Resolved by G1-S (2026-11-06):** Sellers define rules in a versioned shipping profile; Monacado builds shipping pricing groups and planned shipments automatically, applies each Seller's fee policy once per pricing group, and links both per unit (§20.10–§20.12; corrected 2026-11-09) |
 | D23 | Monacado's Buyer-facing shipping adjustment authority: who may raise, lower, waive, or subsidize a pricing group's shipping charge, within what limits, at what scope (bundle, Seller, campaign), and with what evidence | No adjustment; the Buyer-facing charge equals the Seller-defined charge (§20.13) |
 | D24 | When units in one shipping pricing group froze different versions of the same Seller shipping profile, which version governs the group? | **Resolved (2026-11-11):** none governs another lot's units; each lot keeps its own version; compatible versions may share a group, incompatible versions form distinct groups or the quote is refused (§20.12). The earliest-lot interim is superseded |
@@ -2339,3 +2339,21 @@ per-unit or per-line shipping components may be refunded by rule before D26.
 | G1-S20 | D24 resolved: each lot keeps its own shipping-policy version; compatible versions may share a group; incompatible versions form distinct groups or a deterministic refusal; never the earliest version indiscriminately | §20.12 |
 | G1-S21 | Pricing group, planned shipment, and actual package / label are separate identities; D26 stays open with evidence preserved and no allocation rule implemented | §20.12, §20.13 |
 
+SEC-1 interim D21 ruling (owner ruling, 2026-11-30 — authentication security
+evidence, after the Nov 24–30 2026 registration and reset abuse). **Interim and
+scoped:** it governs pseudonymous network evidence recorded for authentication
+security events (sign-up, sign-in, password reset, email verification) and the
+ephemeral counters that rate-limit them. It does not decide the §8.4
+risk-decision evidence, its retention or roles, or vendor selection, which
+remain D21. Implementation record: `docs/SEC1_AUTH_ABUSE_CONTAINMENT_AND_HARDENING.md`.
+
+| Ruling | Subject | Section |
+| --- | --- | --- |
+| SEC-1-D21a | Network pseudonyms are HMAC-SHA256 under a dedicated secret, separate from every email-throttling credential | §8.4 |
+| SEC-1-D21b | No raw IP address is stored in any durable security event record | §8.4 |
+| SEC-1-D21c | Each event stores the trusted network source, country, proxy / VPN / Tor flags, classification confidence where available, and the policy version; and preserves action, outcome, reason, timestamp, and a pseudonymous account reference | §8.4 |
+| SEC-1-D21d | Security events are purged automatically and auditably after 90 days | §8.4 |
+| SEC-1-D21e | Access is operator-only, audited, and read-only | §8.4 |
+| SEC-1-D21f | Privacy disclosures are updated before Production activation | §8.4 |
+| SEC-1-D21g | Redis network counters remain ephemeral, with TTL ≤ 1 hour | §8.4 |
+| SEC-1-D21h | Pseudonymous network evidence is treated as potentially personal data, not anonymous information | §8.4 |
