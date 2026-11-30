@@ -15,6 +15,8 @@
  * this to an arbitrary endpoint: a caller must construct an explicit
  * `AuthThrottlePolicy` in source, and exactly three exist — `sign-in-abuse-protection.ts`,
  * `sign-up-abuse-protection.ts`, and (Phase 1.28) `password-reset-abuse-protection.ts`.
+ * SEC-1 adds network and aggregate policies over `admitThrottleKey`, each also an
+ * explicit source constant in `src/server/security/auth-admission.ts`.
  * Each was a code change somebody reviewed, which is the property Phase 1.23 was
  * protecting.
  *
@@ -134,6 +136,45 @@ export function authThrottleKey(
 }
 
 /**
+ * Charge one attempt against an already-derived key, atomically (SEC-1).
+ *
+ * The same fixed-window `ADMIT_SCRIPT` every email policy uses, exposed so the
+ * network and aggregate admission policies (`src/server/security/auth-admission.ts`)
+ * share the one reviewed counter rather than growing a second. The caller owns
+ * key derivation — and with it the guarantee that no raw identifier (an email
+ * address, an IP) ever becomes a Redis key.
+ *
+ * Errors are wrapped, never swallowed: a backend that cannot answer is an
+ * outage, and every caller fails closed on it.
+ */
+export async function admitThrottleKey(
+  backend: AuthThrottleBackend,
+  key: string,
+  limit: number,
+  windowSeconds: number,
+  wrapError: (cause: unknown) => Error,
+): Promise<AuthThrottleDecision> {
+  let raw: unknown;
+  try {
+    raw = await backend.eval(ADMIT_SCRIPT, [key], [windowSeconds]);
+  } catch (error) {
+    throw wrapError(error);
+  }
+
+  /* A reply that is not [count, ttl] means the backend is not behaving as
+     this module requires, which is an outage rather than a permission. */
+  if (!Array.isArray(raw) || raw.length < 2) throw wrapError(undefined);
+  const count = Number(raw[0]);
+  const ttl = Number(raw[1]);
+  if (!Number.isFinite(count)) throw wrapError(undefined);
+
+  if (count <= limit) return { throttled: false };
+  return Number.isFinite(ttl) && ttl > 0
+    ? { throttled: true, retryAfterSeconds: Math.ceil(ttl) }
+    : { throttled: true };
+}
+
+/**
  * Build a throttle over a backend and a policy.
  *
  * Errors are deliberately NOT caught here. Each caller wraps this in its own
@@ -148,25 +189,13 @@ export function redisAuthThrottle(
 ): AuthThrottle {
   return {
     async admitAttempt(identifier: string): Promise<AuthThrottleDecision> {
-      const key = authThrottleKey(policy, identifier, keySecret);
-      let raw: unknown;
-      try {
-        raw = await backend.eval(ADMIT_SCRIPT, [key], [policy.windowSeconds]);
-      } catch (error) {
-        throw wrapError(error);
-      }
-
-      /* A reply that is not [count, ttl] means the backend is not behaving as
-         this module requires, which is an outage rather than a permission. */
-      if (!Array.isArray(raw) || raw.length < 2) throw wrapError(undefined);
-      const count = Number(raw[0]);
-      const ttl = Number(raw[1]);
-      if (!Number.isFinite(count)) throw wrapError(undefined);
-
-      if (count <= policy.limit) return { throttled: false };
-      return Number.isFinite(ttl) && ttl > 0
-        ? { throttled: true, retryAfterSeconds: Math.ceil(ttl) }
-        : { throttled: true };
+      return admitThrottleKey(
+        backend,
+        authThrottleKey(policy, identifier, keySecret),
+        policy.limit,
+        policy.windowSeconds,
+        wrapError,
+      );
     },
 
     async clear(identifier: string): Promise<void> {
