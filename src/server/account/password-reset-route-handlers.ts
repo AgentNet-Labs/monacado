@@ -48,6 +48,42 @@ import {
   defaultPasswordResetThrottle,
   type PasswordResetThrottle,
 } from "./password-reset-abuse-protection";
+import {
+  assertAuthChallengeDisabled,
+  defaultAuthAdmission,
+  readContainmentMode,
+  type AuthAdmission,
+} from "../security/auth-admission";
+import {
+  unavailableNetwork,
+  type Env,
+  type TrustedNetworkObservation,
+} from "../security/trusted-network";
+
+/**
+ * SEC-1 interim rule (approved 2026-11-30): no password-reset email for an
+ * account that is UNVERIFIED and was created less than this long ago.
+ *
+ * In the incident every reset request targeted an account the same script had
+ * registered 3–30 seconds earlier, at an address it did not control — so each
+ * recipient got a reset email for an account they never made. A person who
+ * genuinely registered moments ago has just chosen their password and has a
+ * verification email in flight; after 24 hours recovery is available as before,
+ * verified or not.
+ *
+ * Applied inside the deferred work, after the uniform 200 is decided, so it is
+ * invisible to the caller exactly as "unknown address" is.
+ */
+export const NEW_UNVERIFIED_ACCOUNT_RESET_HOLD_SECONDS = 24 * 60 * 60;
+
+export function resetEmailWithheldForNewUnverifiedAccount(
+  account: { emailVerifiedAt: Date | null; createdAt: Date },
+  now: string,
+): boolean {
+  if (account.emailVerifiedAt !== null) return false;
+  const ageMs = new Date(now).getTime() - account.createdAt.getTime();
+  return ageMs < NEW_UNVERIFIED_ACCOUNT_RESET_HOLD_SECONDS * 1000;
+}
 
 type Db = ReturnType<typeof getPrisma>;
 
@@ -85,6 +121,8 @@ export interface PasswordResetRouteRequest {
   contentType: string | null;
   originHeader: string | null;
   rawBody: string;
+  /** SEC-1 trusted network observation (request route only). */
+  network?: TrustedNetworkObservation;
 }
 
 export const PasswordResetRequestBody = z.strictObject({
@@ -144,6 +182,10 @@ export interface PasswordResetRequestDeps {
    * `after`; when absent (tests, scripts) the work is awaited before answering.
    */
   defer?: (task: () => Promise<void>) => void;
+  /** SEC-1 network and aggregate admission. Production: `defaultAuthAdmission`. */
+  admission?: AuthAdmission;
+  /** SEC-1 containment and challenge configuration. Defaults to `process.env`. */
+  env?: Env;
 }
 
 export async function handlePasswordResetRequest(
@@ -157,6 +199,31 @@ export async function handlePasswordResetRequest(
   const parsed = PasswordResetRequestBody.safeParse(read.value);
   if (!parsed.success) return refuse(400, codes.invalidRequest);
   const submitted = parsed.data.email;
+  const env = deps.env ?? process.env;
+
+  /* SEC-1 containment: the same 503 for every address. */
+  if (readContainmentMode("PASSWORD_RESET_REQUEST", env) === "CLOSED") {
+    return refuse(503, codes.unavailable);
+  }
+
+  /* SEC-1 network and aggregate admission, before the per-address budget and
+     before anything about the address is looked up. Fail closed. */
+  try {
+    assertAuthChallengeDisabled(env);
+    const admitted = await (deps.admission ?? defaultAuthAdmission(env)).admit(
+      "PASSWORD_RESET_REQUEST",
+      request.network ?? unavailableNetwork("SOURCE_NOT_CONFIGURED"),
+    );
+    if (!admitted.admitted) {
+      const result = refuse(429, codes.tooManyAttempts);
+      if (admitted.retryAfterSeconds !== undefined) {
+        result.headers["retry-after"] = String(admitted.retryAfterSeconds);
+      }
+      return result;
+    }
+  } catch {
+    return refuse(503, codes.unavailable);
+  }
 
   let decision;
   try {
@@ -180,11 +247,13 @@ export async function handlePasswordResetRequest(
     try {
       const account = await (db ?? getPrisma()).account.findUnique({
         where: { normalizedEmail: normalizeEmail(submitted) },
-        select: { id: true, status: true },
+        select: { id: true, status: true, emailVerifiedAt: true, createdAt: true },
       });
       /* Unknown and disabled addresses get nothing. Unverified accounts are
          eligible: recovering a password does not verify the address. */
       if (account === null || account.status !== "ACTIVE") return;
+      /* SEC-1 interim rule: a new, unverified account gets no reset email. */
+      if (resetEmailWithheldForNewUnverifiedAccount(account, now)) return;
       await requestAccountPasswordReset({ accountId: account.id, now }, deps.mailPort, {
         ...(db !== undefined ? { db } : {}),
         ...(deps.resetOrigin !== undefined ? { origin: deps.resetOrigin } : {}),

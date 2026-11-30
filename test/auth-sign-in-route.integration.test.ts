@@ -39,6 +39,7 @@ import {
   handleSignInRequest,
 } from "../src/server/account/sign-in-route-handler";
 import { createFakeSignInThrottle } from "./support/sign-in-throttle-fake";
+import { ALLOW_ALL_AUTH_ADMISSION } from "./support/auth-admission-fake";
 
 const RUN = process.env.RUN_DB_TESTS === "1";
 const db = RUN ? getPrisma() : (undefined as unknown as ReturnType<typeof getPrisma>);
@@ -119,7 +120,7 @@ const submit = (
       originHeader: overrides.origin === undefined ? ORIGIN : overrides.origin,
       rawBody: typeof body === "string" ? body : JSON.stringify(body),
     },
-    { db, appOrigin: ORIGIN, now: () => NOW, throttle },
+    { db, appOrigin: ORIGIN, now: () => NOW, throttle, admission: ALLOW_ALL_AUTH_ADMISSION },
   );
 
 /** The token as a browser would send it back. */

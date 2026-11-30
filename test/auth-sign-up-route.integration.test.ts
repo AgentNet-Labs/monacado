@@ -34,6 +34,7 @@ import { resolvePageSession } from "../src/server/account/page-session";
 import { createCapturingMailAdapter } from "../src/server/notifications/mail-port";
 import { createFakeSignInThrottle } from "./support/sign-in-throttle-fake";
 import { createFakeSignUpThrottle } from "./support/sign-up-throttle-fake";
+import { ALLOW_ALL_AUTH_ADMISSION } from "./support/auth-admission-fake";
 
 const RUN = process.env.RUN_DB_TESTS === "1";
 const db = RUN ? getPrisma() : (undefined as unknown as ReturnType<typeof getPrisma>);
@@ -83,7 +84,7 @@ const signUp = (body: unknown, origin: string | null = ORIGIN) =>
       db,
       appOrigin: ORIGIN,
       now: () => NOW,
-      throttle: signUpThrottle,
+      throttle: signUpThrottle, admission: ALLOW_ALL_AUTH_ADMISSION,
       mailPort,
       verificationOrigin: ORIGIN,
     },
@@ -96,7 +97,7 @@ const signIn = (email: string, password: string) =>
       originHeader: ORIGIN,
       rawBody: JSON.stringify({ email, password }),
     },
-    { db, appOrigin: ORIGIN, now: () => NOW, throttle },
+    { db, appOrigin: ORIGIN, now: () => NOW, throttle, admission: ALLOW_ALL_AUTH_ADMISSION },
   );
 
 const describeDb = RUN ? describe : describe.skip;

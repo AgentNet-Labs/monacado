@@ -16,17 +16,25 @@
  * there is no attempt budget here are all argued in `sign-up-route-handler.ts`.
  */
 
+import { after } from "next/server";
 import { handleSignUpRequest } from "../../../../src/server/account/sign-up-route-handler";
+import { observeTrustedNetwork } from "../../../../src/server/security/trusted-network";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export async function POST(request: Request): Promise<Response> {
-  const result = await handleSignUpRequest({
-    contentType: request.headers.get("content-type"),
-    originHeader: request.headers.get("origin"),
-    rawBody: await request.text(),
-  });
+  const result = await handleSignUpRequest(
+    {
+      contentType: request.headers.get("content-type"),
+      originHeader: request.headers.get("origin"),
+      rawBody: await request.text(),
+      /* SEC-1: trusted only on Vercel and only when configured; see the module. */
+      network: observeTrustedNetwork(request.headers),
+    },
+    /* SEC-1: verification mail runs after the response, on every branch. */
+    { defer: (task) => after(task) },
+  );
 
   return new Response(JSON.stringify(result.body), {
     status: result.status,

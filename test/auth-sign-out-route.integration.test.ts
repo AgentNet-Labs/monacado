@@ -40,6 +40,7 @@ import {
   handleSignOutRequest,
 } from "../src/server/account/sign-out-route-handler";
 import { createFakeSignInThrottle } from "./support/sign-in-throttle-fake";
+import { ALLOW_ALL_AUTH_ADMISSION } from "./support/auth-admission-fake";
 
 const RUN = process.env.RUN_DB_TESTS === "1";
 const db = RUN ? getPrisma() : (undefined as unknown as ReturnType<typeof getPrisma>);
@@ -112,7 +113,7 @@ async function signIn(email: string): Promise<{ cookieHeader: string }> {
       originHeader: ORIGIN,
       rawBody: JSON.stringify({ email, password: PASSWORD }),
     },
-    { db, appOrigin: ORIGIN, now: () => NOW, throttle },
+    { db, appOrigin: ORIGIN, now: () => NOW, throttle, admission: ALLOW_ALL_AUTH_ADMISSION },
   );
   expect(result.status).toBe(200);
   return { cookieHeader: result.headers["set-cookie"]!.split(";")[0]! };

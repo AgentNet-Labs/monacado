@@ -20,6 +20,7 @@
  */
 
 import { handleSignInRequest } from "../../../../src/server/account/sign-in-route-handler";
+import { observeTrustedNetwork } from "../../../../src/server/security/trusted-network";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -29,6 +30,7 @@ export async function POST(request: Request): Promise<Response> {
     contentType: request.headers.get("content-type"),
     originHeader: request.headers.get("origin"),
     rawBody: await request.text(),
+    network: observeTrustedNetwork(request.headers),
   });
 
   return new Response(JSON.stringify(result.body), {
