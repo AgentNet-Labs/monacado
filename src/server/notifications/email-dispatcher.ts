@@ -60,7 +60,12 @@ import {
   resolveEmailDelivery,
   type OutboundEmailDeps,
 } from "./outbound-email-service";
-import { emailAddressDigest, isAddressSuppressedIn } from "./email-suppression-service";
+import {
+  emailAddressDigest,
+  isAddressSuppressedIn,
+  suppressRejectedDestinationIn,
+} from "./email-suppression-service";
+import { cryptoOutboundEmailIdProvider } from "./outbound-email-ids";
 import {
   resolveOutboundMessage,
   type MessageResolverDeps,
@@ -188,6 +193,24 @@ export async function dispatchClaimedEmailDelivery(
     failureCode: result.failureCode,
     destinationDigest,
   });
+
+  /* SEC-1: a permanent recipient refusal suppresses the address, so the next
+     message aimed at it (a repeat sign-up, a reset) is refused before any send.
+     After the claim is resolved, and best-effort: failing to record the
+     suppression must not unsettle a delivery whose outcome is already durable —
+     the worst case is one more refused attempt later. */
+  if (result.failureCode === "DESTINATION_REJECTED") {
+    try {
+      await suppressRejectedDestinationIn(db, {
+        addressDigest: destinationDigest,
+        deliveryId: claim.delivery.deliveryId,
+        at,
+        suppressionId: (deps.ids ?? cryptoOutboundEmailIdProvider).nextSuppressionId(),
+      });
+    } catch {
+      /* See above. */
+    }
+  }
   return settled.status === "RETRY_PENDING" ? "RETRY_SCHEDULED" : "PERMANENTLY_FAILED";
 }
 

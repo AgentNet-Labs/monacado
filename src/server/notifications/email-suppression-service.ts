@@ -231,3 +231,39 @@ export async function liftEmailSuppressionIn(
     data: { liftedAt: new Date(input.at) },
   });
 }
+
+/**
+ * Record a permanent recipient rejection as a suppression (SEC-1).
+ *
+ * Create-only: an address already actively suppressed keeps its ORIGINAL reason
+ * and evidence (a hard bounce or a complaint is stronger evidence than a refusal,
+ * and overwriting it would destroy that). A previously LIFTED suppression is
+ * re-applied, because the address has just failed again.
+ *
+ * `evidenceEventId` carries the delivery id (mon:oeml:…) whose attempt was
+ * refused, so an operator can trace why. No address is stored — only the digest.
+ *
+ * Correction: a false suppression is lifted by `liftEmailSuppressionIn` (proving
+ * control of the address through participant contact verification does this
+ * already) or by the operator `email:suppression` command (dry run by default,
+ * typed confirmation to execute). The row is never deleted; `liftedAt` is set and
+ * the original reason stays as the evidence of why it was ever suppressed.
+ */
+export async function suppressRejectedDestinationIn(
+  tx: Tx,
+  input: { addressDigest: string; deliveryId: string; at: string; suppressionId: string },
+): Promise<"CREATED" | "REAPPLIED" | "ALREADY_SUPPRESSED"> {
+  const existing = await tx.emailSuppression.findUnique({
+    where: { addressDigest: input.addressDigest },
+    select: { liftedAt: true },
+  });
+  if (existing !== null && existing.liftedAt === null) return "ALREADY_SUPPRESSED";
+  await suppressEmailDigestIn(tx, {
+    addressDigest: input.addressDigest,
+    reason: "DESTINATION_REJECTED",
+    evidenceEventId: input.deliveryId,
+    at: input.at,
+    suppressionId: input.suppressionId,
+  });
+  return existing === null ? "CREATED" : "REAPPLIED";
+}

@@ -402,6 +402,38 @@ describeIf("1.5 — durable delivery lifecycle", () => {
     expect(port.calls).toBe(1);
   });
 
+  it("SEC-1: a permanent recipient rejection suppresses the address for the next message", async () => {
+    const seller = await seedSeller();
+    const first = await enqueueVerification(seller);
+    const port = refusingPort("DESTINATION_REJECTED");
+    await runEmailDispatchCycle({ now: NOW }, port, ddeps());
+
+    const suppression = await db.emailSuppression.findUniqueOrThrow({
+      where: { addressDigest: digestOf(seller.email) },
+    });
+    expect(suppression.reason).toBe("DESTINATION_REJECTED");
+    expect(suppression.evidenceEventId).toBe(first);
+    expect(suppression.liftedAt).toBeNull();
+    expect(JSON.stringify(suppression)).not.toContain(seller.email);
+
+    /* A new message to the same address is refused before any send. */
+    const second = await enqueueVerification(seller);
+    await runEmailDispatchCycle({ now: after(60) }, port, ddeps());
+    expect(port.calls).toBe(1);
+    const refused = await getEmailDelivery(second, { db });
+    expect(refused?.status).toBe("PERMANENTLY_FAILED");
+    expect(refused?.lastFailureCode).toBe("DESTINATION_SUPPRESSED");
+  });
+
+  it("SEC-1: a transient refusal or a configuration fault never suppresses", async () => {
+    for (const code of ["PROVIDER_UNAVAILABLE", "CHANNEL_NOT_CONFIGURED"] as const) {
+      const seller = await seedSeller();
+      await enqueueVerification(seller);
+      await runEmailDispatchCycle({ now: NOW }, refusingPort(code), ddeps());
+      expect(await db.emailSuppression.count({ where: { addressDigest: digestOf(seller.email) } })).toBe(0);
+    }
+  });
+
   it("two workers never claim the same row", async () => {
     const seller = await seedSeller();
     await enqueueVerification(seller);
