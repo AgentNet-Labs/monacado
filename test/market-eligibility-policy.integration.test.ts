@@ -74,6 +74,31 @@ describeDb("Market Eligibility Policy — governed versions (MySQL)", () => {
     expect(await db.marketEligibilityPolicyVersionRow.count()).toBe(0);
   });
 
+  it("refuses activation by an ungoverned account without retiring the standing version", async () => {
+    const op = await seedAccount(true);
+    const outsider = await seedAccount(false);
+    await recordMarketEligibilityPolicyVersion({ policyVersion: "1.0.0", content: US, basis: "a", recordedByAccountId: op, recordedAt: NOW }, { db });
+    await recordMarketEligibilityPolicyVersion({ policyVersion: "1.1.0", content: { ...US, militaryAddressesAuthorized: true }, basis: "b", recordedByAccountId: op, recordedAt: NOW }, { db });
+    await activateMarketEligibilityPolicyVersion({ policyVersion: "1.0.0", activatedByAccountId: op, activatedAt: NOW }, { db });
+    expect(await code(activateMarketEligibilityPolicyVersion({ policyVersion: "1.1.0", activatedByAccountId: outsider, activatedAt: NOW }, { db }))).toBe("ACTOR_NOT_AUTHORIZED");
+    const rows = await db.marketEligibilityPolicyVersionRow.findMany({ orderBy: { policyVersion: "asc" } });
+    expect(rows.map((r) => [r.policyVersion, r.status, r.activatedByAccountId, r.retiredAt])).toEqual([
+      ["1.0.0", "ACTIVE", op, null],
+      ["1.1.0", "DRAFT", null, null],
+    ]);
+  });
+
+  it("records who retired the incumbent, at the successor's activation instant", async () => {
+    const op = await seedAccount(true);
+    const later = "2027-05-02T09:00:00.000Z";
+    await recordMarketEligibilityPolicyVersion({ policyVersion: "1.0.0", content: US, basis: "a", recordedByAccountId: op, recordedAt: NOW }, { db });
+    await recordMarketEligibilityPolicyVersion({ policyVersion: "2.0.0", content: { ...US, currencies: ["USD"] }, basis: "b", recordedByAccountId: op, recordedAt: NOW }, { db });
+    await activateMarketEligibilityPolicyVersion({ policyVersion: "1.0.0", activatedByAccountId: op, activatedAt: NOW }, { db });
+    await activateMarketEligibilityPolicyVersion({ policyVersion: "2.0.0", activatedByAccountId: op, activatedAt: later }, { db });
+    const old = await db.marketEligibilityPolicyVersionRow.findFirstOrThrow({ where: { policyVersion: "1.0.0" } });
+    expect([old.status, old.retiredByAccountId, old.retiredAt?.toISOString(), old.activatedAt?.toISOString()]).toEqual(["RETIRED", op, later, NOW]);
+  });
+
   it("records DRAFT, activates under a governed act, and then evaluates from the row", async () => {
     const op = await seedAccount(true);
     const draft = await recordMarketEligibilityPolicyVersion({ policyVersion: "1.0.0", content: US, basis: "Owner ruling SEC-1B-2", recordedByAccountId: op, recordedAt: NOW }, { db });
