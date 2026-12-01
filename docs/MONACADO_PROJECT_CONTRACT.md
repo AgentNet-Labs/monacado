@@ -2354,6 +2354,6 @@ remain D21. Implementation record: `docs/SEC1_AUTH_ABUSE_CONTAINMENT_AND_HARDENI
 | SEC-1-D21c | Each event stores the trusted network source, country, proxy / VPN / Tor flags, classification confidence where available, and the policy version; and preserves action, outcome, reason, timestamp, and a pseudonymous account reference | §8.4 |
 | SEC-1-D21d | Security events are purged automatically and auditably after 90 days | §8.4 |
 | SEC-1-D21e | Access is operator-only, audited, and read-only | §8.4 |
-| SEC-1-D21f | Privacy disclosures are updated before Production activation | §8.4 |
+| SEC-1-D21f | Privacy disclosures are updated before Production activation (implemented as the `/privacy/security` disclosure, linked from every authentication form; the full privacy notice remains a LEGAL item) | §8.4 |
 | SEC-1-D21g | Redis network counters remain ephemeral, with TTL ≤ 1 hour | §8.4 |
 | SEC-1-D21h | Pseudonymous network evidence is treated as potentially personal data, not anonymous information | §8.4 |
