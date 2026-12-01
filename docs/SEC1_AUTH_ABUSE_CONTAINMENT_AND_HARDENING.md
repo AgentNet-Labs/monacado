@@ -36,7 +36,8 @@ per-email budgets never engaged.
 | Inventory | `npm run auth:incident-inventory` — single read-only session, pseudonymised output. |
 | Disclosure | `/privacy/security`, plus a notice on every auth form (interim D21). |
 | Network security policy (SEC-1B) | Deny detected VPN / proxy / Tor; fail closed on missing evidence. Version `SEC-1B-NS.v1`. **OFF** until an evidence source is operational and tested (§4). No country logic. |
-| Email dispatch hold (SEC-1B) | `MONACADO_EMAIL_DISPATCH_MODE`: unset/`OPEN` sends; anything else holds every outbound email (scheduler and immediate send). Held deliveries stay durable and due (§13). |
+| Email dispatch hold (SEC-1B, fail closed per SEC-1C-6) | `MONACADO_EMAIL_DISPATCH_MODE`: email is sent **only** when it is exactly `OPEN`; unset or anything else holds every outbound email (scheduler and immediate send). Held deliveries stay durable and due (§13). |
+| Purge audit atomicity (SEC-1C) | Each retention-purge batch commits in one transaction with its own PURGE audit row; an audit failure rolls the batch back (§17). |
 | Local validation env | `dev/local-mysql/`: persistent MySQL 8.4 + Upstash-protocol Redis. |
 
 ## 3. Interim D21 implementation map
@@ -55,7 +56,10 @@ per-email budgets never engaged.
 
 ## 4. Network security policy, market eligibility, and D20 (SEC-1B rulings)
 
-Three separate authorities, never merged:
+Three separate authorities, never merged. **Precedence (owner ruling
+SEC-1C-2):** the network security policy and market eligibility are mandatory
+floors. A D20 per-action Risk Policy may add restrictions (VERIFY, REVIEW,
+DENY) but may never turn a floor's DENY into anything else.
 
 | Concern | Authority | Where | State |
 |---|---|---|---|
@@ -202,7 +206,7 @@ The proposal is governed, staged, and reversible:
 | `MONACADO_SIGN_UP_MODE`, `MONACADO_PASSWORD_RESET_REQUEST_MODE` | absent (= OPEN) | Optional containment |
 | `MONACADO_AUTH_CHALLENGE_MODE` | absent (= OFF) | Must stay unset or `OFF` |
 | `MONACADO_VERCEL_WAF_SOURCE_AVAILABLE`, `MONACADO_NETWORK_SECURITY_MODE` | absent | Leave unset until an evidence source is operational and tested (§4) |
-| `MONACADO_EMAIL_DISPATCH_MODE` | absent (= OPEN) | Optional kill switch for all outbound email (§13) |
+| `MONACADO_EMAIL_DISPATCH_MODE` | absent (= **HOLD** under this release) | **Deploying this release without it stops all outbound email**, including sign-up verification and receipts. Set exactly `OPEN` only when email should flow (§13). |
 
 **Order:**
 
@@ -336,17 +340,39 @@ displayed).**
 
 **Disposition: revoke, do not rotate.** No dependency exists, so rotation would
 only mint a new secret that nothing needs. Revocation removes the one standing
-way around Vercel Authentication. It also removes the only remaining path by
-which someone could reach sign-up or reset, and so generate unsolicited email,
-while protection is on (§13).
+way around Vercel Authentication, and the only remaining path by which someone
+could reach sign-up or reset, and so generate email, while protection is on.
 
-The owner performs this in Vercel (Project → Settings → Deployment Protection →
-Protection Bypass for Automation → Revoke). It was not changed here. Afterwards:
-- confirm the next scheduled dispatcher invocations still answer 200;
-- confirm anonymous requests still receive the 302.
+**External dependency verification (SEC-1C, read-only):**
 
-If a future automated preview or end-to-end test needs access, mint a fresh
-secret for it then, and record its holder.
+| Where a dependency could live | Finding |
+|---|---|
+| Repository, every branch | No reference |
+| GitHub Actions | No workflows, no workflow runs, no repository / environment secrets or variables (environments `Production` and a stale `staging` hold none) |
+| GitHub webhooks | None |
+| GitHub deployments | Created only by `vercel[bot]` |
+| Vercel integrations, log drains, team webhooks, deployment checks | None |
+| Vercel Cron (dispatcher, purge) | Uses `CRON_SECRET`, passes protection natively |
+| Traffic through protection | Since 23:54:22 UTC on Nov 30, Production function logs show **only** scheduled dispatcher calls. Auth routes and pages, which had traffic before, have none after. Anything presenting the bypass would reach the application and appear there. |
+| Stripe / Postmark webhook endpoints | Neither webhook route has any logged traffic. A provider endpoint URL could embed the secret as `?x-vercel-protection-bypass=…`; that is only checkable in the Stripe and Postmark dashboards (owner pre-check below). |
+| External monitors or third-party tools | Not discoverable from here; the empty post-protection logs show none is reaching the app |
+
+**Controlled revocation runbook (owner executes; not performed):**
+1. *Pre-check.* In the Stripe and Postmark dashboards, confirm no webhook
+   endpoint URL contains `x-vercel-protection-bypass`. Confirm no monitor or
+   tool you operate uses it.
+2. *Baseline.* Note the latest dispatcher cron status (200) and that an
+   anonymous request to the production URL returns 302 to Vercel SSO.
+3. *Revoke.* Vercel → Project → Settings → Deployment Protection → Protection
+   Bypass for Automation → Revoke. Do not generate a replacement.
+4. *Post-check within 15 minutes.* The next scheduled dispatcher invocations
+   answer 200 (`held: true` once this release is deployed). Anonymous requests
+   still answer 302. The project's `protectionBypass` is empty.
+5. *Rollback.* If something legitimate breaks, generate a new secret for that
+   consumer only, and record its holder and purpose.
+
+Effects: nothing in the repository reads it; deployments made after revocation
+no longer receive `VERCEL_AUTOMATION_BYPASS_SECRET`.
 
 ## 12. Reconciliation plan
 
@@ -370,14 +396,12 @@ secret for it then, and record its holder.
 - The scheduled dispatcher therefore has nothing to send. It drains retries
   only; it never creates mail.
 
-**The incident ran until protection.** Since 2026-11-30 00:00 UTC, before
-protection was enabled:
-- 7 further accounts were created, about one every few hours, all unverified.
-- 14 further emails were delivered.
-
-The last account was created at 23:34:49 UTC, and protection was enabled at
-23:54:22 UTC. No account and no session has been created since. There are 45
-accounts in total.
+**The incident ran until protection.** The last incident account was created
+at 23:34:49 UTC on Nov 30, after the Phase 1 report (23:20 UTC), and protection
+was enabled at 23:54:22 UTC. Nothing has been created since. Authoritative
+totals are in §16. *Correction:* the SEC-1B report described Nov 30's 7
+accounts as additional to Phase 1; six of them were already in Phase 1's 42,
+and only one is new.
 
 **Producers are all request-driven:** sign-up and verification, reset request,
 policy verification, and Stripe-webhook order, refund, and dispute notices.
@@ -392,16 +416,19 @@ therefore also refused while protection is on, which is acceptable prelaunch.
 | A retry of an incident delivery | None is pending. All 8 rejections are terminal. With this release, a rejection also suppresses the address. |
 | Abuse resumes after launch | Admission, the reset hold, suppression, containment switches, and now the dispatch hold |
 
-**New safeguard.** `MONACADO_EMAIL_DISPATCH_MODE`:
-- When set to anything but `OPEN`, the scheduled cycle and the immediate
-  enqueue-then-send path claim nothing and send nothing.
+**New safeguard.** `MONACADO_EMAIL_DISPATCH_MODE`, **fail closed** (owner
+ruling SEC-1C-6):
+- Unless it is set to exactly `OPEN`, the scheduled cycle and the immediate
+  enqueue-then-send path claim nothing and send nothing. Unset holds.
 - Deliveries stay PENDING and are sent when the hold is lifted.
 - The cron answers `held: true`.
 
 It is tested by unit tests (with a database that throws on any access) and by an
 integration test (a sign-up under HOLD leaves its email PENDING and unsent; it
-sends once the hold is lifted). It is not set in Production. Setting it there
-is an environment change for the owner.
+sends once the hold is lifted). It is not set in Production, so **this release
+holds all outbound email in Production until the owner sets it to `OPEN`**. That
+is the intended prelaunch state. Tests opt in to `OPEN` explicitly
+(`vitest.config.ts`); `.env.example` documents it.
 
 ## 14. IP-intelligence evidence source — comparison (no purchase)
 
@@ -432,14 +459,154 @@ priority.
 
 ## 15. Out of scope: participant-readiness integration failures
 
-Three integration tests on development `main` fail identically on unmodified
-`main`, with `InvalidPaymentAccountInputError` in the test helper
-`seedEnabledPaymentAccount`, after the 1.46A-R participant-readiness revision.
-They are not on the security branch and are not caused by SEC-1. They need
-their own remediation phase on `main`, which should do one of two things:
-- update the seeding helper to the revised payment-account rules; or
-- correct the rule if the tests are right.
+Three integration tests in `test/participant-readiness.integration.test.ts`
+fail identically on unmodified `main` (d830a41). They are not on the security
+branch and are not caused by SEC-1.
 
-That phase must land before `main` is next released. SEC-1 does not change
-them.
+**Root cause (reproduced on `main` in a temporary worktree, SEC-1C):** both
+defects are in the test helper `seedEnabledPaymentAccount`, not in product
+code.
+1. The 1.46A-R revision made `now` a required input of
+   `registerParticipantPaymentAccount`; the helper does not pass it, so input
+   validation throws `InvalidPaymentAccountInputError` (path `now`). This
+   causes two of the failures, and the first error in the third.
+2. The helper derives the provider reference from
+   `participantId.slice(-6)`. Test participant ids are zero-padded
+   (`mon:mpart:PRA5000…0`), so every participant gets `acct_PRA000000`, and a
+   second participant in the same test is refused with "That provider account
+   is already linked to a participant".
+
+**Remediation (for its own focused phase on `main`; not applied here):**
+```diff
+-  const providerAccountRef = `acct_${TAG}${participantId.slice(-6)}`;
+-  await registerParticipantPaymentAccount({ participantId, provider: "STRIPE", providerAccountRef }, { db, ids });
++  const providerAccountRef = `acct_${participantId.slice("mon:mpart:".length)}`;
++  await registerParticipantPaymentAccount({ participantId, provider: "STRIPE", providerAccountRef, now: NOW }, { db, ids });
+```
+With exactly this change, all 14 tests in the file pass against the local
+database. No product code changes. It must land before `main` is next
+released.
+
+## 16. Reconciled incident totals (read-only, aggregate-only, 2026-12-01)
+
+One verified read-only session; counts only, no address, name, or hash.
+Periods: **pre-incident** before 2026-11-24; **incident** 2026-11-24 to
+protection (2026-11-30 23:54:22 UTC); **after protection** since then.
+
+| | Pre-incident | Incident | After protection | Total |
+|---|---|---|---|---|
+| Accounts | 2 | 43 | **0** | 45 |
+| — verified (self-service link) | 2 | 2 | 0 | 4 |
+| — with sessions | 1 | 0 | 0 | 1 |
+| — with entitlements | 1 (3 active) | 0 | 0 | 1 |
+| Sessions created | 1 | 0 | 0 | 1 (never revoked) |
+| Entitlement acts | 3 | 0 | 0 | 3 |
+| Password-reset challenges | 0 | 43 (42 expired unused, 1 superseded) | 0 | 43 |
+| **Successful password resets** | 0 | **0** | 0 | 0 |
+
+**Pre-incident accounts (presumed legitimate):** the operator account (verified,
+3 active entitlements, no sessions) and one further verified account with the
+only session ever created (Nov 3).
+
+**Incident accounts:** 43, on every day from Nov 24 (3, 10, 8, 7, 3, 5, 7). All
+ACTIVE; 41 unverified; 2 verified via the emailed link 67 s and 17 s after
+creation on Nov 25, consistent with link scanners on the old GET-consumes
+behaviour that SEC-1 removes. Neither has a session, entitlement, or any
+marketplace record.
+
+**Outbound email:**
+
+| | Verification | Password reset | Total |
+|---|---|---|---|
+| Accepted by provider — pre-incident | 2 | 0 | 2 |
+| Accepted by provider — incident | 40 | 39 | 79 |
+| Rejected (`DESTINATION_REJECTED`) — incident | 4 | 4 | 8 (4 distinct destinations) |
+| Pending / retrying / in progress | 0 | 0 | **0** |
+| Suppressed | — | — | **0** (Production code predates suppression-on-rejection) |
+| **Total queued** | 46 | 43 | **89** |
+
+All 87 incident messages relate to incident-window accounts. The surplus
+verification message is the duplicate sign-up's resend; one reset challenge was
+superseded.
+
+**Reconciliation with Phase 1 (report at 23:20 UTC Nov 30):** Phase 1 counted
+42 incident accounts and 85 messages (77 accepted, 8 rejected). One further
+account at 23:34:49 UTC added 1 account and 2 accepted messages (verification
+and reset): 42 + 1 = 43 accounts; 85 + 2 = 87 incident messages; 77 + 2 = 79
+accepted; 8 rejected unchanged. Phase 1's 138 failed sign-ins came from request
+logs; there is no durable store of failed sign-ins in Production to recount.
+
+**Live links:** no reset link is usable. Two incident verification links are
+unexpired; Production cannot be reached anonymously, and they lapse on their
+own.
+
+**Suppression backfill (post-deploy, owner decision):** the 4 rejected
+destinations can be suppressed from the delivery records' destination digests
+with the operator suppression tooling once this release is deployed.
+
+## 17. Audit durability (SEC-1C)
+
+**Mandatory durable evidence** — must commit in the same transaction as the act,
+or the act must not happen:
+
+| Act | Evidence | Atomic with the act? |
+|---|---|---|
+| Successful password reset | `AccountPasswordResetChallenge` → CONSUMED with `consumedAt` and `accountId`; password change; every session revoked with the same `revokedAt` | **Yes** — one transaction, conditional on PENDING. Never deleted by any code path. |
+| Email verification | Challenge → CONSUMED; account `emailVerifiedAt` / `emailVerifiedVia` | **Yes** |
+| Privilege change (grant / revoke / first bootstrap) | `AccountEntitlementAct` (actor, basis, time) + entitlement state | **Yes** — `writeChange` writes both in one transaction. Nothing outside the governance service writes entitlements except the test fixture and the disposable-local `db-check` (both guarded). |
+| Policy governance (commercial, marketplace, risk, market eligibility) | Immutable version row; `recordedBy`, `activatedBy`/`activatedAt`, and the incumbent's `retiredAt` (and `retiredBy` where the model has it) | **Yes** — authority checked before the transaction; provenance written inside it |
+| Outbound email outcome | Delivery row status, failure code and class | **Yes** |
+| Security-event read | `SecurityEventAudit` READ | **Yes** — written before the read; a failed write aborts the read |
+| Security-event purge | `SecurityEventAudit` PURGE | **Was not; corrected.** Deletes committed before the single audit row, so a failure between them left deletions unaudited. Each batch now commits with its own audit row; an audit failure rolls the batch back (integration-tested). |
+
+**Best-effort operational telemetry** — may be lost without loss of
+accountability, and never gates an act: `SecurityEvent` rows (recorded after
+the response), Redis admission counters (ephemeral, ≤ 1 h), and function logs.
+
+**Noted, not corrected (outside SEC-1; for the relevant phase):**
+- `MarketplacePolicyVersionRow` has no `retiredByAccountId`. The retiring actor
+  equals the successor's `activatedByAccountId` at the same instant, so it is
+  recoverable, but not stated.
+- `activateMarketplacePolicyVersion` relies on its only caller (the bootstrap)
+  for the `marketplace-policy:govern` check, unlike the risk, commercial, and
+  market-eligibility services, which check inside the service.
+- Suppression after a rejection runs after the delivery outcome is durable. If
+  it fails, the rejection is still recorded and the suppression can be
+  re-derived from it.
+
+## 18. Local IP-intelligence database — operational requirements (no selection)
+
+Documented for MaxMind GeoIP Anonymous Plus ([fields](https://dev.maxmind.com/geoip/docs/databases/anonymous-plus/),
+[updating](https://dev.maxmind.com/geoip/updating-databases/)); the same
+questions apply to any local database.
+
+| Requirement | Fact | Implication for Monacado |
+|---|---|---|
+| Size | MMDB 348–471 MB unpacked (May–Aug 2026), varying by release | Too large to load per cold start from remote storage. Must be on local disk of the function or a dedicated lookup service. Memory budget must cover it if read fully into a buffer. |
+| Distribution | Authenticated download (account ID + licence key, Basic auth) or `geoipupdate`; redirects to MaxMind's storage; rate-limited (429) | The licence key is a new secret, held only by the refresh job, never by request-serving code |
+| Release cadence | No fixed schedule published; MaxMind recommends checking several times a day (HEAD checks do not count against limits) | A scheduled refresh (e.g. every 6 h) with HEAD-then-GET |
+| Coverage | VPN (a subset of providers, with provider name), public proxy, Tor exit, hosting, residential proxy; IPv4 and IPv6 | VPN ranges not registered to the provider may appear only as hosting. Residential proxy is included with this licence. |
+| Confidence | `anonymizer_confidence` 1–99; currently only 30, 50, 99 | The network security policy needs a stated threshold (e.g. deny at ≥ 50) recorded in its version |
+| Recency | `network_last_seen` per network | A stated maximum sighting age for treating a flag as current |
+| Provenance | MMDB metadata carries the build epoch | Record the database edition and build epoch as `classificationSource` on each security event (interim D21 c) |
+
+**Staleness behaviour (proposed, fail closed):** if the loaded database is older
+than a stated maximum (e.g. 72 h), or missing, or unreadable, classification is
+`ANONYMIZER_EVIDENCE_UNAVAILABLE`. Under ENFORCE that refuses. Staleness must be
+alerted on before it reaches the limit, because it would refuse every sign-in,
+including the operator's.
+
+**Deployment options on Vercel:**
+1. *Bundled into the deployment by a scheduled rebuild.* Simplest lookup (local
+   file); every refresh is a full Production deployment, about 0.5 GB larger,
+   and the licence key must be in the build environment.
+2. *A small dedicated lookup service* holding the file and answering
+   classification only, called from the auth routes. Refresh is independent of
+   deploys, but it adds a network hop and a dependency that fails closed.
+3. *Remote object storage fetched at cold start.* Not recommended at this size.
+
+**Open before any choice:** licence terms on update obligations and use, price,
+and whether the smaller Anonymous IP edition plus the Residential Proxy
+database are sufficient. A trial with sanctioned real traffic must precede
+enabling ENFORCE (§4).
 
