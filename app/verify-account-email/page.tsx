@@ -15,6 +15,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { accountVerificationPageModel } from "../../src/server/account/account-verification-route-handler";
 import { VerifyAccountEmailForm } from "./verify-account-email-form";
+import { SecurityProcessingNotice } from "../security-processing-notice";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -51,6 +52,7 @@ export default async function VerifyAccountEmailPage({
         ) : (
           <VerifyAccountEmailForm token={token} />
         )}
+        <SecurityProcessingNotice />
       </div>
     </main>
   );

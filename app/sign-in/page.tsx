@@ -28,6 +28,7 @@ import { redirect } from "next/navigation";
 import { resolvePageSession } from "../../src/server/account/page-session";
 import { SignInForm } from "./sign-in-form";
 import { SIGN_IN_DESTINATION } from "./sign-in-submission";
+import { SecurityProcessingNotice } from "../security-processing-notice";
 
 /* Matching every other page in `app/`: this one reads a cookie, so a cached
    render would be somebody else's session. */
@@ -54,6 +55,7 @@ export default async function SignInPage() {
         <p className="auth-alt">
           New to Monacado? <Link href="/sign-up">Create an account</Link>
         </p>
+        <SecurityProcessingNotice />
       </div>
     </main>
   );
