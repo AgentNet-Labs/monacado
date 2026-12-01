@@ -175,6 +175,9 @@ Responsible party: Monacado (seller of record) and Buyer.
 | F13 | Authentication network security control (SEC-1B-3): deny detected VPN / proxy / Tor; fail closed on missing evidence; separate from §8.1 market eligibility and D20; not enabled until its evidence source is operational and tested; a mandatory floor no D20 policy may override (SEC-1C-2) | Appendix (SEC-1B), §8.2 | APPROVED (rule) / OPEN (evidence source, D21 vendor) | SEC-1B | `network-security-policy.ts` (`SEC-1B-NS.v1`, OFF); refusal reason in `SecurityEvent` | D21 vendor selection |
 | F14 | Mandatory audit evidence (SEC-1C): password reset, entitlement changes, and policy governance acts commit only with their durable evidence; security-event purges audit each batch atomically; SecurityEvent and counters are best-effort telemetry | Appendix (SEC-1C), §8.4 | APPROVED | SEC-1C | Reset challenge CONSUMED; `AccountEntitlementAct`; policy version provenance; `SecurityEventAudit` PURGE per batch | — |
 | F15 | Outbound email dispatch fails closed: sent only when explicitly `OPEN` (SEC-1C-6) | Appendix (SEC-1C), §29 | APPROVED | SEC-1C | `MONACADO_EMAIL_DISPATCH_MODE` | — |
+| F16 | **Backlog (SEC-1D).** Marketplace Policy retirement states its own actor: `MarketplacePolicyVersionRow` gains `retiredByAccountId`, written in the activation transaction that retires the incumbent (as Commercial, Risk, and Market Eligibility versions already do). Today it is only inferable from the successor's `activatedByAccountId` | §28 | APPROVED (backlog) / OPEN | Policy governance phase | Additive column; activation sets it; test that retirement records actor and instant | — |
+| F17 | **Backlog (SEC-1D).** Marketplace Policy operations enforce `marketplace-policy:govern` inside the service (record and activate), checked before any read or write, instead of relying on the bootstrap caller | §28 | APPROVED (backlog) / OPEN | Policy governance phase | Service-level check; test that an ungoverned activation retires nothing | — |
+| F18 | **Backlog (SEC-1D, prelaunch security).** Bot challenge: evaluate and implement Cloudflare Turnstile with mandatory server-side validation on protected routes (sign-up, reset request, sign-in after repeated failures, any unauthenticated email-sending route); fail closed; vendor approval and privacy disclosure (D21) before activation; no production vendor dependency until the evaluation is accepted | §8.2, D21, SEC-1 | OPEN | Prelaunch security | SEC-1 doc §19 PSB-1; challenge seam accepts only `OFF` until then | D21 vendor approval |
 
 ## G. Banking, Processor, and Regulatory Review Materials
 
@@ -209,3 +212,5 @@ shipping refunds (A9, C17, D-2–D-4, D-12–D-15). SEC-1 interim D21:
 authentication security evidence (F12). SEC-1B: authentication network
 security control (F13); market eligibility rulings recorded against C15.
 SEC-1C: audit durability (F14) and fail-closed email dispatch (F15).
+SEC-1D backlog: Marketplace Policy retirement provenance (F16) and
+service-level authorization (F17); bot challenge (F18).
