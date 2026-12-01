@@ -1,0 +1,58 @@
+# Persistent LOCAL development MySQL for Monacado (not disposable).
+#
+#   docker compose -f dev/local-mysql/compose.yml up -d
+#
+# Emulates the Production constraints that local migration validation must
+# reproduce (CLAUDE.md): MySQL 8.4, sql_require_primary_key=ON, and a
+# `monacado_migrate` user holding exactly the Production migration grants
+# (no DROP). Data lives in the named volume `monacado-local-mysql-data`, which
+# survives container removal; `docker compose down -v` would destroy it — do not.
+# No host bind mounts, so the container restarts cleanly from any branch.
+#
+# First-time setup (idempotent):   sh dev/local-mysql/setup.sh
+#
+# Bound to 127.0.0.1 only. The empty root password is acceptable only because
+# of that binding and because this database never holds Production data.
+name: monacado-local
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: monacado-local-mysql
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3308:3306"
+    environment:
+      MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+      MYSQL_DATABASE: monacado_phase0e2
+    command:
+      - --sql-require-primary-key=ON
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - monacado-local-mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 5s
+      retries: 30
+  # Upstash-compatible REST endpoint over a local Redis, so the auth throttles
+  # and SEC-1 admission run their real Lua script through the real
+  # @upstash/redis client. Counters are ephemeral by design (no persistence).
+  redis:
+    image: redis:7.4
+    container_name: monacado-local-redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+  redis-rest:
+    image: hiett/serverless-redis-http@sha256:5b0bb9239fce53abf87b2018a7a0deb9ec7bd900c5360738fe5fbeeb426f9150
+    container_name: monacado-local-redis-rest
+    restart: unless-stopped
+    depends_on: [redis]
+    ports:
+      - "127.0.0.1:8079:80"
+    environment:
+      SRH_MODE: env
+      SRH_TOKEN: local-only-redis-rest-token
+      SRH_CONNECTION_STRING: redis://redis:6379
+volumes:
+  monacado-local-mysql-data:
+    name: monacado-local-mysql-data
