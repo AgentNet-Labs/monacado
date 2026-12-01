@@ -377,7 +377,10 @@ describeDb("Phase 1.43 — Promotable Catalog", () => {
       expect(other.cursorIgnored, sort).toBe(true);
       expect(other.cards, sort).toHaveLength(24);
     }
-  });
+    /* 30 Products through the real offer routes, then five sorts paged twice:
+       ~5 s on the rebuilt local MySQL (Docker Desktop VM), so the 5 s default
+       failed it identically on affd0fb. A budget, not a behaviour change. */
+  }, 20_000);
 
   it("long non-ASCII names under NAME: the cursor stays readable and pages cover every entry exactly once", async () => {
     const seller = await fx.readySeller();
