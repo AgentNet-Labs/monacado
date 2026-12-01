@@ -12,11 +12,21 @@ does not override the Contract.
 
 ## 1. Incident summary (Nov 24–30, 2026)
 
-Confirmed abuse; no compromise established. 42 script-registered accounts (40
-unverified, 2 "verified" 18 s / 67 s after send — consistent with a mail
-scanner following a GET link), 85 emails sent (8 permanently rejected), 138
-failed sign-ins, 0 reset completions, 0 sessions since Nov 3, the single
-operator account untouched. Pattern: sign-up → 3 sign-ins 5 s apart → reset
+Confirmed abuse; no compromise established. **Reconciled totals (§16):**
+
+| Fact | Count |
+|---|---|
+| Incident registrations (accounts created Nov 24 – protection) | **43** (41 unverified; 2 "verified" 17 s / 67 s after send, consistent with a mail scanner following a GET link) |
+| Total Production accounts | **45** (2 pre-existing, presumed legitimate, + 43) |
+| Successful password resets | **0** (43 challenges issued; none consumed) |
+| Incident sessions | **0** (the only session ever created is from Nov 3) |
+| Accounts created after protection | **0** |
+| Emails queued for incident accounts | 87: 79 accepted, 8 rejected (4 addresses), 0 pending, 0 suppressed |
+| Failed sign-ins (request logs) | 138 |
+
+The operator account was untouched. Phase 1 (reported 23:20 UTC Nov 30) counted
+42 accounts and 85 emails; the 43rd account and its 2 emails arrived at
+23:34:49 UTC, before protection at 23:54:22 UTC. Pattern: sign-up → 3 sign-ins 5 s apart → reset
 request, every 1–5 h, 47 episodes, a new address each cycle — so the existing
 per-email budgets never engaged.
 
@@ -179,7 +189,7 @@ read-only and was not run as part of this change.
 
 The proposal is governed, staged, and reversible:
 
-1. **Owner review.** The owner reviews the 42 accounts. Candidates have no
+1. **Owner review.** The owner reviews the 43 incident accounts. Candidates have no
    sessions, no entitlements, and were created Nov 24–30. The operator account
    is excluded by construction.
 2. **Mark the accounts.** Each account is marked non-destructively. This
@@ -426,7 +436,37 @@ ruling SEC-1C-6):
 It is tested by unit tests (with a database that throws on any access) and by an
 integration test (a sign-up under HOLD leaves its email PENDING and unsent; it
 sends once the hold is lifted). It is not set in Production, so **this release
-holds all outbound email in Production until the owner sets it to `OPEN`**. That
+holds all outbound email in Production until the owner sets it to `OPEN`**.
+
+**Fail-closed default, confirmed (SEC-1D).** `readEmailDispatchMode` returns
+`OPEN` only for the exact value `OPEN` (surrounding whitespace trimmed); unset,
+empty, lower-case `open`, or any other value is `HOLD`. Pinned by
+`test/sec1-email-dispatch-hold.test.ts`, including "an unconfigured deployment
+sends nothing" against a database double that throws on any access.
+
+**Requirement before setting `OPEN` (SEC-1D).** Opening the dispatcher sends
+everything that accumulated while held, in one burst on the next cycles. Before
+the owner sets `OPEN`:
+1. **Inspect** the queue read-only: counts by status, purpose, and age, and the
+   accounts the account-email deliveries concern (incident window or not). No
+   address is printed.
+2. **Disposition** every PENDING / RETRY_PENDING delivery explicitly:
+   - *send* — a legitimate, still-useful message;
+   - *withhold* — anything addressed to an incident-window account, anything
+     whose link has already expired, and anything superseded by a newer
+     message for the same subject.
+3. **Withholding needs a governed act that does not exist yet.** There is no
+   operator path to end a delivery without sending it. If anything must be
+   withheld, first build a narrow operator act that moves a delivery to a
+   terminal status with actor, reason, and time recorded in the same
+   transaction (and test it); never edit rows by hand.
+4. **Suppress first.** Suppress the 4 previously rejected destinations so the
+   send-time suppression check refuses them.
+5. **Then** set `OPEN`, and confirm the first cycles' counts match the
+   disposition.
+
+If the queue is empty at that point, steps 2–3 are moot; the inspection is
+still required and recorded. That
 is the intended prelaunch state. Tests opt in to `OPEN` explicitly
 (`vitest.config.ts`); `.env.example` documents it.
 
@@ -609,4 +649,42 @@ including the operator's.
 and whether the smaller Anonymous IP edition plus the Residential Proxy
 database are sufficient. A trial with sanctioned real traffic must precede
 enabling ENFORCE (§4).
+
+## 19. Prelaunch security backlog
+
+| # | Item | Requirement | Status |
+|---|---|---|---|
+| PSB-1 | **Bot challenge — Cloudflare Turnstile evaluation and implementation** | See below | **Open.** Not started; no vendor dependency introduced. `MONACADO_AUTH_CHALLENGE_MODE` still accepts only `OFF`. |
+| PSB-2 | IP-intelligence evidence source for the network security policy | §14, §18; D21 vendor selection | Open; no purchase (SEC-1C-4) |
+| PSB-3 | Governed operator act to withhold a queued delivery | §13, "Requirement before setting OPEN" | Open; needed only if the queue must be withheld |
+| PSB-4 | Incident account quarantine | §6 | Open; owner decision |
+| PSB-5 | Suppression backfill for the 4 rejected destinations | §16 | Open; after deployment |
+
+**PSB-1 — Turnstile requirements.**
+- **Server-side validation is mandatory.** A protected route accepts a request
+  only after its own server calls Turnstile's verification endpoint with the
+  secret key and receives success. A client-side widget result alone is never
+  trusted.
+- **Protected routes:** sign-up and password-reset request at minimum; sign-in
+  after repeated failures from a network; any future unauthenticated route that
+  causes email to be sent.
+- **Validation checks:** success; hostname equals the configured app origin;
+  the expected action per route; token age within Turnstile's validity; each
+  token used once (Turnstile's own single-use answer is authoritative).
+- **Fail closed** when the verification call fails, times out, or is
+  misconfigured: refuse with the neutral answer and record the specific reason
+  in the security event. Never fall through to unchallenged. This matches the
+  existing seam, which already refuses any mode other than `OFF`.
+- **Order:** after the network security policy and before admission budgets are
+  charged, so a failed challenge spends no budget.
+- **Secrets:** the secret key is a new Production secret, server-only, separate
+  from every other credential.
+- **Privacy and governance before activation:** Cloudflare processes IP
+  addresses and browser signals for the challenge; `/privacy/security` and the
+  interim D21 record must be updated, and the vendor approved, before the
+  switch is turned on. CSP must allow only Turnstile's script and frame origins.
+- **Evaluation first:** accessibility (non-interactive and managed modes),
+  failure rates for legitimate users, latency, cost, and a test plan against
+  sanctioned traffic. No production dependency (package, script, or secret) is
+  added until the evaluation is accepted.
 
