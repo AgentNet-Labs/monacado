@@ -1,7 +1,9 @@
 # SEC-1 — Authentication Abuse Containment and Hardening
 
-Status: **implemented locally, not deployed.** Branch `sec-1/auth-abuse-remediation`,
-based on Production commit `affd0fb`. Nothing in this document has been applied
+Status: **implemented and validated locally (including DB integration), not
+deployed.** Branch `sec-1/auth-abuse-remediation`, based on Production commit
+`affd0fb`. Production is behind Vercel Authentication for all domains
+(`ssoProtection.deploymentType = "all"`, verified 2026-12-01). Nothing in this document has been applied
 to Production. Every Production step below requires explicit approval.
 
 Governing: `MONACADO_PROJECT_CONTRACT.md` (interim D21 ruling, 2026-11-30, recorded on
@@ -32,6 +34,9 @@ per-email budgets never engaged.
 | SMTP suppression | `DESTINATION_REJECTED` now creates a suppression (create-only; keeps a stronger existing reason; re-applies a lifted one). Correction: `npm run email:suppression -- inspect|lift`. |
 | Security events | `SecurityEvent` + `SecurityEventAudit` (migration `20261130120000_add_security_events`). Recorded after response from every auth route; 90-day purge cron; audited operator read `npm run security:events`. |
 | Inventory | `npm run auth:incident-inventory` — single read-only session, pseudonymised output. |
+| Disclosure | `/privacy/security`, plus a notice on every auth form (interim D21). |
+| Network eligibility | Deterministic US-only / no-anonymizer decision; **OFF** pending ruling and Priority (§4). |
+| Local validation env | `dev/local-mysql/`: persistent MySQL 8.4 + Upstash-protocol Redis. |
 
 ## 3. Interim D21 implementation map
 
@@ -43,26 +48,69 @@ per-email budgets never engaged.
 | Action, outcome, reason, timestamp, pseudonymous account ref | `action`, `outcome`, `reason` (closed vocabulary), `occurredAt`, `accountRef` (opaque id, no FK) |
 | Automatic auditable purge at 90 days | `/api/internal/operations/security-events/purge`, daily `17 4 * * *`, PURGE audit row every run |
 | Operator-only audited read-only access | `scripts/security-events.ts`, READ audit row written before reading |
-| Privacy disclosures before activation | **Open prerequisite** (§7) |
+| Privacy disclosures before activation | `/privacy/security`, linked from every auth form; numbers pinned to the governing constants by test. The full privacy notice remains LEGAL (register F10/F12) |
 | Redis counters ephemeral, TTL ≤ 1 h | All windows ≤ 3600 s (tested) |
 | Pseudonyms treated as personal data | Stated in schema and here; retention and access controls apply |
 
 ## 4. Network eligibility (US-only, deny detected proxy/VPN/Tor)
 
-The approved requirement is preserved and **not claimed as enforced.**
+`src/server/security/network-eligibility.ts` implements the rule as a pure,
+deterministic decision over the trusted observation and a versioned policy
+passed as data. It denies when:
+- the network is untrusted;
+- country evidence is missing;
+- the country is not in the allowed list;
+- anonymizer classification is unavailable;
+- a VPN, Tor, proxy, or residential proxy is detected.
 
-- **Geography:** `x-vercel-ip-country` is available on every plan and is
-  recorded. It is not enforced at auth endpoints in this change.
-- **Anonymizer classification:** the only platform source is
-  `x-vercel-waf-source`, documented for **Priority** projects. The project's
-  Priority status is unverified. The code reads it only when the operator sets
-  `MONACADO_VERCEL_WAF_SOURCE_AVAILABLE=true`; otherwise the event records NOT
-  EVALUATED (NULL), never "clean". Its absence on a non-Priority project is
-  indistinguishable from "not an anonymizer", so enforcing on it without
-  attestation would be wrong.
-- **To complete:** confirm the plan/feature, capture real headers from a
-  sanctioned test request, then implement and test enforcement under an
-  explicit policy.
+Wiring and recording:
+- **Where it runs.** It is wired before admission into sign-up, sign-in, and
+  reset request.
+- **What the caller sees.** A denial returns a neutral 403
+  (`REQUEST_NOT_PERMITTED`).
+- **What is recorded.** The SecurityEvent records the specific reason.
+- **What it never reads.** Forwarding headers are never treated as proxy
+  evidence.
+- **What it never touches.** Machine-to-machine routes (cron, internal operator
+  routes) never call it.
+
+**It is OFF** (`MONACADO_NETWORK_ELIGIBILITY_MODE` unset). It is not claimed as
+enforced, for two independent reasons:
+
+1. **Authority conflict, awaiting a ruling.**
+   - Contract §8.1 requires eligibility from a versioned, *database-backed*
+     Market Eligibility Policy, with "no value compiled into code as the
+     authority".
+   - The per-action Risk Policy content is open decision D20.
+   - The policy object in code is therefore labelled DRAFT
+     (`SEC-1-NE.draft-1`).
+2. **External dependency.**
+   - **Proxy/VPN/Tor signals.** Vercel provides anonymizer classification
+     (`x-vercel-waf-source`, the `traffic_source` WAF condition, the Traffic
+     Sources managed ruleset) only on **Priority projects** (Beta, $200/month
+     per project on Pro).
+   - **This project:** the team is on **Pro** and the project is **not
+     Priority**.
+   - **Why the header can't be used now:** on a non-Priority project the
+     header is absent for every request. Absence is indistinguishable from "no
+     anonymizer", so the code treats classification as unavailable unless
+     `MONACADO_VERCEL_WAF_SOURCE_AVAILABLE=true` attests Priority.
+   - **Consequence:** enabling ENFORCE today would refuse every request,
+     including the operator's sign-in.
+   - **Country:** `x-vercel-ip-country` is available on all plans. It is IP
+     geolocation, not proof of location (§8.2).
+
+**To complete:**
+1. A ruling on the policy's authority and storage (§8.1, D20).
+2. Upgrading the project to Priority, or approving another classification
+   provider.
+3. Capturing real headers from a sanctioned request.
+4. Then setting `MONACADO_VERCEL_WAF_SOURCE_AVAILABLE=true` and
+   `MONACADO_NETWORK_ELIGIBILITY_MODE=ENFORCE`.
+
+Separately: Contract §8.1 also leaves US territories unauthorized (D19). The
+draft therefore allows `US` only, so `PR`, `GU` and the other territory codes
+are denied.
 
 ## 5. Vercel Firewall containment plan (prepared — NOT applied)
 
@@ -145,33 +193,48 @@ The proposal is governed, staged, and reversible:
 
 ## 7. Deployment order (requires approval at each step)
 
-1. **Generate the secret.** Generate `MONACADO_NETWORK_PSEUDONYM_SECRET` (≥ 32
-   random chars, distinct from every other secret). Set it in Vercel Production
-   together with `MONACADO_TRUSTED_NETWORK_SOURCE=VERCEL`.
-   - **Without these, every sign-up, sign-in, and reset request returns 503**
-     (fail closed).
-   - `CRON_SECRET` already exists for the dispatcher.
-2. **Update the privacy disclosures** (an interim D21 condition).
-3. **Apply the migration.** Apply `20261130120000_add_security_events` through
-   the approved Production migration path.
-   - It is additive: two `CREATE TABLE`s with PKs, no `DROP`, and no FK.
-   - Then verify the schema.
-4. **Push the release.** Push the security-release commit to `main`. Note that
-   local `main` (d830a41) holds nine undeployed commits that are **not** part of
-   this release. The release must be the security branch, either fast-forwarded
-   from `affd0fb` or promoted by an explicitly approved method, and local `main`
-   must later be reconciled by a merge.
-5. **Verify Production.** Do the following:
-   - Check that a legitimate sign-in works.
-   - Check that the verify link renders a button and does not verify on its own.
-   - Check that `SecurityEvent` rows appear with no IP and no address.
-   - Confirm the real Vercel headers satisfy the trust checks (from a sanctioned
-     request).
+**Production configuration (names only; checked 2026-12-01):**
+
+| Variable | Production | Needed for |
+|---|---|---|
+| `MONACADO_NETWORK_PSEUDONYM_SECRET` | **absent** | Admission. Without it, sign-up, sign-in, and reset request **all fail closed with 503**. |
+| `MONACADO_TRUSTED_NETWORK_SOURCE=VERCEL` | **absent** | Per-network attribution. Without it, every request shares the single "unattributed" bucket, so the per-network limits become **global** caps (sign-in: 30 per 15 min for everyone). Must be set. |
+| `MONACADO_REDIS_REST_URL`, `MONACADO_REDIS_REST_TOKEN` | set | Existing throttles and admission |
+| `MONACADO_SIGN_IN_THROTTLE_SECRET` | set | Existing per-email throttle keys. Must differ from the pseudonym secret. |
+| `CRON_SECRET` | set | Dispatcher and the new purge cron |
+| `MONACADO_APP_ORIGIN` | set | Origin checks, including the verification POST |
+| `MONACADO_SIGN_UP_MODE`, `MONACADO_PASSWORD_RESET_REQUEST_MODE` | absent (= OPEN) | Optional containment |
+| `MONACADO_AUTH_CHALLENGE_MODE` | absent (= OFF) | Must stay unset or `OFF` |
+| `MONACADO_VERCEL_WAF_SOURCE_AVAILABLE`, `MONACADO_NETWORK_ELIGIBILITY_MODE` | absent | Leave unset until §4 is resolved |
+
+**Order:**
+
+1. **Set the secrets.** Set `MONACADO_NETWORK_PSEUDONYM_SECRET` (at least 32
+   random characters, unique) and `MONACADO_TRUSTED_NETWORK_SOURCE=VERCEL`.
+2. **Apply the migration.** Apply `20261130120000_add_security_events` through
+   the approved Production migration path, then verify the schema.
+   - It is additive: two `CREATE TABLE`s with primary keys, no FKs, no DROP.
+   - It was validated locally as a user holding exactly the Production
+     migration grants.
+3. **Release the branch.** Fast-forward `origin/main` from `affd0fb` to the
+   security branch head. That is a single push and deploys **only** SEC-1.
+   - Local `main`'s nine undeployed commits are not in that history.
+   - Local `main` must then merge the release (§12).
+4. **Verify Production, while Vercel Authentication is still on.** As an
+   authenticated operator:
+   - A legitimate sign-in works.
+   - The verify link renders a button and does not verify on load.
+   - `SecurityEvent` rows appear with no IP and no address.
+   - The real Vercel headers pass the trust checks.
+   - The purge cron answers 200.
 
 **Rollback:**
-
 - **Code:** redeploy `affd0fb`. The new tables are inert to the old code.
-- **Containment:** use the firewall rule disable commands in §5.
+- **Edge containment:** disable the firewall rules in §5.
+
+**Vercel Cron and protection.** Vercel Cron still reaches the functions under
+`deploymentType: "all"`. Dispatcher invocations returned 200 at 23:55, 00:00,
+and 00:05 UTC, after the configuration change at 23:54:22 UTC.
 
 ## 8. Known limitations
 
@@ -183,8 +246,8 @@ The proposal is governed, staged, and reversible:
 - `SecurityEvent` retention uses the runtime user's existing DELETE grant. A
   dedicated least-privilege reader for the operator script is recommended
   before routine use.
-- The purge SQL (`DELETE … ORDER BY … LIMIT ?`) and the migration were not run
-  against MySQL locally, because the local database is unavailable (§10).
+- Proxy/VPN/Tor classification is unavailable on this project (not Priority);
+  network eligibility is implemented but OFF (§4).
 
 ## 9. Governance
 
@@ -193,17 +256,67 @@ register on the separate branch `sec-1/governance-d21`, which is based on local
 `main`. Keeping it there keeps the security release free of the undeployed
 development commits.
 
-## 10. Validation status
+## 10. Validation status (2026-12-01)
 
-- **Unit tests:** all pass (68 SEC-1 tests plus the full non-DB suite).
-- **Lint, typecheck, and build:** see the phase report.
-- **DB integration suites:** **not run.** The approved local database
-  `monacado_phase0e2` (127.0.0.1:3308) no longer exists on this machine:
-  - Docker has no containers, volumes, or MySQL image.
-  - There is no datadir.
-  - Per instruction, it was not recreated.
+**Local database.** The former `monacado_phase0e2` database was unrecoverable,
+for two reasons:
+- The Docker Desktop VM had been reset, and holds only an unrelated image.
+- The Time Machine destination failed to mount.
 
-  Updated integration cases are in place and must pass before release:
-  - reset hold
-  - rejection suppression
-  - admission injection
+It was replaced by the persistent definition in `dev/local-mysql/`:
+- MySQL 8.4 with `sql_require_primary_key=ON`.
+- A named volume.
+- The Production-equivalent migration user.
+
+Persistence was demonstrated across a container restart and a container
+recreation.
+
+**Results:**
+- **`npm run validate`:** passes.
+- **`npm run db:test`:** all suites pass, including the new
+  `sec1-security.integration.test.ts`.
+  - It runs against real MySQL plus an Upstash-protocol Redis.
+  - It covers the real Lua admission, no partial state on refusal,
+    SecurityEvent persistence, the real purge SQL, audited reads, concurrent
+    verification POST, and transaction rollback.
+
+**Merge rehearsal.** A local trial merge into development main
+(`sec-1/integration-trial`) also validates:
+- Main's `20261103120000_add_participant_readiness_act` was applied **after**
+  `20261130120000_add_security_events`, as the restricted user.
+- No schema drift resulted.
+
+## 11. Access restriction (verified 2026-12-01, read-only)
+
+**Project configuration:**
+- `ssoProtection.deploymentType = "all"`.
+- No password protection, trusted IPs, or OPTIONS allowlist.
+- No firewall configuration.
+
+**Anonymous requests:** every anonymous GET, HEAD, and OPTIONS answered **302
+to `vercel.com/sso-api`** before reaching the application. This covered:
+- `monacado.com`, `www.monacado.com`, `monacado.vercel.app`, and the team and
+  git-branch aliases;
+- the six most recent immutable deployment URLs;
+- `/sign-up`, `/verify-account-email`, and every `/api/auth/*` path;
+- the internal scheduled route.
+
+**Not tested:** POST was deliberately not sent.
+
+**Standing exception:** one **Protection Bypass for Automation** secret
+(scope `automation-bypass`, created 2026-09) lets any holder skip Vercel
+Authentication. Confirm who holds it, or rotate or revoke it.
+
+## 12. Reconciliation plan
+
+1. **Release.** Release SEC-1 alone (§7), from `sec-1/auth-abuse-remediation`.
+2. **Merge into local main.** Merge the release into local `main` with
+   `--no-ff`. The rehearsal on `sec-1/integration-trial` merged cleanly with no
+   conflicts.
+3. **Merge governance.** Merge `sec-1/governance-d21` (the interim D21 Contract
+   and register record).
+4. **Deploy main later as usual.** When main is next deployed, its
+   `20261103120000` migration applies after `20261130120000`. Prisma
+   `migrate deploy` applies unapplied migrations regardless of name order
+   (rehearsed). The two migrations are disjoint and additive, so no ordering
+   constraint exists between them.
