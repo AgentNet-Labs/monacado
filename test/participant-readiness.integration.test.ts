@@ -213,8 +213,8 @@ async function completeOwnPrerequisites(person: Person): Promise<void> {
  * still reads it until Phase 1.46B removes the prerequisite.
  */
 async function seedEnabledPaymentAccount(participantId: string): Promise<void> {
-  const providerAccountRef = `acct_${TAG}${participantId.slice(-6)}`;
-  await registerParticipantPaymentAccount({ participantId, provider: "STRIPE", providerAccountRef }, { db, ids });
+  const providerAccountRef = `acct_${participantId.slice("mon:mpart:".length)}`;
+  await registerParticipantPaymentAccount({ participantId, provider: "STRIPE", providerAccountRef, now: NOW }, { db, ids });
   for (const [readiness, observedAt] of [
     ["PENDING_PROVIDER", NOW],
     ["ENABLED", SOON],
