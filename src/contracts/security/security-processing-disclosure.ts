@@ -13,7 +13,7 @@
 import { SECURITY_EVENT_RETENTION_DAYS } from "./security-event";
 
 export const SECURITY_PROCESSING_DISCLOSURE_PATH = "/privacy/security";
-export const SECURITY_PROCESSING_DISCLOSURE_VERSION = "SEC-1-D21.2026-11-30";
+export const SECURITY_PROCESSING_DISCLOSURE_VERSION = "SEC-1-D21.2026-12-01";
 
 /** The longest a network rate-limit counter lives (interim D21: <= 1 hour). */
 export const NETWORK_COUNTER_MAX_SECONDS = 3600;

@@ -19,7 +19,8 @@ export default function SecurityProcessingPage() {
         <h1>How we protect accounts</h1>
         <p className="auth-lede">
           When you create an account, sign in, reset a password, or verify an email address, Monacado processes some
-          network information to detect and stop abuse, such as automated registrations and password-reset spam.
+          network information to detect and stop abuse, such as automated registrations and password-reset spam. This
+          page covers only that security processing. It is not our full privacy notice.
         </p>
 
         <h2>What we process</h2>
@@ -35,7 +36,8 @@ export default function SecurityProcessingPage() {
           </li>
           <li>
             <strong>Anonymizer indicators</strong> (for example, whether the network is a known VPN, proxy, or Tor exit),
-            when our hosting platform provides them.
+            when an IP-intelligence source provides them. Where our security policy is switched on, attempts from such
+            networks, or attempts whose network cannot be checked, may be refused.
           </li>
           <li>
             <strong>What happened</strong>: the action (for example, sign-in), its outcome (for example, refused because of
@@ -43,25 +45,33 @@ export default function SecurityProcessingPage() {
           </li>
         </ul>
 
-        <h2>What we keep, and for how long</h2>
+        <h2>The security record, and how long we keep it</h2>
         <p>
           We keep a security record of each attempt for <strong>{D.retentionDays} days</strong>, then delete it
-          automatically. Each deletion run is itself logged. The record does <strong>not</strong> contain your IP
-          address or the email address you typed: it holds one-way, secret-keyed codes in their place, so that
+          automatically. Each deletion run is itself logged. The security record does <strong>not</strong> contain your
+          IP address or the email address you typed: it holds one-way, secret-keyed codes in their place, so that
           repeated attempts from one network or against one address can be recognised without storing either. We still
-          treat these codes as personal data. Records never contain passwords or sign-in links.
+          treat these codes as personal data. Security records never contain passwords or sign-in links.
+        </p>
+        <p>
+          This is separate from your account. If you have an account, we store its email address and other account
+          details as part of the account, and we keep records of the emails we send you. Those are not security records
+          and are not deleted after {D.retentionDays} days.
         </p>
 
         <h2>Who can see it</h2>
         <p>
-          Only Monacado operators, for security purposes, through a read-only tool that logs every access. It is not
-          shown to sellers, promoters, buyers, or other users, is not used for advertising, and is not sold.
+          Within Monacado, only operators, for security purposes, through a read-only tool that logs every access. It is
+          not shown to sellers, promoters, buyers, or other users, is not used for advertising, and is not sold.
         </p>
 
-        <h2>Our hosting platform</h2>
+        <h2>Our infrastructure providers</h2>
         <p>
-          Our hosting provider processes request information, including IP addresses, to deliver and protect the
-          service, under its own retention terms.
+          We rely on service providers to run Monacado, and they process personal data on our behalf. Our hosting
+          provider receives every request, including your IP address, to deliver and protect the service, and keeps
+          request information under its own retention terms. Our database provider stores the security record and your
+          account. Our rate-limiting provider stores the short-lived counters described above. Our email provider
+          receives your email address when we send you a message.
         </p>
 
         <p className="auth-alt">

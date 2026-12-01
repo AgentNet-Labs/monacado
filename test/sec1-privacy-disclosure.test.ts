@@ -46,11 +46,25 @@ describe("SEC-1 privacy disclosure", () => {
 
   it("makes no claim the code does not support", () => {
     const page = readFileSync("app/privacy/security/page.tsx", "utf8");
-    /* Anonymizer indicators are conditional on the platform providing them. */
-    expect(page).toMatch(/when our hosting platform provides them/);
-    /* No raw IP and no typed address in the record. */
-    expect(page).toMatch(/does <strong>not<\/strong> contain your IP/);
+    /* Anonymizer indicators are conditional on a source providing them. */
+    expect(page).toMatch(/when an IP-intelligence source provides them/);
+    /* No raw IP and no typed address — scoped to the SECURITY record. */
+    expect(page).toMatch(/security record does <strong>not<\/strong> contain your\s+IP/);
     /* Pseudonyms are treated as personal data (D21). */
     expect(page).toMatch(/treat these codes as personal data/);
+  });
+
+  it("does not overstate its scope (SEC-1B ruling 6)", () => {
+    const page = readFileSync("app/privacy/security/page.tsx", "utf8");
+    const text = page.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+    /* Account emails ARE stored; say so. */
+    expect(text).toMatch(/we store its email address/);
+    expect(text).toMatch(/not our full privacy notice/);
+    /* Providers DO process IP addresses and emails; say so. */
+    expect(text).toMatch(/hosting provider receives every request, including your IP address/);
+    expect(text).toMatch(/email provider receives your email address/);
+    /* Any "does not contain" claim is about the security record only. */
+    for (const m of text.matchAll(/(\S+ \S+) does not contain/g)) expect(m[1]).toBe("security record");
+    expect(text).not.toMatch(/never (store|keep|process)[^.]*(email|IP)/i);
   });
 });
