@@ -31,7 +31,7 @@ export async function POST(request: Request): Promise<Response> {
 
   /* SEC-1: durable, pseudonymous evidence, written after the response. */
   securityEventSink(network, (task) => after(task))(
-    classifyAuthResult("PASSWORD_RESET_REQUEST", result, { subjectEmail: submittedEmailOf(rawBody) }),
+    classifyAuthResult("PASSWORD_RESET_REQUEST", result, { subjectEmail: submittedEmailOf(rawBody), network }),
   );
 
   return new Response(JSON.stringify(result.body), {

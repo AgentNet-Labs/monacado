@@ -59,6 +59,12 @@ export const SECURITY_EVENT_REASONS = [
   "LINK_ALREADY_USED",
   "INVALID_PASSWORD",
   "VERIFIED",
+  /* Network eligibility denials (SEC-1; specific in the record, neutral in public). */
+  "NETWORK_EVIDENCE_UNAVAILABLE",
+  "COUNTRY_EVIDENCE_MISSING",
+  "COUNTRY_NOT_ELIGIBLE",
+  "ANONYMIZER_EVIDENCE_UNAVAILABLE",
+  "ANONYMIZER_DETECTED",
 ] as const;
 export const SecurityEventReason = z.enum(SECURITY_EVENT_REASONS);
 export type SecurityEventReason = z.infer<typeof SecurityEventReason>;

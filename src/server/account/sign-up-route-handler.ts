@@ -83,6 +83,7 @@ import {
   type Env,
   type TrustedNetworkObservation,
 } from "../security/trusted-network";
+import { networkEligibilityRefusal, NETWORK_NOT_ELIGIBLE_ERROR } from "../security/network-eligibility";
 
 type Db = ReturnType<typeof getPrisma>;
 
@@ -274,6 +275,13 @@ export async function handleSignUpRequest(
      still costs nothing) and before any budget is charged. The same 503 for
      every address: containment says nothing about who has an account. */
   if (readContainmentMode("SIGN_UP", env) === "CLOSED") return refuse(503, codes.unavailable);
+
+  /* SEC-1 network eligibility (US-only, no detected anonymizer). OFF unless
+     MONACADO_NETWORK_ELIGIBILITY_MODE is set; see network-eligibility.ts for
+     why. Decided before any budget is charged; neutral public answer. */
+  if (networkEligibilityRefusal(request.network ?? unavailableNetwork("SOURCE_NOT_CONFIGURED"), env) !== null) {
+    return refuse(403, NETWORK_NOT_ELIGIBLE_ERROR);
+  }
 
   /* SEC-1 network and aggregate admission, BEFORE the per-email budget. A
      request this refuses has not spent its address's allowance. Fail closed on

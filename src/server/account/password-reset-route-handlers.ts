@@ -59,6 +59,7 @@ import {
   type Env,
   type TrustedNetworkObservation,
 } from "../security/trusted-network";
+import { networkEligibilityRefusal, NETWORK_NOT_ELIGIBLE_ERROR } from "../security/network-eligibility";
 
 /**
  * SEC-1 interim rule (approved 2026-11-30): no password-reset email for an
@@ -204,6 +205,13 @@ export async function handlePasswordResetRequest(
   /* SEC-1 containment: the same 503 for every address. */
   if (readContainmentMode("PASSWORD_RESET_REQUEST", env) === "CLOSED") {
     return refuse(503, codes.unavailable);
+  }
+
+  /* SEC-1 network eligibility (US-only, no detected anonymizer). OFF unless
+     MONACADO_NETWORK_ELIGIBILITY_MODE is set; see network-eligibility.ts for
+     why. Decided before any budget is charged; neutral public answer. */
+  if (networkEligibilityRefusal(request.network ?? unavailableNetwork("SOURCE_NOT_CONFIGURED"), env) !== null) {
+    return refuse(403, NETWORK_NOT_ELIGIBLE_ERROR);
   }
 
   /* SEC-1 network and aggregate admission, before the per-address budget and
