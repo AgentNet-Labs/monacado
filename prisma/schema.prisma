@@ -6884,3 +6884,69 @@ model ParticipantClosure {
 
   @@index([closedAt])
 }
+
+/// The Market Eligibility Policy (Contract §8.1, §28; G1-M). ONE row: there is
+/// one marketplace market, and every deployment must agree which policy governs
+/// it. The id is fixed (`MARKET_ELIGIBILITY_POLICY_ID`) and carries no rule.
+model MarketEligibilityPolicy {
+  id String @id @db.VarChar(191)
+
+  /// Operator-facing label. Never a rule.
+  label String @db.VarChar(120)
+
+  createdAt DateTime @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+
+  versions MarketEligibilityPolicyVersionRow[]
+}
+
+/// One IMMUTABLE governed version of the Market Eligibility Policy.
+///
+/// The permitted countries, participant types, shipping origins, destinations,
+/// currencies, and territory / military treatment are DATA here — never values
+/// compiled into code (§8.1). A change is a NEW ROW; content is never rewritten.
+/// `contentHash` pins the canonical content, and the reader refuses (fails
+/// closed) a row whose content no longer matches it.
+model MarketEligibilityPolicyVersionRow {
+  /// Surrogate key. The meaningful identity is (policyId, policyVersion).
+  seq BigInt @id @default(autoincrement())
+
+  policyId      String @db.VarChar(191)
+  policyVersion String @db.VarChar(64)
+
+  /// DRAFT | ACTIVE | RETIRED. RETIRED stays readable: a decision taken under it
+  /// must remain explicable.
+  status String @db.VarChar(16)
+
+  /// Canonical MarketEligibilityPolicyContent (sorted, de-duplicated).
+  content     Json
+  /// sha256:<hex> over the canonical JSON of `content`.
+  contentHash String @db.VarChar(80)
+
+  /// The ruling this version records (e.g. "Owner ruling SEC-1B-2, 2026-12-01").
+  /// Provenance prose, never a rule.
+  basis String @db.VarChar(500)
+
+  /// Who recorded and who activated it, as durable internal Account ids.
+  recordedByAccountId String   @db.VarChar(191)
+  recordedAt          DateTime @db.DateTime(3)
+
+  activatedAt          DateTime? @db.DateTime(3)
+  activatedByAccountId String?   @db.VarChar(191)
+
+  retiredAt          DateTime? @db.DateTime(3)
+  retiredByAccountId String?   @db.VarChar(191)
+
+  /// `policyId` while ACTIVE, NULL otherwise: the unique index enforces AT MOST
+  /// ONE ACTIVE VERSION (the RiskPolicyVersionRow technique).
+  activeMarker String? @db.VarChar(191)
+
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+
+  policy MarketEligibilityPolicy @relation(fields: [policyId], references: [id], onDelete: Restrict)
+
+  @@unique([policyId, policyVersion])
+  @@unique([activeMarker])
+  @@index([policyId, status])
+}

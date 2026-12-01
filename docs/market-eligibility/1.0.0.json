@@ -1,0 +1,12 @@
+{
+  "basis": "Owner ruling SEC-1B-2 (2026-12-01): US-only is the initial operator decision under Contract §8.1. Territories and military addresses not authorized (D19 unresolved).",
+  "content": {
+    "countries": ["US"],
+    "participantTypes": ["BUYER", "PROMOTER", "SELLER"],
+    "shippingOrigins": ["US"],
+    "shippingDestinations": ["US"],
+    "currencies": ["USD"],
+    "usTerritoriesAuthorized": [],
+    "militaryAddressesAuthorized": false
+  }
+}
