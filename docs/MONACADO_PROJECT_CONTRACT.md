@@ -2237,7 +2237,7 @@ interim rule is the pre-G1 rule or the absence of any authority to act:
 | D17 | May the first Stripe TEST promoted sale run before the cart commitment subphase, as a recorded TEST-only exception to §20.3–§20.5? | No — recommended order is cart commitment first |
 | D18 | A percentage commission applies to which basis amount stated by the Offer version — the Seller-defined price `P`, or a reference wholesale amount computed when the Offer version is authored? (Either way the amount is fixed by the Offer version, §18) | No percentage commission is computed; fixed commissions only. Recommended ruling: the reference wholesale amount computed at Offer-version authoring, recorded on the version (closest to the pre-G1-M "percentage of `W`" text) |
 | D19 | US territories, possessions, and military addresses (APO / FPO / DPO): which are authorized, for which participant types and destinations? | None authorized (§8.1) |
-| D20 | Risk Policy content per action: which signals, thresholds, and evidence (including when a secondary probe is required) lead to `ALLOW` / `VERIFY` / `REVIEW` / `DENY`, and what `VERIFY` and `REVIEW` workflows are | No network-risk policy exists; LIVE commerce is not authorized until defined (§32). The SEC-1B network security policy (ruling SEC-1B-3) is a separate authentication security control, not D20 content, and does not resolve D20 |
+| D20 | Risk Policy content per action: which signals, thresholds, and evidence (including when a secondary probe is required) lead to `ALLOW` / `VERIFY` / `REVIEW` / `DENY`, and what `VERIFY` and `REVIEW` workflows are | No network-risk policy exists; LIVE commerce is not authorized until defined (§32). The SEC-1B network security policy (ruling SEC-1B-3) is a separate authentication security control, not D20 content, and does not resolve D20. **Precedence (SEC-1C-2):** network security and market eligibility are mandatory floors; a D20 policy may add restrictions but may never override their DENY |
 | D21 | Retention periods, access roles, and privacy disclosures for network and risk evidence; IP-intelligence vendor selection | **Interim ruling SEC-1-D21 (2026-11-30)** for authentication security events only: keyed pseudonym, no raw IP, 90-day automatic audited purge, operator-only audited read-only access, disclosures before activation (see the SEC-1 interim ruling below). Still open: risk-decision evidence (§8.4), its retention and roles, and IP-intelligence vendor selection; no vendor selected (ruling SEC-1B-4: none purchased; comparison and recommendation recorded in the SEC-1 implementation record, §14) |
 | D22 | How a Seller-defined shipping charge applies across multiple units and lines in one shipment (per unit, per line, per shipment group) | **Resolved by G1-S (2026-11-06):** Sellers define rules in a versioned shipping profile; Monacado builds shipping pricing groups and planned shipments automatically, applies each Seller's fee policy once per pricing group, and links both per unit (§20.10–§20.12; corrected 2026-11-09) |
 | D23 | Monacado's Buyer-facing shipping adjustment authority: who may raise, lower, waive, or subsidize a pricing group's shipping charge, within what limits, at what scope (bundle, Seller, campaign), and with what evidence | No adjustment; the Buyer-facing charge equals the Seller-defined charge (§20.13) |
@@ -2367,7 +2367,27 @@ market eligibility (§8.1, §28), the authentication network security control
 | Ruling | Subject | Section |
 | --- | --- | --- |
 | SEC-1B-2 | §8.1 is preserved. Geographic marketplace eligibility is governed only by the versioned, database-backed Market Eligibility Policy; no country value compiled into code is authoritative. **US-only is the initial operator decision**, to be recorded as Market Eligibility Policy version 1.0.0 (US participants, origins, and destinations; USD; no territory or military address authorized, D19 unchanged) and put in force by a governed activation | §8.1, §28 |
-| SEC-1B-3 | The network security policy is distinct from commercial market eligibility and from D20 per-action risk evaluation. It denies detected VPN, proxy, and Tor traffic on authentication, fails closed where its required evidence is unavailable, reads no country, and is **not enabled until its evidence source is operational and tested**. It is a security floor; a later D20 policy for the same action may add requirements but does not replace it | §8.2, §8.3 (boundary), SEC-1 |
+| SEC-1B-3 | The network security policy is distinct from commercial market eligibility and from D20 per-action risk evaluation. It denies detected VPN, proxy, and Tor traffic on authentication, fails closed where its required evidence is unavailable, reads no country, and is **not enabled until its evidence source is operational and tested**. It is a mandatory floor (confirmed by SEC-1C-2) | §8.2, §8.3 (boundary), SEC-1 |
 | SEC-1B-4 | No IP-intelligence purchase yet (including Vercel Priority). Vendor selection remains D21 | §8.2, D21 |
 | SEC-1B-6 | The `/privacy/security` disclosure is scoped to the security record: it must not imply that Monacado never stores email addresses or that infrastructure providers never process IP addresses | §8.4, SEC-1-D21f |
+
+SEC-1C rulings (owner rulings, 2026-12-01 — final governance and audit review).
+Implementation record: `docs/SEC1_AUTH_ABUSE_CONTAINMENT_AND_HARDENING.md`
+§4, §11, §13, §16–§18.
+
+| Ruling | Subject | Section |
+| --- | --- | --- |
+| SEC-1C-1 | Recording and activating a Market Eligibility Policy version require the existing `marketplace-policy:govern` entitlement, checked before any read or write. Versions are immutable and hash-pinned; each record, activation, and retirement is attributed (actor and instant) in the same transaction as the act | §8.1, §28 |
+| SEC-1C-2 | **Decision precedence.** The network security policy and the Market Eligibility Policy are mandatory floors. A D20 per-action Risk Policy may add restrictions (`VERIFY`, `REVIEW`, `DENY`) but may never override a DENY produced by either floor. A decision evaluated without its floors is a denial | §8.1, §8.3, D20 |
+| SEC-1C-3 | Geographic eligibility (§8.1) stays separate from proxy / VPN / Tor security classification; neither policy reads the other's signals | §8.1, §8.2 |
+| SEC-1C-4 | No IP-intelligence service is purchased yet (MaxMind, Vercel Priority, or other); vendor selection remains D21 | §8.2, D21 |
+| SEC-1C-5 | The unused Vercel Protection Bypass for Automation secret is prepared for controlled revocation, after the owner verifies external dependencies | Prelaunch operations |
+| SEC-1C-6 | The outbound email dispatcher is fail closed: it sends only when explicitly configured `OPEN` | §29, SEC-1 |
+
+**Mandatory audit evidence (SEC-1C).** A successful password reset, a privilege
+(entitlement) change, and a policy governance act each commit only together
+with their durable evidence, in one transaction. Security-event retention
+purges commit each deletion batch with its audit record. `SecurityEvent` rows,
+rate-limit counters, and logs are best-effort operational telemetry and never
+substitute for that evidence.
 
