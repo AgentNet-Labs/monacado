@@ -132,8 +132,11 @@ export function securityEventRetentionCutoff(now: string): Date {
 /**
  * Delete events older than 90 days, in bounded batches, and record the run.
  *
- * The audit row is written even when nothing was deleted, so the absence of a
- * purge is distinguishable from a purge that found nothing.
+ * SEC-1C — every batch's DELETE commits in ONE transaction with its own PURGE
+ * audit row, so no deletion can ever exist without the record of it (a crash or
+ * a failed audit insert rolls the batch back). A run that deletes nothing still
+ * writes one audit row, so the absence of a purge is distinguishable from a
+ * purge that found nothing.
  */
 export async function purgeExpiredSecurityEvents(
   input: { now: string },
@@ -141,27 +144,34 @@ export async function purgeExpiredSecurityEvents(
 ): Promise<{ deleted: number; complete: boolean; cutoff: string }> {
   const db = deps.db ?? getPrisma();
   const cutoff = securityEventRetentionCutoff(input.now);
+  const at = new Date(input.now);
   let deleted = 0;
   let complete = false;
   for (let i = 0; i < SECURITY_EVENT_PURGE_MAX_BATCHES; i += 1) {
-    const n = await db.$executeRaw`DELETE FROM SecurityEvent WHERE occurredAt < ${cutoff} ORDER BY occurredAt LIMIT ${SECURITY_EVENT_PURGE_BATCH}`;
+    const n = await db.$transaction(async (tx) => {
+      const count = await tx.$executeRaw`DELETE FROM SecurityEvent WHERE occurredAt < ${cutoff} ORDER BY occurredAt LIMIT ${SECURITY_EVENT_PURGE_BATCH}`;
+      const last = count < SECURITY_EVENT_PURGE_BATCH;
+      if (count > 0 || (i === 0 && last)) {
+        await tx.securityEventAudit.create({
+          data: {
+            id: opaque("mon:seva:"),
+            kind: "PURGE",
+            actor: "SCHEDULER",
+            cutoff,
+            rowCount: count,
+            detail: last ? "complete" : i === SECURITY_EVENT_PURGE_MAX_BATCHES - 1 ? "batch-limit-reached" : "batch",
+            at,
+          },
+        });
+      }
+      return count;
+    });
     deleted += n;
     if (n < SECURITY_EVENT_PURGE_BATCH) {
       complete = true;
       break;
     }
   }
-  await db.securityEventAudit.create({
-    data: {
-      id: opaque("mon:seva:"),
-      kind: "PURGE",
-      actor: "SCHEDULER",
-      cutoff,
-      rowCount: deleted,
-      detail: complete ? "complete" : "batch-limit-reached",
-      at: new Date(input.now),
-    },
-  });
   return { deleted, complete, cutoff: cutoff.toISOString() };
 }
 

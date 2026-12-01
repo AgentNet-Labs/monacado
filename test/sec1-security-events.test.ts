@@ -169,22 +169,27 @@ describe("SEC-1 90-day retention purge", () => {
     expect(securityEventRetentionCutoff(NOW).toISOString()).toBe("2026-09-02T12:00:00.000Z");
   });
 
-  it("deletes in bounded batches and always writes a PURGE audit row", async () => {
+  it("deletes in bounded batches, each committed with its own PURGE audit row", async () => {
     const deletes = [SECURITY_EVENT_PURGE_BATCH, 17];
     const audits: Array<Record<string, unknown>> = [];
-    const db = {
+    let transactions = 0;
+    const tx = {
       $executeRaw: async () => deletes.shift() ?? 0,
       securityEventAudit: { create: async (a: { data: Record<string, unknown> }) => audits.push(a.data) },
     };
+    const db = { $transaction: async <T>(fn: (t: typeof tx) => Promise<T>) => ((transactions += 1), fn(tx)) };
     const r = await purgeExpiredSecurityEvents({ now: NOW }, { db: db as never });
     expect(r).toMatchObject({ deleted: SECURITY_EVENT_PURGE_BATCH + 17, complete: true });
-    expect(audits).toHaveLength(1);
-    expect(audits[0]).toMatchObject({ kind: "PURGE", actor: "SCHEDULER", rowCount: SECURITY_EVENT_PURGE_BATCH + 17, detail: "complete" });
+    expect(transactions).toBe(2);
+    expect(audits.map((a) => [a.kind, a.actor, a.rowCount, a.detail])).toEqual([
+      ["PURGE", "SCHEDULER", SECURITY_EVENT_PURGE_BATCH, "batch"],
+      ["PURGE", "SCHEDULER", 17, "complete"],
+    ]);
 
-    const empty = { ...db, $executeRaw: async () => 0 };
-    await purgeExpiredSecurityEvents({ now: NOW }, { db: empty as never });
-    expect(audits).toHaveLength(2);
-    expect(audits[1]).toMatchObject({ rowCount: 0 });
+    const emptyTx = { ...tx, $executeRaw: async () => 0 };
+    await purgeExpiredSecurityEvents({ now: NOW }, { db: { $transaction: async <T>(fn: (t: typeof emptyTx) => Promise<T>) => fn(emptyTx) } as never });
+    expect(audits).toHaveLength(3);
+    expect(audits[2]).toMatchObject({ rowCount: 0, detail: "complete" });
   });
 
   it("is triggerable only with the scheduler bearer secret", async () => {

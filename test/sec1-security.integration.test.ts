@@ -235,6 +235,33 @@ describeDb("SEC-1 — security integration (MySQL + Upstash-protocol Redis)", ()
       await db.securityEventAudit.deleteMany({ where: { kind: "PURGE", at: new Date(purgeNow) } });
     });
 
+    it("SEC-1C: a deletion never commits without its audit row (audit failure rolls the batch back)", async () => {
+      const base = { action: "SIGN_IN", outcome: "FAILED", networkSource: "UNAVAILABLE", policyVersion: "SEC-1.v1" };
+      const purgeNow = "2028-11-02T00:00:00.000Z";
+      const old = new Date("2028-07-01T00:00:00.000Z");
+      await db.securityEvent.create({ data: { ...base, id: `mon:sevt:RB${run}`, occurredAt: old, createdAt: old } });
+      const failingAudit = new Proxy(db, {
+        get(target, prop, receiver) {
+          if (prop !== "$transaction") return Reflect.get(target, prop, receiver);
+          return (fn: (tx: unknown) => Promise<unknown>) =>
+            target.$transaction((tx) =>
+              fn(new Proxy(tx, {
+                get(t, p, r) {
+                  if (p === "securityEventAudit") return { create: async () => { throw new Error("audit unavailable"); } };
+                  return Reflect.get(t, p, r);
+                },
+              })),
+            );
+        },
+      });
+      await expect(purgeExpiredSecurityEvents({ now: purgeNow }, { db: failingAudit as never })).rejects.toThrow("audit unavailable");
+      expect(await db.securityEvent.count({ where: { id: `mon:sevt:RB${run}` } })).toBe(1);
+      expect(await db.securityEventAudit.count({ where: { kind: "PURGE", at: new Date(purgeNow) } })).toBe(0);
+      await purgeExpiredSecurityEvents({ now: purgeNow }, { db });
+      expect(await db.securityEvent.count({ where: { id: `mon:sevt:RB${run}` } })).toBe(0);
+      await db.securityEventAudit.deleteMany({ where: { kind: "PURGE", at: new Date(purgeNow) } });
+    });
+
     it("records an operator read before it happens", async () => {
       await auditSecurityEventRead({ actor: `sec1-integration-${run}`, since: new Date(NOW), scope: "summary:24h", now: NOW }, { db });
       expect(await db.securityEventAudit.count({ where: { kind: "READ", actor: `sec1-integration-${run}` } })).toBe(1);
