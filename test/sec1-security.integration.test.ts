@@ -35,6 +35,7 @@ import {
   securityEventSink,
 } from "../src/server/security/security-event-service";
 import { createCapturingMailAdapter } from "../src/server/notifications/mail-port";
+import { dispatchEmailDeliveriesNow } from "../src/server/notifications/email-dispatcher";
 import { VERIFY_ACCOUNT_EMAIL_PATH } from "../src/server/account/account-verification-notice";
 import { createFakeSignUpThrottle } from "./support/sign-up-throttle-fake";
 import { ALLOW_ALL_AUTH_ADMISSION } from "./support/auth-admission-fake";
@@ -290,5 +291,34 @@ describeDb("SEC-1 — security integration (MySQL + Upstash-protocol Redis)", ()
       /* And the link still works afterwards. */
       expect((await confirm(token)).body).toEqual({ outcome: "VERIFIED" });
     });
+  });
+
+  it("SEC-1B: the dispatch hold keeps a sign-up's email durable and unsent until lifted", async () => {
+    const port = createCapturingMailAdapter();
+    const before = process.env.MONACADO_EMAIL_DISPATCH_MODE;
+    process.env.MONACADO_EMAIL_DISPATCH_MODE = "HOLD";
+    try {
+      const email = nextEmail();
+      const r = await signUp(email, { port });
+      expect(r.status).toBeLessThan(300);
+      expect(port.sent).toHaveLength(0);
+      const account = await db.account.findUniqueOrThrow({ where: { normalizedEmail: email } });
+      const row = await db.outboundEmailDelivery.findFirstOrThrow({
+        where: { subjectKind: "ACCOUNT_EMAIL", subjectRef: account.id },
+      });
+      expect(row.status).toBe("PENDING");
+      expect(account.emailVerifiedAt).toBeNull();
+      const held = await dispatchEmailDeliveriesNow({ deliveryIds: [row.id], now: NOW }, port, { db });
+      expect(held.claimed).toBe(0);
+      expect((await db.outboundEmailDelivery.findUniqueOrThrow({ where: { id: row.id } })).status).toBe("PENDING");
+
+      process.env.MONACADO_EMAIL_DISPATCH_MODE = "OPEN";
+      const lifted = await dispatchEmailDeliveriesNow({ deliveryIds: [row.id], now: NOW }, port, { db, origin: ORIGIN });
+      expect(lifted).toMatchObject({ claimed: 1, delivered: 1 });
+      expect(port.sent).toHaveLength(1);
+    } finally {
+      if (before === undefined) delete process.env.MONACADO_EMAIL_DISPATCH_MODE;
+      else process.env.MONACADO_EMAIL_DISPATCH_MODE = before;
+    }
   });
 });

@@ -106,6 +106,21 @@ const emptyResult = (): EmailDispatchCycleResult => ({
 });
 
 /**
+ * SEC-1B — the dispatch hold: an operator kill switch for ALL outbound email.
+ *
+ * `MONACADO_EMAIL_DISPATCH_MODE` unset or exactly `OPEN` sends as before. Any
+ * other value HOLDS: no delivery is claimed and nothing is sent, by the
+ * scheduler or by the immediate enqueue-then-send path. Held deliveries stay
+ * durable and due, so lifting the hold resumes them; nothing is dropped. A
+ * typo holds (fails closed), the same rule as the auth containment switches.
+ */
+export type EmailDispatchMode = "OPEN" | "HOLD";
+export function readEmailDispatchMode(env: Record<string, string | undefined> = process.env): EmailDispatchMode {
+  const raw = (env.MONACADO_EMAIL_DISPATCH_MODE ?? "").trim();
+  return raw === "" || raw === "OPEN" ? "OPEN" : "HOLD";
+}
+
+/**
  * Send one claimed delivery and record what happened.
  *
  * Exported so a test can drive a single message end to end without a batch, and
@@ -226,8 +241,9 @@ export async function runEmailDispatchCycle(
   deps: EmailDispatcherDeps = {},
 ): Promise<EmailDispatchCycleResult> {
   const limit = input.limit ?? DEFAULT_DISPATCH_LIMIT;
-  const mail = port ?? resolveMailPort(deps.env ?? process.env);
   const result = emptyResult();
+  if (readEmailDispatchMode(deps.env ?? process.env) === "HOLD") return result;
+  const mail = port ?? resolveMailPort(deps.env ?? process.env);
 
   result.recovered = await recoverStaleEmailClaims({ now: input.now, limit }, deps);
 
@@ -276,6 +292,7 @@ export async function dispatchEmailDeliveriesNow(
 ): Promise<EmailDispatchCycleResult> {
   const result = emptyResult();
   if (input.deliveryIds.length === 0) return result;
+  if (readEmailDispatchMode(deps.env ?? process.env) === "HOLD") return result;
 
   const mail = port ?? resolveMailPort(deps.env ?? process.env);
   const claims = await claimDueEmailDeliveries(
