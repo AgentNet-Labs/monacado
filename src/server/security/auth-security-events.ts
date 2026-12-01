@@ -14,17 +14,16 @@ import type {
   SecurityEventReport,
 } from "../../contracts/security/security-event";
 import { readContainmentMode } from "./auth-admission";
-import type { Env, TrustedNetworkObservation } from "./trusted-network";
-import {
-  evaluateNetworkEligibility,
-  NETWORK_NOT_ELIGIBLE_ERROR,
-  SEC1_DRAFT_NETWORK_ELIGIBILITY_POLICY,
-} from "./network-eligibility";
+import type { Env } from "./trusted-network";
+import { SecurityEventReason } from "../../contracts/security/security-event";
+import { REQUEST_NOT_PERMITTED } from "./network-security-policy";
 
 export interface ClassifiableResult {
   status: number;
   body: unknown;
   accountId?: string;
+  /** SEC-1B: specific reason behind a neutral refusal; never sent to the caller. */
+  securityReason?: string;
 }
 
 const MAX_SUBJECT_LENGTH = 320;
@@ -65,21 +64,24 @@ const accountIdOf = (result: ClassifiableResult): string | null => {
 export function classifyAuthResult(
   action: SecurityEventAction,
   result: ClassifiableResult,
-  input: { subjectEmail?: string | null; env?: Env; network?: TrustedNetworkObservation } = {},
+  input: { subjectEmail?: string | null; env?: Env } = {},
 ): SecurityEventReport {
   const env = input.env ?? process.env;
   const subject = { subjectEmail: input.subjectEmail ?? null };
   const error = errorOf(result.body);
   const s = result.status;
 
-  if (s === 403 && error === NETWORK_NOT_ELIGIBLE_ERROR) {
-    /* The evaluator is deterministic, so recomputing it here yields the exact
-       reason the handler refused with — specific in the record only. */
-    const reason =
-      input.network === undefined
-        ? "NETWORK_EVIDENCE_UNAVAILABLE"
-        : evaluateNetworkEligibility(input.network, SEC1_DRAFT_NETWORK_ELIGIBILITY_POLICY).reason;
-    return { action, outcome: "REFUSED", reason: reason === "ELIGIBLE" ? "NETWORK_EVIDENCE_UNAVAILABLE" : reason, ...subject };
+  if (s === 403 && error === REQUEST_NOT_PERMITTED) {
+    /* The handler's specific reason, carried beside the neutral answer and
+       never sent. Anything outside the closed vocabulary is recorded as the
+       generic evidence-unavailable code rather than as free text. */
+    const parsed = SecurityEventReason.safeParse(result.securityReason);
+    return {
+      action,
+      outcome: "REFUSED",
+      reason: parsed.success ? parsed.data : "NETWORK_EVIDENCE_UNAVAILABLE",
+      ...subject,
+    };
   }
   if (s === 403) return { action, outcome: "REFUSED", reason: "CROSS_ORIGIN", ...subject };
   if (s === 429) return { action, outcome: "THROTTLED", reason: null, ...subject };

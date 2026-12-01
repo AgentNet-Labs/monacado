@@ -59,7 +59,7 @@ import {
   type Env,
   type TrustedNetworkObservation,
 } from "../security/trusted-network";
-import { networkEligibilityRefusal, NETWORK_NOT_ELIGIBLE_ERROR } from "../security/network-eligibility";
+import { networkSecurityRefusal, REQUEST_NOT_PERMITTED } from "../security/network-security-policy";
 
 /**
  * SEC-1 interim rule (approved 2026-11-30): no password-reset email for an
@@ -116,6 +116,8 @@ export interface PasswordResetRouteResult {
   status: number;
   body: Record<string, unknown>;
   headers: Record<string, string>;
+  /** SEC-1B: the specific reason behind a neutral refusal. Recorded, never sent. */
+  securityReason?: string;
 }
 
 export interface PasswordResetRouteRequest {
@@ -207,11 +209,13 @@ export async function handlePasswordResetRequest(
     return refuse(503, codes.unavailable);
   }
 
-  /* SEC-1 network eligibility (US-only, no detected anonymizer). OFF unless
-     MONACADO_NETWORK_ELIGIBILITY_MODE is set; see network-eligibility.ts for
-     why. Decided before any budget is charged; neutral public answer. */
-  if (networkEligibilityRefusal(request.network ?? unavailableNetwork("SOURCE_NOT_CONFIGURED"), env) !== null) {
-    return refuse(403, NETWORK_NOT_ELIGIBLE_ERROR);
+  /* SEC-1B network security policy (deny detected anonymizers; fail closed on
+     missing evidence). OFF unless MONACADO_NETWORK_SECURITY_MODE is set — see
+     network-security-policy.ts. Before any budget is charged; neutral answer,
+     specific reason kept for the security event only. */
+  {
+    const denied = networkSecurityRefusal(request.network ?? unavailableNetwork("SOURCE_NOT_CONFIGURED"), env);
+    if (denied !== null) return { ...refuse(403, REQUEST_NOT_PERMITTED), securityReason: denied.reason };
   }
 
   /* SEC-1 network and aggregate admission, before the per-address budget and

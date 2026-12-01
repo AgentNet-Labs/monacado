@@ -42,7 +42,7 @@ export async function POST(request: Request): Promise<Response> {
 
   /* SEC-1: durable, pseudonymous evidence, written after the response. */
   securityEventSink(network, (task) => after(task))(
-    classifyAuthResult("SIGN_UP", result, { subjectEmail: submittedEmailOf(rawBody), network }),
+    classifyAuthResult("SIGN_UP", result, { subjectEmail: submittedEmailOf(rawBody) }),
   );
 
   return new Response(JSON.stringify(result.body), {
