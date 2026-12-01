@@ -74,6 +74,7 @@ const deploymentEnv = (): Record<string, string> => ({
   MONACADO_SMTP_SOCKET_TIMEOUT_MS: "5000",
   MONACADO_SMTP_SEND_TIMEOUT_MS: "5000",
   [SCHEDULER_SECRET_ENV_DEFAULT]: SCHEDULER_SECRET,
+  MONACADO_EMAIL_DISPATCH_MODE: "OPEN",
 });
 
 async function probeAccountIds(): Promise<string[]> {

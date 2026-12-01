@@ -20,11 +20,14 @@ const untouchable = new Proxy({}, {
   },
 }) as never;
 const HOLD = { MONACADO_EMAIL_DISPATCH_MODE: "HOLD" };
+const UNSET = {} as Record<string, string>;
 const NOW = "2026-12-01T00:00:00.000Z";
 
 describe("SEC-1B email dispatch hold", () => {
-  it("is OPEN only when unset or exactly OPEN; anything else holds", () => {
-    expect(readEmailDispatchMode({})).toBe("OPEN");
+  it("fails closed: OPEN only when explicitly set to exactly OPEN (ruling SEC-1C-6)", () => {
+    expect(readEmailDispatchMode({})).toBe("HOLD");
+    expect(readEmailDispatchMode({ MONACADO_EMAIL_DISPATCH_MODE: "" })).toBe("HOLD");
+    expect(readEmailDispatchMode({ MONACADO_EMAIL_DISPATCH_MODE: " OPEN " })).toBe("OPEN");
     expect(readEmailDispatchMode({ MONACADO_EMAIL_DISPATCH_MODE: "OPEN" })).toBe("OPEN");
     expect(readEmailDispatchMode(HOLD)).toBe("HOLD");
     expect(readEmailDispatchMode({ MONACADO_EMAIL_DISPATCH_MODE: "open" })).toBe("HOLD");
@@ -34,6 +37,13 @@ describe("SEC-1B email dispatch hold", () => {
     const port = createCapturingMailAdapter();
     const r = await runEmailDispatchCycle({ now: NOW }, port, { db: untouchable, env: HOLD });
     expect(r).toMatchObject({ recovered: 0, claimed: 0, delivered: 0 });
+    expect(port.sent).toHaveLength(0);
+  });
+
+  it("an unconfigured deployment sends nothing", async () => {
+    const port = createCapturingMailAdapter();
+    expect((await runEmailDispatchCycle({ now: NOW }, port, { db: untouchable, env: UNSET })).claimed).toBe(0);
+    expect((await dispatchEmailDeliveriesNow({ deliveryIds: ["mon:oed:X"], now: NOW }, port, { db: untouchable, env: UNSET })).claimed).toBe(0);
     expect(port.sent).toHaveLength(0);
   });
 

@@ -136,7 +136,7 @@ const trigger = (at: string, port?: MailPort, authorization = `Bearer ${SECRET}`
       db,
       origin: ORIGIN,
       providerName: "CAPTURE",
-      env: { [SCHEDULER_SECRET_ENV_DEFAULT]: SECRET },
+      env: { [SCHEDULER_SECRET_ENV_DEFAULT]: SECRET, MONACADO_EMAIL_DISPATCH_MODE: "OPEN" },
       ...(port !== undefined ? { port } : {}),
     },
   );
@@ -186,7 +186,7 @@ describeDb("1.27 — scheduled dispatch trigger", () => {
        open. It must be exactly as closed as the first, and — the part a pure
        auth-predicate test cannot show — a refusal must not have dispatched
        anything on its way to answering 401. */
-    const env = { [SCHEDULER_SECRET_ENV_DEFAULT]: SECRET };
+    const env = { [SCHEDULER_SECRET_ENV_DEFAULT]: SECRET, MONACADO_EMAIL_DISPATCH_MODE: "OPEN" };
 
     expect(isAuthorizedScheduledDispatch(`Bearer ${SECRET}`, env)).toBe(true);
     for (const header of [

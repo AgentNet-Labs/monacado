@@ -106,18 +106,17 @@ const emptyResult = (): EmailDispatchCycleResult => ({
 });
 
 /**
- * SEC-1B — the dispatch hold: an operator kill switch for ALL outbound email.
+ * SEC-1B/1C — the dispatch hold: an operator kill switch for ALL outbound email.
  *
- * `MONACADO_EMAIL_DISPATCH_MODE` unset or exactly `OPEN` sends as before. Any
- * other value HOLDS: no delivery is claimed and nothing is sent, by the
- * scheduler or by the immediate enqueue-then-send path. Held deliveries stay
- * durable and due, so lifting the hold resumes them; nothing is dropped. A
- * typo holds (fails closed), the same rule as the auth containment switches.
+ * FAIL CLOSED (owner ruling SEC-1C-6): email is sent only when
+ * `MONACADO_EMAIL_DISPATCH_MODE` is set to exactly `OPEN`. Unset, empty, a
+ * typo, or any other value HOLDS: no delivery is claimed and nothing is sent,
+ * by the scheduler or by the immediate enqueue-then-send path. Held deliveries
+ * stay durable and due, so setting OPEN resumes them; nothing is dropped.
  */
 export type EmailDispatchMode = "OPEN" | "HOLD";
 export function readEmailDispatchMode(env: Record<string, string | undefined> = process.env): EmailDispatchMode {
-  const raw = (env.MONACADO_EMAIL_DISPATCH_MODE ?? "").trim();
-  return raw === "" || raw === "OPEN" ? "OPEN" : "HOLD";
+  return (env.MONACADO_EMAIL_DISPATCH_MODE ?? "").trim() === "OPEN" ? "OPEN" : "HOLD";
 }
 
 /**
