@@ -29,6 +29,7 @@ import { readActiveMarketplacePolicy } from "../policy/marketplace-policy-servic
 import { outstandingAcceptanceAudiences, requiredAcceptanceAudiences } from "../policy/policy-acceptance-service";
 import { hasUsableSupportContactIn } from "../policy/support-contact-service";
 import { getPrisma } from "../db/client";
+import { deriveActivationProgress, type ActivationProgress } from "../../contracts/marketplace/activation-progress";
 
 type Db = ReturnType<typeof getPrisma>;
 
@@ -45,6 +46,8 @@ export interface AccountHomeReadiness {
   } | null;
   supportContactVerified: boolean;
   latestActivation: { decision: string | null; reasonCode: string | null } | null;
+  /** Stage, outstanding items, and whether submission is offered (Phase 1.46A completion). */
+  progress: ActivationProgress;
   canEditProfile: boolean;
   canAcceptPolicy: boolean;
   canRequestVerification: boolean;
@@ -58,6 +61,7 @@ export async function readAccountReadiness(
   db: Db | Prisma.TransactionClient,
   participant: { id: string; status: string },
   roles: ReadonlyArray<{ role: string; status: string }>,
+  account: { accountEmailVerified: boolean },
 ): Promise<AccountHomeReadiness | null> {
   const held = roles.filter((r) => r.status !== "REVOKED").map((r) => r.role);
   const audiences = requiredAcceptanceAudiences(held);
@@ -99,6 +103,16 @@ export async function readAccountReadiness(
     select: { decision: true, decisionReasonCode: true },
   });
 
+  const latestDecision = latest === null ? undefined : (latest.decision as "APPROVED" | "MORE_INFORMATION_REQUIRED" | "REJECTED" | null);
+  const progress = deriveActivationProgress({
+    participantStatus: status,
+    latestDecision,
+    accountEmailVerified: account.accountEmailVerified,
+    checklistComplete: PARTICIPANT_PROFILE_SECTIONS.every((s) => sections[s]),
+    policyAccepted: policy?.accepted === true,
+    supportContactVerified,
+  });
+
   return {
     sections,
     profileComplete: profile?.completeness === "COMPLETE",
@@ -108,6 +122,7 @@ export async function readAccountReadiness(
     canEditProfile: isDraftWritableParticipantStatus(status),
     canAcceptPolicy: ACCEPTING.includes(status) && policy !== null && !policy.accepted,
     canRequestVerification: !supportContactVerified && status !== "CLOSED",
-    canSubmit: status === "PROFILE_COMPLETE",
+    progress,
+    canSubmit: progress.canSubmit,
   };
 }

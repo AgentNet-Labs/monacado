@@ -44,7 +44,7 @@ VERIFIED or LOCAL.
 | Per-party payables recorded at sale | §17.5 | **VERIFIED** (TEST) | `ProceedsObligation` per party, `PENDING` | — |
 | Participant activation prerequisites reachable in Production | §5, §7 | **LOCAL** | 1.46A routes, `/account` steps 1–4, `operator:activation-decide`, `ParticipantReadinessAct`; policy acceptance and verification request made atomic by 1.46A-R | 1.46A-R keeps |
 | Monacado underwriting / commerce approval replaces Stripe readiness | §5, §11 | APPROVED (rule); EXTERNAL (D10 process) | `ParticipantCommerceApproval` exists | 1.46B |
-| Remove payment-readiness gates (activation, Product, Offer, Storefront, promoted Listing, risk flag) | §31.7 | APPROVED | Gates exist | 1.46B |
+| Remove payment-readiness gates (activation, Product, Offer, Storefront, promoted Listing, risk flag) | §31.7 | APPROVED; **activation: LOCAL** | Activation gate removed by Phase 1.46A completion (not pushed); Product, Offer, Storefront, promoted Listing, risk flag gates exist | 1.46A completion (activation) / 1.46B (rest) |
 | Remove 1.46A payment commands, capability, acts, UI step | §31.7 | **LOCAL** | Removed by the 1.46A-R commit (not pushed); DB integration suite not yet re-run (local test database lost) | 1.46A-R |
 | Remove Connect adapter, services, contracts, fixtures | §31.7 | APPROVED | Exist | 1.46B |
 | Drop `ParticipantPaymentAccount*` tables | §31.7 | EXTERNAL (D11) | Production had 0 participants at the Phase 1.46 deployment check, so no rows; re-verify row counts and dependencies before removal | 1.46B or later |

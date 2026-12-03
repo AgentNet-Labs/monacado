@@ -14,9 +14,10 @@
  *
  * Phase 1.46A Revision (Governance G1-14) removed the payment-account
  * registration, onboarding-link, and readiness-sync commands: Sellers and
- * Promoters do not hold provider payment accounts (Contract §31.7). Until
- * Phase 1.46B removes the payment-readiness prerequisite, an approval still
- * refuses with `PAYMENT_NOT_READY`; the dry run reports it.
+ * Promoters do not hold provider payment accounts (Contract §31.7). Phase
+ * 1.46A (Participant Activation Completion) removed the payment-readiness
+ * approval prerequisite and retired the provider decision reasons. The same
+ * decision is also available to an entitled operator at `/operator/activations`.
  *
  * Dry run unless `--execute` and the exact `--confirm=` phrase it prints. A dry
  * run reads and writes nothing and contacts no provider. Target isolation,

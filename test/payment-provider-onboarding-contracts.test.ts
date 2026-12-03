@@ -26,6 +26,7 @@ import {
   ACTIVATION_DECISION_REASON_CODES,
   ACTIVATION_PHASE_WRITABLE_PARTICIPANT_STATUSES,
   REASON_CODES_BY_DECISION,
+  RETIRED_ACTIVATION_DECISION_REASON_CODES,
   DecideParticipantActivationInput,
   RESTRICTION_SCOPE_REQUIRED_STATUSES,
   evaluateActivationApproval,
@@ -62,7 +63,6 @@ const approvalInput = (overrides: Record<string, unknown> = {}) => ({
   participantStatus: "UNDER_REVIEW" as const,
   profileComplete: true,
   roles: [{ role: "SELLER" as const, status: "PENDING_ACTIVATION" as const }],
-  paymentReadiness: "ENABLED" as const,
   /* Phase 1.3 added two prerequisites. These fixtures satisfy both so the 0M.8
      assertions below keep testing what they were written to test — provider
      readiness and review state — rather than incidentally failing on a
@@ -369,18 +369,12 @@ describe("0M.8 · approval prerequisites", () => {
     });
   });
 
-  it("requires provider readiness ENABLED", () => {
-    for (const readiness of ["NOT_STARTED", "DETAILS_REQUIRED", "PENDING_PROVIDER", "DISABLED"] as const) {
-      const out = evaluateActivationApproval(approvalInput({ paymentReadiness: readiness }));
-      expect(out.decision).toBe("DENY");
-      expect(out.refusalCodes).toContain("PAYMENT_NOT_ENABLED");
-    }
-  });
-
-  it("distinguishes a provider hold from a provider that has not finished", () => {
-    const out = evaluateActivationApproval(approvalInput({ paymentReadiness: "RESTRICTED" }));
-    expect(out.refusalCodes).toContain("PAYMENT_RESTRICTED");
-    expect(out.refusalCodes).not.toContain("PAYMENT_NOT_ENABLED");
+  /* Phase 1.46A (Contract §31.7, G1-14): Sellers and Promoters hold no provider
+     payment account, so provider readiness is not an approval prerequisite. */
+  it("does not consult provider payment readiness — the input has no payment field", () => {
+    expect(() => evaluateActivationApproval(approvalInput({ paymentReadiness: "ENABLED" }))).toThrow();
+    expect(ACTIVATION_APPROVAL_REFUSAL_CODES).not.toContain("PAYMENT_NOT_ENABLED");
+    expect(ACTIVATION_APPROVAL_REFUSAL_CODES).not.toContain("PAYMENT_RESTRICTED");
   });
 
   it("requires a submitted review", () => {
@@ -410,7 +404,7 @@ describe("0M.8 · approval prerequisites", () => {
         participantStatus: "DRAFT",
         profileComplete: false,
         roles: [],
-        paymentReadiness: "NOT_STARTED",
+        hasVerifiedSupportContact: false,
       }),
     );
     expect(out.refusalCodes).toEqual(
@@ -418,7 +412,7 @@ describe("0M.8 · approval prerequisites", () => {
         "NO_ACTIVATION_UNDER_REVIEW",
         "PROFILE_NOT_COMPLETE",
         "NO_ACTIVATABLE_ROLE",
-        "PAYMENT_NOT_ENABLED",
+        "NO_VERIFIED_SUPPORT_CONTACT",
       ]),
     );
   });
@@ -492,10 +486,20 @@ describe("0M.8 · decision outcomes and their evidence", () => {
     expect(participantStatusAfterDecision("REJECTED")).toBeNull();
   });
 
-  it("pairs each reason code with exactly one decision", () => {
+  it("pairs each reason code with exactly one decision, except the retired provider codes", () => {
     const all = Object.values(REASON_CODES_BY_DECISION).flat();
     expect(new Set(all).size).toBe(all.length);
-    expect([...all].sort()).toEqual([...ACTIVATION_DECISION_REASON_CODES].sort());
+    expect([...all, ...RETIRED_ACTIVATION_DECISION_REASON_CODES].sort()).toEqual(
+      [...ACTIVATION_DECISION_REASON_CODES].sort(),
+    );
+  });
+
+  it("refuses the retired provider reason codes for every decision (Contract §31.7)", () => {
+    for (const code of RETIRED_ACTIVATION_DECISION_REASON_CODES) {
+      for (const decision of ["APPROVED", "MORE_INFORMATION_REQUIRED", "REJECTED"] as const) {
+        expect(isCoherentDecisionReason(decision, code)).toBe(false);
+      }
+    }
   });
 
   it("refuses an audit row that argues with itself", () => {

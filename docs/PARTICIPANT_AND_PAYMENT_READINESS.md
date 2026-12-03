@@ -8,10 +8,15 @@
 > (implemented locally, 2026-11-11). The participant prerequisite routes,
 > readiness-act audit, and `operator:activation-decide` remain. This spec now
 > describes the revised mechanism; the removed parts survive only in git
-> history. **Until Phase 1.46B** removes the payment-readiness prerequisite
-> from activation, an approval still refuses `PAYMENT_NOT_ENABLED`, and no
-> caller can now establish payment readiness — so no participant can be
-> approved in production between 1.46A-R and 1.46B.
+> history.
+>
+> **Phase 1.46A — Participant Activation Completion** (implemented locally,
+> 2026-12-03) removes the payment-readiness prerequisite from activation
+> approval (the activation slice of 1.46B), retires the provider decision
+> reasons for new decisions, adds the operator review queue and web decision
+> route, and shows the participant its stage, outstanding items, and the
+> decision's reason. See §5. Storefront, Offer, Product, and promoted-Listing
+> commerce gates still read payment readiness until 1.46B.
 
 **Status:** implemented locally. Migration
 `20261103120000_add_participant_readiness_act` is additive and **must be applied
@@ -51,7 +56,7 @@ existing service that owns it.
 | Support-contact verification **request** | **Participant** | `POST /api/participant/support-contact/verification` | `requestEmailContactVerification` |
 | Support-contact verification **proof** | **Holder of the mailbox** | `/verify-email?token=…` (unchanged) | `consumeVerificationChallenge` |
 | Activation submission | **Participant** | `POST /api/participant/activation` | `submitParticipantForActivation` |
-| Activation decision | **Operator** (`activation:review`) | `npm run operator:activation-decide` | `decideParticipantActivation` |
+| Activation decision | **Operator** (`activation:review`) | `/operator/activations` → `POST /api/internal/participants/{id}/activation-decision`, or `npm run operator:activation-decide` | `decideParticipantActivation` (one path for both) |
 
 The `/account` page shows the participant's four steps (checklist, policy,
 support email, review) with a control for each of the four acts that are
@@ -129,11 +134,10 @@ nothing.
 self-review checks and the same approval evaluation as the decision — and
 reports every refusal without writing. The execute runs
 `decideParticipantActivation` with every existing prerequisite and refusal
-intact: `UNDER_REVIEW`, complete profile, activatable role, payment `ENABLED`,
-every required policy audience accepted, and a verified support contact.
-
-The payment `ENABLED` prerequisite is unchanged in this revision and is Phase
-1.46B's to remove; it reads only records written before the revision.
+intact: `UNDER_REVIEW`, complete profile, activatable role, every required
+policy audience accepted, and a verified support contact. Provider payment
+readiness is **not** a prerequisite (removed by Phase 1.46A completion,
+Contract §31.7).
 
 **Seller and Promoter are evaluated independently.** Each participant has its
 own prerequisites and its own acceptance audience (`SELLER` / `PROMOTER`); one
@@ -202,12 +206,53 @@ participant's account).
 3. **Each completes their own steps on `/account`:** checklist, Marketplace
    Policy acceptance, support-email verification (click the emailed link), and
    **Submit for review**.
-4. **Payment readiness — blocked until Phase 1.46B.** No participant payment
-   account is created or onboarded (Contract §31.7). Approval still refuses
-   `PAYMENT_NOT_ENABLED` until 1.46B removes the prerequisite.
-5. **Decide**, per participant:
+4. **No payment account.** No participant payment account is created or
+   onboarded (Contract §31.7); approval does not require one.
+5. **Decide**, per participant: signed in as the staff account, open
+   `/operator/activations`, read each entry's outstanding list, and record the
+   decision with its reason. Or, from the CLI:
    `npm run operator:activation-decide -- --target=production --actor=<staff> --participant=<id>`
    — read the dry run's `approvalRefusals`; execute only when it is empty.
 6. Continue with the existing 1.46 sequence: commerce approval, tax
    classification, risk-policy bootstrap, Storefront go-live, Products, Offer,
    Promotion Authorization, acceptance, promoted Listing, checkout.
+
+## 5. Participant Activation Completion (Phase 1.46A, local)
+
+**What changed.**
+
+| Area | Change |
+| --- | --- |
+| Approval | `evaluateActivationApproval` takes no payment field and has no `PAYMENT_NOT_ENABLED` / `PAYMENT_RESTRICTED` refusal. Approval requires: `UNDER_REVIEW`, complete profile (account email, checklist, terms), an activatable role, every role's policy audience accepted, a verified support contact, and no active suspension. |
+| Decision reasons | `PROVIDER_ONBOARDING_INCOMPLETE` and `PROVIDER_DECLINED` are `RETIRED_ACTIVATION_DECISION_REASON_CODES`: still parseable on historical rows, refused as incoherent for every new decision (CLI and web). |
+| Operator queue | `listActivationReviewQueue` — `activation:review` checked first; undecided activations oldest first (bounded at 50; one short read transaction per entry); the reviewer's own participant omitted; each entry carries the mName, roles, submission instant, suspension flag, and the same approval evaluation the decision runs. No name, email, profile content, or support address. |
+| Operator decision | `POST /api/internal/participants/{participantId}/activation-decision`, body `{ decision, reasonCode }` only. The reviewer is the session's account; the instant is the server's. Calls `decideParticipantActivation` — the same path as the CLI. |
+| Operator page | `/operator/activations`: signed-out → `/sign-in`; no grant → not found. Approve is offered only when nothing is outstanding; every decision asks for confirmation. |
+| Participant page | `/account` shows the stage (`SETUP`, `READY_TO_SUBMIT`, `SUBMITTED`, `MORE_INFORMATION_REQUIRED`, `NOT_APPROVED`, `APPROVED`, …), what each stage permits, every outstanding item, and the latest decision with its reason. A rejection is shown as "Not approved" although the status stays `UNDER_REVIEW`. "Submit for review" is offered only when nothing an approval checks is outstanding. |
+
+**Unchanged.** The submission route's gate (`PROFILE_COMPLETE` + an
+activatable role); the single-claim concurrency guard on decisions (the
+`undecidedForParticipantId` unique marker and conditional update); self-review
+refusal; suspension dominance; the readiness-act audit; every participant route.
+
+**Audit.** The decision row names its actor (`decidedByActorId` = the session's
+account), reason code, and instant; history is append-only (one row per
+submission). The queue and the page write nothing.
+
+**Open decisions (not implemented; need a ruling).**
+
+1. **Resubmission after `REJECTED`.** A rejection leaves the participant
+   `UNDER_REVIEW` with no pending activation; it cannot edit its profile or
+   resubmit, and no path returns it to setup. Whether a rejected participant may
+   reapply, after what interval, and by whose act, is a policy decision.
+2. **Submission gate.** The page offers submission only once the support contact
+   is verified and every audience is accepted; the route still admits a
+   submission from `PROFILE_COMPLETE` (as documented in
+   `MARKETPLACE_ACCOUNT_ROLE_AND_ACTIVATION_ARCHITECTURE.md`). Whether the route
+   should refuse such a submission is a ruling for that document.
+3. **Commerce gates (Phase 1.46B).** Storefront go-live, Offer publication,
+   Product activation, and promoted Listing still require provider payment
+   readiness `ENABLED`, which no caller can establish. An approved participant can
+   draft but cannot go live until 1.46B replaces those gates (the Product
+   activation basis needs a migration).
+

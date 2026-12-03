@@ -520,6 +520,102 @@ export async function previewActivationDecision(
   }
 }
 
+/** One submitted activation awaiting a decision, as the review queue shows it. */
+export interface ActivationReviewQueueEntry {
+  participantId: string;
+  /** The participant's mName — the only participant identity shown to staff here. */
+  marketplaceName: string | null;
+  participantStatus: ParticipantStatus;
+  roles: Array<{ role: string; status: string }>;
+  submittedAt: string;
+  /** An ACTIVE suspension refuses any approval (Phase 1.15). */
+  suspended: boolean;
+  /** Every outstanding approval refusal — empty when an approval would pass. */
+  approvalRefusals: string[];
+}
+
+/** The queue is bounded; the oldest submissions are shown first. */
+export const ACTIVATION_REVIEW_QUEUE_LIMIT = 50;
+
+/**
+ * The activations awaiting a decision (Phase 1.46A, operator review UI).
+ *
+ * The same two gates as the decision, in the same order: the persisted
+ * `activation:review` grant is resolved first, outside any query about a
+ * participant, so an unauthorized caller learns nothing — not even whether the
+ * queue is empty. The reviewer's own participant is left out of the queue
+ * entirely (self-review is refused, so it is not shown as decidable).
+ *
+ * Each entry carries the SAME approval evaluation the decision runs
+ * (`readApprovalIn`), so what the page shows as outstanding is exactly what an
+ * approval would refuse. Read-only; writes nothing. No name, email, profile
+ * content, or support address is read — the mName identifies the participant.
+ */
+export async function listActivationReviewQueue(
+  input: { reviewerAccountId: string },
+  deps: ActivationServiceDeps = {},
+): Promise<ActivationReviewQueueEntry[]> {
+  const db = deps.db ?? getPrisma();
+  const reviewer = await resolveInternalAuthorizationSubject(input.reviewerAccountId, { db });
+  const authorization = canReviewParticipantActivation(reviewer);
+  if (!isInternallyAuthorized(authorization)) {
+    throw new ActivationReviewerNotAuthorizedError([...authorization.reasonCodes]);
+  }
+  try {
+    const pending = await db.participantActivation.findMany({
+      where: { undecidedForParticipantId: { not: null } },
+      orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
+      take: ACTIVATION_REVIEW_QUEUE_LIMIT + 1,
+      select: { participantId: true, submittedAt: true },
+    });
+    const entries: ActivationReviewQueueEntry[] = [];
+    for (const row of pending) {
+      /* One short read transaction per entry — each entry is internally
+         consistent, exactly as the CLI's single-participant preview is, and no
+         transaction spans the whole queue (Prisma's interactive-transaction
+         timeout would bound the queue by database latency otherwise). */
+      const entry = await db.$transaction(async (tx) => {
+        const participant = await tx.marketplaceParticipant.findUnique({
+          where: { id: row.participantId },
+          select: { id: true, accountId: true, status: true, marketplaceName: true },
+        });
+        if (participant === null || participant.accountId === input.reviewerAccountId) return null;
+        /* Decided between the queue read and this one: no longer pending. */
+        const stillPending = await tx.participantActivation.findUnique({
+          where: { undecidedForParticipantId: participant.id },
+          select: { id: true },
+        });
+        if (stillPending === null) return null;
+        const status = participant.status as ParticipantStatus;
+        const roles = await tx.marketplaceRoleAssignment.findMany({
+          where: { participantId: participant.id },
+          orderBy: { role: "asc" },
+          select: { role: true, status: true },
+        });
+        const suspensions = await tx.participantSuspension.count({
+          where: { participantId: participant.id, status: "ACTIVE" },
+        });
+        const approval = await readApprovalIn(tx, participant.id, status);
+        return {
+          participantId: participant.id,
+          marketplaceName: participant.marketplaceName,
+          participantStatus: status,
+          roles: roles.map((r) => ({ role: r.role, status: r.status })),
+          submittedAt: row.submittedAt.toISOString(),
+          suspended: suspensions > 0,
+          approvalRefusals: [...approval.refusalCodes],
+        } satisfies ActivationReviewQueueEntry;
+      });
+      if (entry !== null) entries.push(entry);
+      if (entries.length === ACTIVATION_REVIEW_QUEUE_LIMIT) break;
+    }
+    return entries;
+  } catch (error) {
+    if (isDomainError(error)) throw error;
+    throw new ParticipantPersistenceFailureError("listActivationReviewQueue", error);
+  }
+}
+
 /** Every activation for a participant, newest submission first. Append-only history. */
 export async function getParticipantActivationHistory(
   participantId: string,
@@ -695,8 +791,6 @@ async function readApprovalIn(
     orderBy: { role: "asc" },
   });
 
-  const paymentReadiness: PaymentReadinessStatus = await readReadinessIn(tx, participantId);
-
   /* — Phase 1.3 prerequisites —
    *
    * Both are READ here and SUPPLIED to the evaluator, which stays pure. An
@@ -734,7 +828,6 @@ async function readApprovalIn(
       role: r.role as "SELLER" | "PROMOTER" | "BUYER",
       status: r.status as RoleAssignmentStatus,
     })),
-    paymentReadiness,
     outstandingPolicyAudiences,
     hasVerifiedSupportContact,
   });

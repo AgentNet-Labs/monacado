@@ -23,6 +23,7 @@ import type {
   DeliveryMode,
   GeneralAvailabilityState,
 } from "../../src/contracts/product/product.capsule";
+import type { ActivationOutstandingItem, ActivationStage } from "../../src/contracts/marketplace/activation-progress";
 import type { ProductCompletenessGap } from "../../src/contracts/product/product-completeness";
 import type {
   ProductActivationBlocker,
@@ -577,3 +578,64 @@ export const ACTIVATION_DECISION_LABELS: Readonly<Record<string, string>> = {
   MORE_INFORMATION_REQUIRED: "More information needed",
 };
 export const ACTIVATION_PENDING_LABEL = "Submitted — awaiting review";
+
+// — Activation progress (Phase 1.46A, Participant Activation Completion) —
+
+/** The participant's stage, in place of the raw status (a rejection leaves the status UNDER_REVIEW). */
+export const ACTIVATION_STAGE_LABELS: Readonly<Record<ActivationStage, string>> = {
+  SETUP: "Setup in progress",
+  READY_TO_SUBMIT: "Ready to submit for review",
+  SUBMITTED: "Submitted — awaiting Monacado's review",
+  MORE_INFORMATION_REQUIRED: "More information needed",
+  NOT_APPROVED: "Not approved",
+  APPROVED: "Approved",
+  RESTRICTED: "Approved, with restrictions",
+  SUSPENDED: "Suspended",
+  CLOSED: "Closed",
+};
+
+/** What the participant can do at each stage, in one or two sentences. */
+export const ACTIVATION_STAGE_GUIDANCE: Readonly<Record<ActivationStage, string>> = {
+  SETUP:
+    "Finish the items listed below. You can draft storefronts and products privately meanwhile; nothing is public until you are approved.",
+  READY_TO_SUBMIT: "Everything Monacado checks is in place. Submit for review when you're ready.",
+  SUBMITTED:
+    "Monacado is reviewing your setup. Your checklist is locked while it's under review; you can keep drafting privately.",
+  MORE_INFORMATION_REQUIRED:
+    "Monacado needs more information before it can approve you. Update your checklist below, save it, then submit for review again.",
+  NOT_APPROVED:
+    "Monacado did not approve this submission. It can't be changed or resubmitted from this page.",
+  APPROVED:
+    "Your Seller and Promoter roles are active. Taking a storefront, product, or offer live is a separate step shown beside each one.",
+  RESTRICTED: "You're approved, but Monacado has restricted some actions on your account.",
+  SUSPENDED: "Monacado has suspended your marketplace participation. Nothing can be sold or promoted.",
+  CLOSED: "You closed your marketplace participation.",
+};
+
+/** One line per participant-side prerequisite still outstanding. */
+export const ACTIVATION_OUTSTANDING_LABELS: Readonly<Record<ActivationOutstandingItem, string>> = {
+  ACCOUNT_EMAIL_UNVERIFIED: "Verify your account email address.",
+  CHECKLIST_INCOMPLETE: "Complete every item on the setup checklist (step 1).",
+  POLICY_NOT_ACCEPTED: "Read and accept the Marketplace Policy (step 2).",
+  SUPPORT_EMAIL_UNVERIFIED: "Verify your support email (step 3).",
+};
+export const ACTIVATION_OUTSTANDING_HEADING = "Still needed before review:";
+
+/** Why Monacado decided as it did — the decision's closed reason code, in words. */
+export const ACTIVATION_DECISION_REASON_LABELS: Readonly<Record<string, string>> = {
+  PREREQUISITES_SATISFIED: "Every requirement was met.",
+  PROFILE_SECTION_OUTSTANDING: "Part of your setup needs more detail.",
+  ADDITIONAL_VERIFICATION_REQUESTED: "Monacado needs additional verification from you.",
+  NOT_ELIGIBLE_UNDER_POLICY: "The setup isn't eligible under the current Marketplace Policy.",
+  SUBMISSION_WITHDRAWN: "The submission was withdrawn or duplicated.",
+  PROVIDER_ONBOARDING_INCOMPLETE: "A payment setup step was outstanding.",
+  PROVIDER_DECLINED: "A payment setup step was declined.",
+};
+
+/** "Last decision: More information needed — Part of your setup needs more detail." */
+export function formatLatestDecision(latest: { decision: string | null; reasonCode: string | null }): string {
+  if (latest.decision === null) return ACTIVATION_PENDING_LABEL;
+  const label = ACTIVATION_DECISION_LABELS[latest.decision] ?? latest.decision;
+  const reason = latest.reasonCode === null ? undefined : ACTIVATION_DECISION_REASON_LABELS[latest.reasonCode];
+  return reason === undefined ? `Last decision: ${label}.` : `Last decision: ${label} — ${reason}`;
+}

@@ -95,8 +95,11 @@ import {
   formatRetailPrice,
   READINESS_HEADING,
   READINESS_INTRO,
-  ACTIVATION_DECISION_LABELS,
-  ACTIVATION_PENDING_LABEL,
+  ACTIVATION_STAGE_LABELS,
+  ACTIVATION_STAGE_GUIDANCE,
+  ACTIVATION_OUTSTANDING_HEADING,
+  ACTIVATION_OUTSTANDING_LABELS,
+  formatLatestDecision,
 } from "./account-home-copy";
 import { OnboardingForm } from "./onboarding-form";
 import { PlacementForm } from "./placement-form";
@@ -168,7 +171,13 @@ export default async function AccountPage() {
           ) : (
             <>
               <p className="auth-status">
-                Marketplace status: {PARTICIPANT_STATUS_LABELS[marketplace!.status]}
+                {/* Phase 1.46A completion: the stage reads the latest decision too,
+                    so a rejection (status still UNDER_REVIEW) is not shown as
+                    "under review". */}
+                Marketplace status:{" "}
+                {home.readiness !== null
+                  ? ACTIVATION_STAGE_LABELS[home.readiness.progress.stage]
+                  : PARTICIPANT_STATUS_LABELS[marketplace!.status]}
               </p>
               {/* Phase 1.43 — the participant's own mName: what other
                   participants see in place of the name and email above.
@@ -203,6 +212,20 @@ export default async function AccountPage() {
           <section className="account-section" aria-labelledby="account-readiness-heading">
             <h2 id="account-readiness-heading">{READINESS_HEADING}</h2>
             <p className="auth-status">{READINESS_INTRO}</p>
+            <p className="auth-status account-readiness-stage">
+              {ACTIVATION_STAGE_LABELS[home.readiness.progress.stage]}
+            </p>
+            <p className="auth-hint">{ACTIVATION_STAGE_GUIDANCE[home.readiness.progress.stage]}</p>
+            {home.readiness.progress.outstanding.length > 0 ? (
+              <div className="account-readiness-outstanding">
+                <p className="auth-hint">{ACTIVATION_OUTSTANDING_HEADING}</p>
+                <ul>
+                  {home.readiness.progress.outstanding.map((item) => (
+                    <li key={item}>{ACTIVATION_OUTSTANDING_LABELS[item]}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             <h3>1. Setup checklist</h3>
             {home.readiness.canEditProfile ? (
               <ProfileChecklistForm
@@ -220,12 +243,7 @@ export default async function AccountPage() {
             />
             <h3>4. Review</h3>
             {home.readiness.latestActivation !== null ? (
-              <p className="auth-hint">
-                {home.readiness.latestActivation.decision === null
-                  ? ACTIVATION_PENDING_LABEL
-                  : (ACTIVATION_DECISION_LABELS[home.readiness.latestActivation.decision] ??
-                    home.readiness.latestActivation.decision)}
-              </p>
+              <p className="auth-hint">{formatLatestDecision(home.readiness.latestActivation)}</p>
             ) : null}
             {home.readiness.canSubmit ? <SubmitForReviewButton /> : null}
           </section>

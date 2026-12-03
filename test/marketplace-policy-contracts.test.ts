@@ -55,7 +55,6 @@ const approvalInput = (overrides: Record<string, unknown> = {}) => ({
   participantStatus: "UNDER_REVIEW" as const,
   profileComplete: true,
   roles: [{ role: "SELLER" as const, status: "PENDING_ACTIVATION" as const }],
-  paymentReadiness: "ENABLED" as const,
   outstandingPolicyAudiences: [] as Array<"SELLER" | "PROMOTER">,
   hasVerifiedSupportContact: true,
   ...overrides,

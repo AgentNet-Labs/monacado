@@ -68,7 +68,6 @@ import { AccountId } from "../account/account";
 import { MARKETPLACE_PARTICIPANT_ID_RE } from "./identity";
 import {
   ParticipantStatus,
-  PaymentReadinessStatus,
   isActivatableRole,
   type MarketplaceRole,
   type RoleAssignmentStatus,
@@ -195,10 +194,13 @@ export const ACTIVATION_APPROVAL_REFUSAL_CODES = [
   "PROFILE_NOT_COMPLETE",
   /** No SELLER or PROMOTER role that could be activated is held. */
   "NO_ACTIVATABLE_ROLE",
-  /** The provider has not reported `ENABLED`. */
-  "PAYMENT_NOT_ENABLED",
-  /** The provider has withheld capability on a previously enabled account. */
-  "PAYMENT_RESTRICTED",
+  /*
+   * `PAYMENT_NOT_ENABLED` and `PAYMENT_RESTRICTED` were removed in Phase 1.46A
+   * (Participant Activation Completion). Provider payment readiness is not an
+   * activation prerequisite: Sellers and Promoters hold no provider payment
+   * account (Contract §31.7, Governance G1-14). Refusal codes are never
+   * persisted, so no stored row carries them.
+   */
   /**
    * The current ACTIVE marketplace policy has not been accepted for every
    * audience the participant's roles require (Phase 1.3).
@@ -253,7 +255,6 @@ export const ActivationApprovalInput = z.strictObject({
       }),
     )
     .max(3),
-  paymentReadiness: PaymentReadinessStatus,
   /**
    * Audiences whose acceptance of the ACTIVE policy is still outstanding
    * (Phase 1.3).
@@ -291,7 +292,7 @@ export type ActivationApprovalDecision = z.infer<typeof ActivationApprovalDecisi
  *
  * **Collects every refusal rather than returning the first.** A reviewer told
  * only "profile incomplete", who then fixes it and is told "payment not
- * enabled", has been made to discover the requirements one round trip at a time.
+ * policy not accepted", has been made to discover the requirements one round trip at a time.
  * `canSubmitActivation` returns a single code because it answers a caller's
  * yes/no; this answers a reviewer's "what is outstanding".
  *
@@ -302,9 +303,9 @@ export type ActivationApprovalDecision = z.infer<typeof ActivationApprovalDecisi
  *     passed. It therefore has no parameter a caller could use to assert its own
  *     authorization, and an unauthorized caller learns nothing about the
  *     participant from a refusal.
- *   - **It never infers payment readiness.** `ENABLED` is required and is the
- *     provider's answer; there is no branch where Monacado's approval supplies
- *     it. That is the 0M.1 §5 separation, enforced here rather than described.
+ *   - **It never consults provider payment readiness** (Phase 1.46A, Contract
+ *     §31.7). Sellers and Promoters hold no provider payment account, so the
+ *     input has no payment field and no refusal can come from one.
  *   - **It never consults risk.** No score, classification, reserve, or
  *     restriction scope is a parameter. Those are `0M.R1`, and a phase that
  *     accepted them "just as an optional input" would have implemented the
@@ -328,12 +329,6 @@ export function evaluateActivationApproval(input: ActivationApprovalInput): Acti
     (r) => isActivatableRole(r.role as MarketplaceRole) && r.status !== "REVOKED",
   );
   if (activatable.length === 0) refusalCodes.push("NO_ACTIVATABLE_ROLE");
-
-  if (parsed.paymentReadiness === "RESTRICTED") {
-    refusalCodes.push("PAYMENT_RESTRICTED");
-  } else if (parsed.paymentReadiness !== "ENABLED") {
-    refusalCodes.push("PAYMENT_NOT_ENABLED");
-  }
 
   /* Phase 1.3 — a participant may not be admitted to trade without having
      undertaken the terms that govern trading. */
@@ -414,13 +409,24 @@ export const REASON_CODES_BY_DECISION: Record<
   readonly ActivationDecisionReasonCode[]
 > = Object.freeze({
   APPROVED: ["PREREQUISITES_SATISFIED"],
-  MORE_INFORMATION_REQUIRED: [
-    "PROFILE_SECTION_OUTSTANDING",
-    "PROVIDER_ONBOARDING_INCOMPLETE",
-    "ADDITIONAL_VERIFICATION_REQUESTED",
-  ],
-  REJECTED: ["NOT_ELIGIBLE_UNDER_POLICY", "PROVIDER_DECLINED", "SUBMISSION_WITHDRAWN"],
+  MORE_INFORMATION_REQUIRED: ["PROFILE_SECTION_OUTSTANDING", "ADDITIONAL_VERIFICATION_REQUESTED"],
+  REJECTED: ["NOT_ELIGIBLE_UNDER_POLICY", "SUBMISSION_WITHDRAWN"],
 });
+
+/**
+ * Reason codes no new decision may record (Phase 1.46A, Contract §31.7).
+ *
+ * `PROVIDER_ONBOARDING_INCOMPLETE` and `PROVIDER_DECLINED` describe a payment
+ * provider's onboarding of the participant, which no longer exists: Sellers and
+ * Promoters hold no provider payment account (Governance G1-14). They stay in
+ * `ACTIVATION_DECISION_REASON_CODES` so any historical row still parses, and are
+ * absent from `REASON_CODES_BY_DECISION`, so every decision path refuses them as
+ * incoherent.
+ */
+export const RETIRED_ACTIVATION_DECISION_REASON_CODES = [
+  "PROVIDER_ONBOARDING_INCOMPLETE",
+  "PROVIDER_DECLINED",
+] as const satisfies readonly ActivationDecisionReasonCode[];
 
 export function isCoherentDecisionReason(
   decision: ActivationDecision,

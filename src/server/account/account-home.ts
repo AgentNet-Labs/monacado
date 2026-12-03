@@ -453,7 +453,7 @@ export async function readAccountHome(
   const promoter =
     participant !== null && held.has("PROMOTER") ? await readPromoterHome(db, accountId, participant.id, now) : null;
 
-  const readiness = participant === null ? null : await readAccountReadiness(db, participant, roles);
+  const readiness = participant === null ? null : await readAccountReadiness(db, participant, roles, { accountEmailVerified: account.emailVerifiedAt !== null });
 
   return {
     promoter,

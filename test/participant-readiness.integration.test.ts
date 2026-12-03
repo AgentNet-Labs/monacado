@@ -21,10 +21,9 @@
  *
  * Phase 1.46A Revision (Governance G1-14, Contract §31.7): Sellers and Promoters
  * hold no provider payment account, so the operator payment-account commands
- * are gone. Activation approval still requires payment readiness until Phase
- * 1.46B removes that prerequisite; this suite proves the refusal, and seeds the
- * pre-revision record shape directly (`seedEnabledPaymentAccount`) only to reach
- * the approval path.
+ * are gone, and (Phase 1.46A, Participant Activation Completion) activation
+ * approval no longer reads provider payment readiness. No payment account is
+ * created anywhere in this suite.
  *
  * Every transition is attributed by a `ParticipantReadinessAct`, or by the record
  * that already names its actor (acceptance, activation decision).
@@ -55,10 +54,6 @@ import { handleVerifyEmailRequest } from "../src/server/policy/verification-rout
 import { VERIFICATION_TOKEN_PARAM } from "../src/server/policy/verification-link";
 import { createCapturingMailAdapter } from "../src/server/notifications/mail-port";
 import { MONACADO_MARKETPLACE_POLICY_ID } from "../src/contracts/marketplace/marketplace-policy-content";
-import {
-  recordObservedProviderState,
-  registerParticipantPaymentAccount,
-} from "../src/server/marketplace/payment-account-service";
 import type { MarketplaceRole } from "../src/contracts/marketplace/participant";
 import { PARTICIPANT_PROFILE_SECTIONS } from "../src/contracts/marketplace/participant-record";
 import {
@@ -207,25 +202,6 @@ async function completeOwnPrerequisites(person: Person): Promise<void> {
   expect((await call("activation", person.cookieHeader, {})).status).toBe(200);
 }
 
-/**
- * The pre-revision payment-readiness record shape, written through the 0M.1
- * services directly. No caller writes it after the 1.46A Revision; approval
- * still reads it until Phase 1.46B removes the prerequisite.
- */
-async function seedEnabledPaymentAccount(participantId: string): Promise<void> {
-  const providerAccountRef = `acct_${participantId.slice("mon:mpart:".length)}`;
-  await registerParticipantPaymentAccount({ participantId, provider: "STRIPE", providerAccountRef, now: NOW }, { db, ids });
-  for (const [readiness, observedAt] of [
-    ["PENDING_PROVIDER", NOW],
-    ["ENABLED", SOON],
-  ] as const) {
-    await recordObservedProviderState(
-      { participantId, provider: "STRIPE", providerAccountRef, readiness, observedAt, outstandingRequirements: [] },
-      { db },
-    );
-  }
-}
-
 /** Run the operator CLI against this database with a confirmed `--execute`. */
 async function operator(
   args: string[],
@@ -317,18 +293,8 @@ describe.skipIf(!RUN)("Phase 1.46A (revised) — governed participant readiness"
     await completeOwnPrerequisites(seller);
     expect(await statusOf(pid)).toBe("UNDER_REVIEW");
 
-    /* Until Phase 1.46B, approval still requires payment readiness — which no
-       caller can now establish. The refusal is the decision's own. */
-    const blocked = await operator(["activation-decide", `--actor=${REVIEWER}`, `--participant=${pid}`]);
-    expect(blocked).toMatchObject({
-      code: 1,
-      out: { result: "REFUSED", refusal: "ACTIVATION_PREREQUISITES_NOT_MET", reasons: ["PAYMENT_NOT_ENABLED"] },
-    });
-    expect(await statusOf(pid)).toBe("UNDER_REVIEW");
-
-    await seedEnabledPaymentAccount(pid);
-
-    /* The dry run previews against the same rules and writes nothing. */
+    /* Phase 1.46A completion: no payment account is needed (Contract §31.7).
+       The dry run previews against the same rules and writes nothing. */
     const preview = await operator(["activation-decide", `--actor=${REVIEWER}`, `--participant=${pid}`], { execute: false });
     expect(preview.out).toMatchObject({ result: "DRY_RUN", preflight: { participantStatus: "UNDER_REVIEW", approvalRefusals: [] } });
     expect(await statusOf(pid)).toBe("UNDER_REVIEW");
@@ -359,23 +325,25 @@ describe.skipIf(!RUN)("Phase 1.46A (revised) — governed participant readiness"
     const activation = await db.participantActivation.findUniqueOrThrow({ where: { id: activationId } });
     expect(activation.decision).toBe("APPROVED");
     expect(activation.decidedByActorId).toBe(REVIEWER);
+    expect(await db.participantPaymentAccount.count({ where: { participantId: pid } })).toBe(0);
   });
 
-  it("holds a Promoter to its own payment readiness, independently of a Seller's", async () => {
+  it("evaluates a Promoter on its own prerequisites, independently of a Seller's", async () => {
     const seller = await signIn(["SELLER"]);
     const promoter = await signIn(["PROMOTER"]);
     await completeOwnPrerequisites(seller);
-    await completeOwnPrerequisites(promoter);
-    await seedEnabledPaymentAccount(seller.participantId);
+    /* The Promoter submits without a verified support contact; the Seller's
+       verified contact does nothing for it. */
+    await call("profile", promoter.cookieHeader, { sections: ALL_SECTIONS });
+    await call("policy-acceptance", promoter.cookieHeader, await activePolicy());
+    await call("activation", promoter.cookieHeader, {});
 
-    /* The Seller's readiness does nothing for the Promoter. */
     const refused = await operator(["activation-decide", `--actor=${REVIEWER}`, `--participant=${promoter.participantId}`]);
     expect(refused.code).toBe(1);
-    expect(refused.out).toMatchObject({ result: "REFUSED", refusal: "ACTIVATION_PREREQUISITES_NOT_MET", reasons: ["PAYMENT_NOT_ENABLED"] });
+    expect(refused.out).toMatchObject({ result: "REFUSED", refusal: "ACTIVATION_PREREQUISITES_NOT_MET", reasons: ["NO_VERIFIED_SUPPORT_CONTACT"] });
     expect(await statusOf(promoter.participantId)).toBe("UNDER_REVIEW");
 
-    await seedEnabledPaymentAccount(promoter.participantId);
-    expect((await operator(["activation-decide", `--actor=${REVIEWER}`, `--participant=${promoter.participantId}`])).out).toMatchObject({
+    expect((await operator(["activation-decide", `--actor=${REVIEWER}`, `--participant=${seller.participantId}`])).out).toMatchObject({
       result: "DECIDED",
       participantStatus: "ACTIVE",
     });
@@ -454,7 +422,6 @@ describe.skipIf(!RUN)("Phase 1.46A (revised) — governed participant readiness"
       await call("policy-acceptance", seller.cookieHeader, await activePolicy());
       await call("support-contact-verification", seller.cookieHeader, {});
       await call("activation", seller.cookieHeader, {});
-      await seedEnabledPaymentAccount(seller.participantId);
 
       /* The token was sent and never consumed. */
       const refused = await operator(["activation-decide", `--actor=${REVIEWER}`, `--participant=${seller.participantId}`]);

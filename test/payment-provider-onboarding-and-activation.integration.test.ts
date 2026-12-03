@@ -872,28 +872,28 @@ describeDb("Phase 0M.8 — payment-provider onboarding and governed activation",
       expect(snapshot.activation.decisionReasonCode).toBe("PREREQUISITES_SATISFIED");
     });
 
-    it("refuses approval while the provider has not reported ENABLED", async () => {
+    /* Phase 1.46A (Contract §31.7, G1-14): provider payment readiness is no
+       longer an activation prerequisite. Inverted from "refuses approval while
+       the provider has not reported ENABLED". */
+    it("approves without provider payment readiness — a NOT_STARTED payment account does not block", async () => {
       const { accountId, participantId } = await seedParticipant();
       await completeProfile(participantId);
       await registerParticipantPaymentAccount(
         { participantId, provider: "STRIPE", providerAccountRef: providerRef(), now: NOW },
         deps(),
       );
-      /* The Phase 1.3 prerequisites are satisfied so that the refusal below is
-         provider readiness alone — the thing this assertion is about. */
+      /* Every remaining prerequisite is satisfied; only provider readiness is
+         missing, and it no longer matters. */
       await satisfyActivationPolicyPrerequisites(
         db,
         { participantId, accountId, roles: ["SELLER"], now: NOW },
       );
       await submitParticipantForActivation({ participantId, submittedAt: NOW }, deps());
 
-      await expect(approve(participantId)).rejects.toMatchObject({
-        name: "ActivationPrerequisitesNotMetError",
-        refusalCodes: ["PAYMENT_NOT_ENABLED"],
-      });
+      await approve(participantId);
 
       const row = await db.marketplaceParticipant.findUnique({ where: { id: participantId } });
-      expect(row?.status).toBe("UNDER_REVIEW");
+      expect(row?.status).toBe("ACTIVE");
     });
 
     /** Monacado's approval must not be able to invent the provider's answer. */
@@ -929,7 +929,7 @@ describeDb("Phase 0M.8 — payment-provider onboarding and governed activation",
     it("refuses a decision whose reason code contradicts it", async () => {
       const { participantId } = await seedReadyForApproval();
       await expect(
-        approve(participantId, { decisionReasonCode: "PROVIDER_DECLINED" }),
+        approve(participantId, { decisionReasonCode: "NOT_ELIGIBLE_UNDER_POLICY" }),
       ).rejects.toBeInstanceOf(IncoherentActivationDecisionError);
     });
 
