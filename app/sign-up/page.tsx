@@ -31,6 +31,7 @@ import { redirect } from "next/navigation";
 import { resolvePageSession } from "../../src/server/account/page-session";
 import { SIGN_IN_DESTINATION } from "../sign-in/sign-in-submission";
 import { SignUpForm } from "./sign-up-form";
+import { SecurityProcessingNotice } from "../security-processing-notice";
 
 /* Matching every other page in `app/`: this one reads a cookie, so a cached
    render would be somebody else's session. */
@@ -50,6 +51,7 @@ export default async function SignUpPage() {
         <p className="auth-alt">
           Already have an account? <Link href="/sign-in">Sign in</Link>
         </p>
+        <SecurityProcessingNotice />
       </div>
     </main>
   );

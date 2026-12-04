@@ -799,3 +799,34 @@ main p {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+
+/* SEC-1 — the security-processing notice on auth forms, and its disclosure page. */
+.auth-security-notice {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.auth-card-prose {
+  max-width: 40rem;
+  line-height: 1.55;
+}
+
+.auth-card-prose h2 {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1rem;
+  color: var(--color-text-strong);
+}
+
+.auth-card-prose p,
+.auth-card-prose li {
+  color: var(--color-text);
+}
+
+.auth-card-prose ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.auth-card-prose li + li {
+  margin-top: 0.5rem;
+}

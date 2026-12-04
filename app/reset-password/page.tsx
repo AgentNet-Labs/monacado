@@ -19,6 +19,7 @@
 
 import type { Metadata } from "next";
 import { InvalidResetLink, ResetPasswordForm } from "./reset-password-form";
+import { SecurityProcessingNotice } from "../security-processing-notice";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -41,6 +42,7 @@ export default async function ResetPasswordPage({
         <h1>Monacado</h1>
         <p className="auth-lede">Choose a new password.</p>
         {token === null ? <InvalidResetLink /> : <ResetPasswordForm token={token} />}
+        <SecurityProcessingNotice />
       </div>
     </main>
   );

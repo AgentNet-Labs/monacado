@@ -45,6 +45,7 @@ import {
   SIGN_IN_THROTTLE_WINDOW_SECONDS,
 } from "../src/server/account/sign-in-abuse-protection";
 import { createFakeSignInThrottle } from "./support/sign-in-throttle-fake";
+import { ALLOW_ALL_AUTH_ADMISSION } from "./support/auth-admission-fake";
 
 const RUN = process.env.RUN_DB_TESTS === "1";
 const db = RUN ? getPrisma() : (undefined as unknown as ReturnType<typeof getPrisma>);
@@ -117,7 +118,7 @@ const submit = (body: unknown) =>
       originHeader: ORIGIN,
       rawBody: JSON.stringify(body),
     },
-    { db, appOrigin: ORIGIN, now: () => NOW, throttle },
+    { db, appOrigin: ORIGIN, now: () => NOW, throttle, admission: ALLOW_ALL_AUTH_ADMISSION },
   );
 
 const cookieHeaderFrom = (setCookie: string): string => setCookie.split(";")[0]!;
@@ -208,7 +209,7 @@ describeDb("1.23 — sign-in abuse protection", () => {
        exactly the credential attempts, and nothing else. */
     const malformed = await handleSignInRequest(
       { contentType: "application/json", originHeader: ORIGIN, rawBody: "{ not json" },
-      { db, appOrigin: ORIGIN, now: () => NOW, throttle },
+      { db, appOrigin: ORIGIN, now: () => NOW, throttle, admission: ALLOW_ALL_AUTH_ADMISSION },
     );
     expect(malformed.status).toBe(400);
     const crossOrigin = await handleSignInRequest(
@@ -217,7 +218,7 @@ describeDb("1.23 — sign-in abuse protection", () => {
         originHeader: "https://evil.example",
         rawBody: JSON.stringify({ email: known.email, password: WRONG_PASSWORD }),
       },
-      { db, appOrigin: ORIGIN, now: () => NOW, throttle },
+      { db, appOrigin: ORIGIN, now: () => NOW, throttle, admission: ALLOW_ALL_AUTH_ADMISSION },
     );
     expect(crossOrigin.status).toBe(403);
   });

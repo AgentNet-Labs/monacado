@@ -38,6 +38,7 @@ import { CLAIMABLE_DELIVERY_STATUSES } from "../src/contracts/marketplace/outbou
 import { createFakeSignInThrottle } from "./support/sign-in-throttle-fake";
 import { createFakeSignUpThrottle } from "./support/sign-up-throttle-fake";
 import { VERIFY_ACCOUNT_EMAIL_PATH } from "../src/server/account/account-verification-notice";
+import { ALLOW_ALL_AUTH_ADMISSION } from "./support/auth-admission-fake";
 
 const RUN = process.env.RUN_DB_TESTS === "1";
 const db = RUN ? getPrisma() : (undefined as unknown as ReturnType<typeof getPrisma>);
@@ -87,7 +88,7 @@ async function signUp(
       db,
       appOrigin: ORIGIN,
       now: () => NOW,
-      throttle: signUpThrottle,
+      throttle: signUpThrottle, admission: ALLOW_ALL_AUTH_ADMISSION,
       mailPort: port,
       verificationOrigin: ORIGIN,
     },
@@ -102,7 +103,7 @@ const signIn = (email: string, password = PASSWORD) =>
       originHeader: ORIGIN,
       rawBody: JSON.stringify({ email, password }),
     },
-    { db, appOrigin: ORIGIN, now: () => NOW, throttle: signInThrottle },
+    { db, appOrigin: ORIGIN, now: () => NOW, throttle: signInThrottle, admission: ALLOW_ALL_AUTH_ADMISSION },
   );
 
 /** Pull the opaque token out of a captured verification link. */

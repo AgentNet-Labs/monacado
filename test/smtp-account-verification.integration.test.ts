@@ -41,6 +41,7 @@ import {
   startFakeSmtpServer,
   type FakeSmtpServer,
 } from "./support/fake-smtp-server";
+import { ALLOW_ALL_AUTH_ADMISSION } from "./support/auth-admission-fake";
 
 const RUN = process.env.RUN_DB_TESTS === "1";
 const db = RUN ? getPrisma() : (undefined as unknown as ReturnType<typeof getPrisma>);
@@ -73,6 +74,7 @@ const deploymentEnv = (): Record<string, string> => ({
   MONACADO_SMTP_SOCKET_TIMEOUT_MS: "5000",
   MONACADO_SMTP_SEND_TIMEOUT_MS: "5000",
   [SCHEDULER_SECRET_ENV_DEFAULT]: SCHEDULER_SECRET,
+  MONACADO_EMAIL_DISPATCH_MODE: "OPEN",
 });
 
 async function probeAccountIds(): Promise<string[]> {
@@ -133,7 +135,7 @@ describeDb("1.27 correction — verification mail through the SMTP adapter", () 
         db,
         appOrigin: ORIGIN,
         now: () => NOW,
-        throttle: createFakeSignUpThrottle(),
+        throttle: createFakeSignUpThrottle(), admission: ALLOW_ALL_AUTH_ADMISSION,
         mailPort: resolveMailPort(env),
         verificationOrigin: ORIGIN,
       },
@@ -170,7 +172,7 @@ describeDb("1.27 correction — verification mail through the SMTP adapter", () 
         originHeader: ORIGIN,
         rawBody: JSON.stringify({ email, password: PASSWORD }),
       },
-      { db, appOrigin: ORIGIN, now: () => NOW, throttle: signInThrottle },
+      { db, appOrigin: ORIGIN, now: () => NOW, throttle: signInThrottle, admission: ALLOW_ALL_AUTH_ADMISSION },
     );
     expect(admitted.status).toBe(200);
 
@@ -226,7 +228,7 @@ describeDb("1.27 correction — verification mail through the SMTP adapter", () 
         originHeader: ORIGIN,
         rawBody: JSON.stringify({ email, password: PASSWORD }),
       },
-      { db, appOrigin: ORIGIN, now: () => after(3602), throttle: signInThrottle },
+      { db, appOrigin: ORIGIN, now: () => after(3602), throttle: signInThrottle, admission: ALLOW_ALL_AUTH_ADMISSION },
     );
     expect(signedIn.status).toBe(200);
     const cookie = /monacado_session=[^;]+/.exec(signedIn.headers["set-cookie"] ?? "");

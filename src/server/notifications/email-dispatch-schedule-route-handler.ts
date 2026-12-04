@@ -88,6 +88,7 @@ import {
   DEFAULT_DISPATCH_LIMIT,
   runEmailDispatchCycle,
   type EmailDispatcherDeps,
+  readEmailDispatchMode,
 } from "./email-dispatcher";
 import { constantTimeEquals, MAX_REQUEST_LIMIT, type Env } from "./email-dispatcher-route-handler";
 
@@ -205,7 +206,10 @@ export async function handleScheduledDispatchRequest(
     /* Counts only. No address, no subject, no delivery id, no provider
        reference — a response that named messages would be a way to enumerate
        them, and this endpoint's reply reaches a platform log. */
-    return { status: 200, body: { ran: true, ...result } };
+    return {
+      status: 200,
+      body: { ran: true, ...result, ...(readEmailDispatchMode(env) === "HOLD" ? { held: true } : {}) },
+    };
   } catch {
     return { status: 503, body: { error: "DISPATCH_UNAVAILABLE" } };
   }

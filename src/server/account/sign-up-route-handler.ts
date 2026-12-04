@@ -51,16 +51,14 @@
  * and mint a session. Returning an id here would additionally break the uniform
  * answer above, since the duplicate branch has no id it could honestly return.
  *
- * ## What this route does NOT have, and why it is named rather than hidden
+ * ## Abuse controls (Phase 1.27, SEC-1)
  *
- * **There is no attempt budget on this endpoint.** Phase 1.23's throttle is not a
- * rate limiter and says so: "no route key, no policy table, no bucket registry,
- * and no way to apply it to a second endpoint ... a generic limiter is a different
- * phase with a different ruling, and building one here would quietly extend a
- * narrowly-granted Redis authorisation into a platform." Reusing it would be
- * exactly that extension. So this route is unthrottled, that is a real exposure
- * for automated account creation, and it is reported as an operational
- * prerequisite rather than papered over with a limiter nobody reviewed.
+ * The original header here said the route had no attempt budget; Phase 1.27
+ * added the per-address budget in `sign-up-abuse-protection.ts` (5 per address
+ * per hour). SEC-1 adds, ahead of it, a containment switch and per-network and
+ * aggregate admission (`src/server/security/auth-admission.ts`) — the November
+ * 2026 campaign used a different address every time, which no per-address
+ * budget can see.
  */
 
 import "../server-only";
@@ -74,6 +72,18 @@ import { getPrisma } from "../db/client";
 import { defaultSignUpThrottle, type SignUpThrottle } from "./sign-up-abuse-protection";
 import { requestAccountEmailVerification } from "./account-verification-notice";
 import type { MailPort } from "../../contracts/marketplace/notification-delivery";
+import {
+  assertAuthChallengeDisabled,
+  defaultAuthAdmission,
+  readContainmentMode,
+  type AuthAdmission,
+} from "../security/auth-admission";
+import {
+  unavailableNetwork,
+  type Env,
+  type TrustedNetworkObservation,
+} from "../security/trusted-network";
+import { networkSecurityRefusal, REQUEST_NOT_PERMITTED } from "../security/network-security-policy";
 
 type Db = ReturnType<typeof getPrisma>;
 
@@ -117,12 +127,19 @@ export interface SignUpRouteResult {
   status: number;
   body: Record<string, unknown>;
   headers: Record<string, string>;
+  /** SEC-1B: the specific reason behind a neutral refusal. Recorded, never sent. */
+  securityReason?: string;
 }
 
 export interface SignUpRouteRequest {
   contentType: string | null;
   originHeader: string | null;
   rawBody: string;
+  /**
+   * SEC-1. The trusted network observation, made by the route from the request
+   * headers. Absent means no trusted network — the shared unattributed bucket.
+   */
+  network?: TrustedNetworkObservation;
 }
 
 export interface SignUpRouteDeps {
@@ -139,6 +156,16 @@ export interface SignUpRouteDeps {
   mailPort?: MailPort;
   /** Injected so a test can pin the verification link's origin. */
   verificationOrigin?: string;
+  /** SEC-1 network and aggregate admission. Production: `defaultAuthAdmission`. */
+  admission?: AuthAdmission;
+  /** SEC-1 containment and challenge configuration. Defaults to `process.env`. */
+  env?: Env;
+  /**
+   * SEC-1. Runs the post-registration mail work after the response is sent
+   * (`after()` in the route). Absent — tests — it runs inline before returning.
+   * See "the timing is uniform" in `handleSignUpRequest`.
+   */
+  defer?: (task: () => Promise<void>) => void;
 }
 
 function refuseWith(
@@ -244,6 +271,43 @@ export async function handleSignUpRequest(
 
   const now = (deps.now ?? (() => new Date().toISOString()))();
   const db = deps.db as Db | undefined;
+  const env = deps.env ?? process.env;
+
+  /* SEC-1 containment. Checked after the request shape (so a malformed request
+     still costs nothing) and before any budget is charged. The same 503 for
+     every address: containment says nothing about who has an account. */
+  if (readContainmentMode("SIGN_UP", env) === "CLOSED") return refuse(503, codes.unavailable);
+
+  /* SEC-1B network security policy (deny detected anonymizers; fail closed on
+     missing evidence). OFF unless MONACADO_NETWORK_SECURITY_MODE is set — see
+     network-security-policy.ts. Before any budget is charged; neutral answer,
+     specific reason kept for the security event only. */
+  {
+    const denied = networkSecurityRefusal(request.network ?? unavailableNetwork("SOURCE_NOT_CONFIGURED"), env);
+    if (denied !== null) return { ...refuse(403, REQUEST_NOT_PERMITTED), securityReason: denied.reason };
+  }
+
+  /* SEC-1 network and aggregate admission, BEFORE the per-email budget. A
+     request this refuses has not spent its address's allowance. Fail closed on
+     any configuration or backend fault, exactly as the email throttle does. */
+  try {
+    assertAuthChallengeDisabled(env);
+    const admitted = await (deps.admission ?? defaultAuthAdmission(env)).admit(
+      "SIGN_UP",
+      request.network ?? unavailableNetwork("SOURCE_NOT_CONFIGURED"),
+    );
+    if (!admitted.admitted) {
+      return refuseWith(
+        429,
+        codes.tooManyAttempts,
+        admitted.retryAfterSeconds !== undefined
+          ? { "retry-after": String(admitted.retryAfterSeconds) }
+          : {},
+      );
+    }
+  } catch {
+    return refuse(503, codes.unavailable);
+  }
 
   /* Phase 1.27. The attempt is charged BEFORE an account is created and before
      any mail is committed, so a caller already over budget cannot use this
@@ -298,27 +362,14 @@ export async function handleSignUpRequest(
       { ...(db !== undefined ? { db } : {}) },
     );
 
-    /* The verification mail. Committed to the durable outbox and attempted
-       immediately; a provider outage leaves the row for the dispatcher rather
-       than failing a registration that genuinely succeeded. The challenge itself
-       is minted by the message resolver at send time. */
-    try {
-      await requestAccountEmailVerification(
-        { accountId: account.accountId, now },
-        deps.mailPort,
-        {
-          ...(db !== undefined ? { db: db as Db } : {}),
-          ...(deps.verificationOrigin !== undefined ? { origin: deps.verificationOrigin } : {}),
-        },
-      );
-    } catch {
-      /* The account exists and the address is unproved, which is a recoverable
-         state: the person can register again and receive a fresh link. Turning a
-         mail fault into a 500 here would tell a caller that *this* address
-         behaved differently from another one, which is the enumeration signal
-         this route spends its whole length avoiding. */
-    }
-
+    /* SEC-1 — the timing is uniform. The verification mail (outbox commit and
+       the immediate SMTP attempt) runs AFTER the response, on both branches.
+       Before SEC-1 it ran inline, and the duplicate branch skipped the SMTP round
+       trip for an already-verified address (the resolver sends nothing), so that
+       address answered measurably faster — an oracle for "this address has a
+       verified account". Now each branch's response costs exactly one Argon2id
+       hash and one INSERT attempt, and nothing else. */
+    await scheduleVerificationMail(account.accountId, now, deps);
     /* No id, no cookie, no session, no verification state. See the module header. */
     return { status: 200, body: { ...SIGN_UP_ACCEPTED_BODY }, headers: { ...SIGN_UP_HEADERS } };
   } catch (error) {
@@ -353,27 +404,9 @@ export async function handleSignUpRequest(
        *
        * The throttle above is what stops this from being a resend amplifier: five
        * per address per hour bounds it whether the account existed or not. */
-      try {
-        const existing = await (db ?? getPrisma()).account.findUnique({
-          where: { normalizedEmail: normalizeEmail(parsed.data.email) },
-          select: { id: true },
-        });
-        if (existing !== null) {
-          await requestAccountEmailVerification(
-            { accountId: existing.id, now },
-            deps.mailPort,
-            {
-              ...(db !== undefined ? { db: db as Db } : {}),
-              ...(deps.verificationOrigin !== undefined
-                ? { origin: deps.verificationOrigin }
-                : {}),
-            },
-          );
-        }
-      } catch {
-        /* Same reasoning as the created branch: a mail fault must not make this
-           address answer differently from any other. */
-      }
+      /* SEC-1: the lookup and the mail are deferred with the rest — see the
+         created branch. Even the account lookup is outside the response. */
+      await scheduleVerificationMail(null, now, deps, parsed.data.email);
       return { status: 200, body: { ...SIGN_UP_ACCEPTED_BODY }, headers: { ...SIGN_UP_HEADERS } };
     }
 
@@ -389,4 +422,47 @@ export async function handleSignUpRequest(
        reaches the caller. */
     return refuse(500, codes.unavailable);
   }
+}
+
+/**
+ * Run the verification mail work after the response (SEC-1).
+ *
+ * With a `defer` hook (the route passes Next's `after()`), the work is scheduled
+ * and this returns at once. Without one (tests), it runs inline.
+ *
+ * `accountId` is known on the created branch; on the duplicate branch the
+ * account is looked up by the submitted address inside the deferred task. Every
+ * fault is swallowed: a mail problem must never be observable to the caller, and
+ * an account whose mail was lost is recoverable by registering again.
+ */
+async function scheduleVerificationMail(
+  accountId: string | null,
+  now: string,
+  deps: SignUpRouteDeps,
+  submittedEmail?: string,
+): Promise<void> {
+  const db = deps.db as Db | undefined;
+  const work = async (): Promise<void> => {
+    try {
+      let id = accountId;
+      if (id === null) {
+        const existing = await (db ?? getPrisma()).account.findUnique({
+          where: { normalizedEmail: normalizeEmail(submittedEmail ?? "") },
+          select: { id: true },
+        });
+        if (existing === null) return;
+        id = existing.id;
+      }
+      /* Called unconditionally for an existing account: the resolver, not this
+         route, decides that an already-verified account gets no message. */
+      await requestAccountEmailVerification({ accountId: id, now }, deps.mailPort, {
+        ...(db !== undefined ? { db } : {}),
+        ...(deps.verificationOrigin !== undefined ? { origin: deps.verificationOrigin } : {}),
+      });
+    } catch {
+      /* Nothing about mail reaches the caller. */
+    }
+  };
+  if (deps.defer !== undefined) deps.defer(work);
+  else await work();
 }

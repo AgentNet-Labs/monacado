@@ -459,6 +459,14 @@ export const SUPPRESSION_REASONS = [
   "SPAM_COMPLAINT",
   /** An operator suppressed it deliberately. */
   "MANUAL",
+  /**
+   * SEC-1. The receiving side refused the recipient permanently at send time
+   * (SMTP 5xx at RCPT that is not a relay/policy refusal, or the provider's own
+   * "inactive recipient"): `DESTINATION_REJECTED`. Such a delivery is already
+   * never retried; recording the address stops the NEXT message — a fresh
+   * sign-up or reset aimed at the same dead address — from being attempted.
+   */
+  "DESTINATION_REJECTED",
 ] as const;
 export const SuppressionReason = z.enum(SUPPRESSION_REASONS);
 export type SuppressionReason = z.infer<typeof SuppressionReason>;

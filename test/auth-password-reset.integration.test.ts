@@ -42,6 +42,7 @@ import { ACCOUNT_PASSWORD_RESET_TOKEN_TTL_SECONDS } from "../src/contracts/accou
 import type { AuthThrottleBackend } from "../src/server/account/auth-throttle";
 import { createCapturingMailAdapter } from "../src/server/notifications/mail-port";
 import { createFakeSignInThrottle } from "./support/sign-in-throttle-fake";
+import { ALLOW_ALL_AUTH_ADMISSION } from "./support/auth-admission-fake";
 
 const RUN = process.env.RUN_DB_TESTS === "1";
 const db = RUN ? getPrisma() : (undefined as unknown as ReturnType<typeof getPrisma>);
@@ -89,8 +90,15 @@ async function cleanup(): Promise<void> {
 
 const nextEmail = () => `${EMAIL_PREFIX}${(seq += 1)}@example.com`;
 
+/**
+ * SEC-1: an unverified account younger than 24 h gets no reset email. Seeded
+ * accounts default to 25 h old so every pre-SEC-1 case keeps testing what it
+ * always tested; the hold itself is exercised with `createdAt: NOW` below.
+ */
+const ESTABLISHED = new Date(new Date(NOW).getTime() - 25 * 3600 * 1000).toISOString();
+
 async function seedAccount(
-  opts: { status?: "ACTIVE" | "DISABLED"; verified?: boolean } = {},
+  opts: { status?: "ACTIVE" | "DISABLED"; verified?: boolean; createdAt?: string } = {},
 ) {
   const email = nextEmail();
   const account = await createAccount(
@@ -98,7 +106,7 @@ async function seedAccount(
       name: "Reset Person",
       email,
       password: OLD_PASSWORD,
-      createdAt: NOW,
+      createdAt: opts.createdAt ?? ESTABLISHED,
       ...(opts.status !== undefined ? { status: opts.status } : {}),
       emailVerification: opts.verified === true ? "ADMINISTRATIVE" : "UNVERIFIED",
     },
@@ -123,7 +131,7 @@ async function requestReset(
       db,
       appOrigin: ORIGIN,
       now: () => now,
-      throttle,
+      throttle, admission: ALLOW_ALL_AUTH_ADMISSION,
       mailPort: port,
       resetOrigin: ORIGIN,
       ...(defer !== undefined ? { defer } : {}),
@@ -145,7 +153,7 @@ const complete = (token: string, password = NEW_PASSWORD, now = NOW) =>
 const signIn = (email: string, password: string) =>
   handleSignInRequest(
     { contentType: "application/json", originHeader: ORIGIN, rawBody: JSON.stringify({ email, password }) },
-    { db, appOrigin: ORIGIN, now: () => NOW, throttle: createFakeSignInThrottle() },
+    { db, appOrigin: ORIGIN, now: () => NOW, throttle: createFakeSignInThrottle(), admission: ALLOW_ALL_AUTH_ADMISSION },
   );
 
 /** Pull the token out of the one reset link in a captured message. */
@@ -401,5 +409,36 @@ describeDb("1.28 — self-service password reset", () => {
     expect(result.status).toBe(503);
     expect(result.body).toEqual({ error: PASSWORD_RESET_ERROR_CODES.unavailable });
     expect(port.sent).toHaveLength(0);
+  });
+  describe("SEC-1 — no reset email for a new, unverified account", () => {
+    it("withholds the email (identical response) for an unverified account under 24 h old", async () => {
+      const fresh = await seedAccount({ createdAt: NOW });
+      const { result, port } = await requestReset(fresh.email);
+      expect(result.status).toBe(200);
+      expect(result.body).toEqual({ requested: true });
+      expect(port.sent).toHaveLength(0);
+      expect(await db.accountPasswordResetChallenge.count({ where: { accountId: fresh.accountId } })).toBe(0);
+      expect(await db.outboundEmailDelivery.count({ where: { subjectRef: fresh.accountId } })).toBe(0);
+    });
+
+    it("still mails a verified account created moments ago, and an unverified one after 24 h", async () => {
+      const freshVerified = await seedAccount({ createdAt: NOW, verified: true });
+      expect((await requestReset(freshVerified.email)).port.sent).toHaveLength(1);
+
+      const fresh = await seedAccount({ createdAt: NOW });
+      const dayLater = new Date(new Date(NOW).getTime() + 24 * 3600 * 1000 + 1000).toISOString();
+      expect((await requestReset(fresh.email, createCapturingMailAdapter(), dayLater)).port.sent).toHaveLength(1);
+    });
+
+    it("answers a withheld, an unknown, and a mailed address byte-identically", async () => {
+      const fresh = await seedAccount({ createdAt: NOW });
+      const known = await seedAccount();
+      const answers = [
+        (await requestReset(fresh.email)).result,
+        (await requestReset(nextEmail())).result,
+        (await requestReset(known.email)).result,
+      ];
+      for (const a of answers) expect(JSON.stringify(a)).toBe(JSON.stringify(answers[0]));
+    });
   });
 });

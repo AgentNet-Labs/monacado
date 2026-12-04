@@ -47,7 +47,10 @@
     "email:dispatch:once": "tsx scripts/run-email-dispatcher.ts",
     "db:test": "sh scripts/db-test.sh",
     "postinstall": "prisma generate",
-    "validate": "npm run lint && npm run typecheck && npm run contracts:validate && npm run test && npm run build"
+    "validate": "npm run lint && npm run typecheck && npm run contracts:validate && npm run test && npm run build",
+    "email:suppression": "tsx scripts/email-suppression.ts",
+    "security:events": "tsx scripts/security-events.ts",
+    "auth:incident-inventory": "tsx scripts/auth-incident-inventory.ts"
   },
   "dependencies": {
     "@node-rs/argon2": "^2.0.2",

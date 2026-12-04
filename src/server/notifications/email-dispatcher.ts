@@ -60,7 +60,12 @@ import {
   resolveEmailDelivery,
   type OutboundEmailDeps,
 } from "./outbound-email-service";
-import { emailAddressDigest, isAddressSuppressedIn } from "./email-suppression-service";
+import {
+  emailAddressDigest,
+  isAddressSuppressedIn,
+  suppressRejectedDestinationIn,
+} from "./email-suppression-service";
+import { cryptoOutboundEmailIdProvider } from "./outbound-email-ids";
 import {
   resolveOutboundMessage,
   type MessageResolverDeps,
@@ -99,6 +104,20 @@ const emptyResult = (): EmailDispatchCycleResult => ({
   suppressed: 0,
   claimConflicts: 0,
 });
+
+/**
+ * SEC-1B/1C — the dispatch hold: an operator kill switch for ALL outbound email.
+ *
+ * FAIL CLOSED (owner ruling SEC-1C-6): email is sent only when
+ * `MONACADO_EMAIL_DISPATCH_MODE` is set to exactly `OPEN`. Unset, empty, a
+ * typo, or any other value HOLDS: no delivery is claimed and nothing is sent,
+ * by the scheduler or by the immediate enqueue-then-send path. Held deliveries
+ * stay durable and due, so setting OPEN resumes them; nothing is dropped.
+ */
+export type EmailDispatchMode = "OPEN" | "HOLD";
+export function readEmailDispatchMode(env: Record<string, string | undefined> = process.env): EmailDispatchMode {
+  return (env.MONACADO_EMAIL_DISPATCH_MODE ?? "").trim() === "OPEN" ? "OPEN" : "HOLD";
+}
 
 /**
  * Send one claimed delivery and record what happened.
@@ -188,6 +207,24 @@ export async function dispatchClaimedEmailDelivery(
     failureCode: result.failureCode,
     destinationDigest,
   });
+
+  /* SEC-1: a permanent recipient refusal suppresses the address, so the next
+     message aimed at it (a repeat sign-up, a reset) is refused before any send.
+     After the claim is resolved, and best-effort: failing to record the
+     suppression must not unsettle a delivery whose outcome is already durable —
+     the worst case is one more refused attempt later. */
+  if (result.failureCode === "DESTINATION_REJECTED") {
+    try {
+      await suppressRejectedDestinationIn(db, {
+        addressDigest: destinationDigest,
+        deliveryId: claim.delivery.deliveryId,
+        at,
+        suppressionId: (deps.ids ?? cryptoOutboundEmailIdProvider).nextSuppressionId(),
+      });
+    } catch {
+      /* See above. */
+    }
+  }
   return settled.status === "RETRY_PENDING" ? "RETRY_SCHEDULED" : "PERMANENTLY_FAILED";
 }
 
@@ -203,8 +240,9 @@ export async function runEmailDispatchCycle(
   deps: EmailDispatcherDeps = {},
 ): Promise<EmailDispatchCycleResult> {
   const limit = input.limit ?? DEFAULT_DISPATCH_LIMIT;
-  const mail = port ?? resolveMailPort(deps.env ?? process.env);
   const result = emptyResult();
+  if (readEmailDispatchMode(deps.env ?? process.env) === "HOLD") return result;
+  const mail = port ?? resolveMailPort(deps.env ?? process.env);
 
   result.recovered = await recoverStaleEmailClaims({ now: input.now, limit }, deps);
 
@@ -253,6 +291,7 @@ export async function dispatchEmailDeliveriesNow(
 ): Promise<EmailDispatchCycleResult> {
   const result = emptyResult();
   if (input.deliveryIds.length === 0) return result;
+  if (readEmailDispatchMode(deps.env ?? process.env) === "HOLD") return result;
 
   const mail = port ?? resolveMailPort(deps.env ?? process.env);
   const claims = await claimDueEmailDeliveries(

@@ -7,6 +7,7 @@
 
 import Link from "next/link";
 import { ForgotPasswordForm } from "./forgot-password-form";
+import { SecurityProcessingNotice } from "../security-processing-notice";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -21,6 +22,7 @@ export default function ForgotPasswordPage() {
         <p className="auth-alt">
           Remembered it? <Link href="/sign-in">Sign in</Link>
         </p>
+        <SecurityProcessingNotice />
       </div>
     </main>
   );

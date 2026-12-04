@@ -51,6 +51,7 @@ import { handleAccountVerifyEmailRequest } from "../src/server/account/account-v
 import { createFakeSignInThrottle } from "./support/sign-in-throttle-fake";
 import { createFakeSignUpThrottle } from "./support/sign-up-throttle-fake";
 import { VERIFY_ACCOUNT_EMAIL_PATH } from "../src/server/account/account-verification-notice";
+import { ALLOW_ALL_AUTH_ADMISSION } from "./support/auth-admission-fake";
 
 const RUN = process.env.RUN_DB_TESTS === "1";
 const db = RUN ? getPrisma() : (undefined as unknown as ReturnType<typeof getPrisma>);
@@ -115,7 +116,7 @@ async function registerWithFailingMail(email: string, port: MailPort) {
       db,
       appOrigin: ORIGIN,
       now: () => NOW,
-      throttle: signUpThrottle,
+      throttle: signUpThrottle, admission: ALLOW_ALL_AUTH_ADMISSION,
       mailPort: port,
       verificationOrigin: ORIGIN,
     },
@@ -135,7 +136,7 @@ const trigger = (at: string, port?: MailPort, authorization = `Bearer ${SECRET}`
       db,
       origin: ORIGIN,
       providerName: "CAPTURE",
-      env: { [SCHEDULER_SECRET_ENV_DEFAULT]: SECRET },
+      env: { [SCHEDULER_SECRET_ENV_DEFAULT]: SECRET, MONACADO_EMAIL_DISPATCH_MODE: "OPEN" },
       ...(port !== undefined ? { port } : {}),
     },
   );
@@ -185,7 +186,7 @@ describeDb("1.27 — scheduled dispatch trigger", () => {
        open. It must be exactly as closed as the first, and — the part a pure
        auth-predicate test cannot show — a refusal must not have dispatched
        anything on its way to answering 401. */
-    const env = { [SCHEDULER_SECRET_ENV_DEFAULT]: SECRET };
+    const env = { [SCHEDULER_SECRET_ENV_DEFAULT]: SECRET, MONACADO_EMAIL_DISPATCH_MODE: "OPEN" };
 
     expect(isAuthorizedScheduledDispatch(`Bearer ${SECRET}`, env)).toBe(true);
     for (const header of [
@@ -303,7 +304,7 @@ describeDb("1.27 — scheduled dispatch trigger", () => {
         originHeader: ORIGIN,
         rawBody: JSON.stringify({ email, password: PASSWORD }),
       },
-      { db, appOrigin: ORIGIN, now: () => after(3601), throttle: signInThrottle },
+      { db, appOrigin: ORIGIN, now: () => after(3601), throttle: signInThrottle, admission: ALLOW_ALL_AUTH_ADMISSION },
     );
     expect(signedIn.status).toBe(200);
     expect(signedIn.headers["set-cookie"]).toContain("monacado_session=");

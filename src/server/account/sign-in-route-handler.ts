@@ -68,6 +68,13 @@ import { normalizeOrigin } from "../payments/checkout-runtime-config";
 import { getPrisma } from "../db/client";
 import { defaultSignInThrottle, type SignInThrottle } from "./sign-in-abuse-protection";
 import { SignInThrottleError } from "./sign-in-throttle-errors";
+import { defaultAuthAdmission, type AuthAdmission } from "../security/auth-admission";
+import {
+  unavailableNetwork,
+  type Env,
+  type TrustedNetworkObservation,
+} from "../security/trusted-network";
+import { networkSecurityRefusal, REQUEST_NOT_PERMITTED } from "../security/network-security-policy";
 
 type Db = ReturnType<typeof getPrisma>;
 
@@ -104,12 +111,16 @@ export interface SignInRouteResult {
   status: number;
   body: Record<string, unknown>;
   headers: Record<string, string>;
+  /** SEC-1B: the specific reason behind a neutral refusal. Recorded, never sent. */
+  securityReason?: string;
 }
 
 export interface SignInRouteRequest {
   contentType: string | null;
   originHeader: string | null;
   rawBody: string;
+  /** SEC-1 trusted network observation. */
+  network?: TrustedNetworkObservation;
 }
 
 export interface SignInRouteDeps {
@@ -122,6 +133,12 @@ export interface SignInRouteDeps {
    * has no in-memory fallback and refuses when Redis is unconfigured.
    */
   throttle?: SignInThrottle;
+  /**
+   * SEC-1 per-network admission. Sign-in has NO aggregate cap and NO
+   * containment switch: either would let a stranger lock the operator out.
+   */
+  admission?: AuthAdmission;
+  env?: Env;
 }
 
 /**
@@ -227,6 +244,37 @@ export async function handleSignInRequest(
      than at module scope so an unconfigured deployment fails on the request
      rather than at import, and so the 503 below covers configuration and outage
      alike. */
+  /* SEC-1B network security policy (deny detected anonymizers; fail closed on
+     missing evidence). OFF unless MONACADO_NETWORK_SECURITY_MODE is set — see
+     network-security-policy.ts. Before any budget is charged; neutral answer,
+     specific reason kept for the security event only. */
+  {
+    const denied = networkSecurityRefusal(request.network ?? unavailableNetwork("SOURCE_NOT_CONFIGURED"), deps.env ?? process.env);
+    if (denied !== null) return { ...refuse(403, REQUEST_NOT_PERMITTED), securityReason: denied.reason };
+  }
+
+  /* SEC-1: per-network admission before the per-address budget, so one network
+     cycling through many addresses is bounded even though each address is
+     fresh. The answer is the same 429 the address budget gives, and it is
+     decided before any account is looked up, so it reveals nothing. */
+  try {
+    const admitted = await (deps.admission ?? defaultAuthAdmission(deps.env ?? process.env)).admit(
+      "SIGN_IN",
+      request.network ?? unavailableNetwork("SOURCE_NOT_CONFIGURED"),
+    );
+    if (!admitted.admitted) {
+      return refuse(
+        429,
+        codes.tooManyAttempts,
+        admitted.retryAfterSeconds !== undefined
+          ? { "retry-after": String(admitted.retryAfterSeconds) }
+          : {},
+      );
+    }
+  } catch {
+    return refuse(503, codes.unavailable);
+  }
+
   let throttle: SignInThrottle;
   let decision;
   try {
