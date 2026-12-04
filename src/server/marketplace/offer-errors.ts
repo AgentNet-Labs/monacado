@@ -40,7 +40,8 @@ export type OfferErrorCode =
   | "OFFER_PROMOTION_PENDING"
   | "OFFER_PROMOTION_NOT_REPLACEABLE"
   | "OFFER_PROMOTION_NOT_RUNNING"
-  | "OFFER_CONFLICT";
+  | "OFFER_CONFLICT"
+  | "OFFER_COMMERCIAL_POLICY_UNAVAILABLE";
 
 export class OfferError extends Error {
   readonly code: OfferErrorCode;
@@ -244,6 +245,23 @@ export class OfferConflictError extends OfferError {
 }
 
 /**
+ * Phase 1.46C (D18) — no Commercial Policy is in force to derive the reference
+ * wholesale a new Offer version's commission rests on. Nothing was written. A
+ * platform condition, never a fallback rate: no version is minted without the
+ * exact policy version its pricing provenance names.
+ */
+export class OfferCommercialPolicyUnavailableError extends OfferError {
+  constructor(cause?: unknown) {
+    super(
+      "OFFER_COMMERCIAL_POLICY_UNAVAILABLE",
+      "No commercial policy is in force to price this Offer version",
+      cause,
+    );
+    this.name = "OfferCommercialPolicyUnavailableError";
+  }
+}
+
+/**
  * The Seller's confirmation is missing or does not match the exact version this
  * write would mint (Phase 1.42). Carries the server's own disclosure for that
  * version — the Seller's own economics, never another party's — so a client can
@@ -255,6 +273,13 @@ export class OfferConfirmationRequiredError extends OfferNotAuthorizedError {
     calculatedCommissionMinorUnits: number;
     calculatedSellerGrossProceedsMinorUnits: number;
     commissionCalculationPolicyVersion: string;
+    /**
+     * Phase 1.46C (D18) — the reference wholesale the commission was computed
+     * on, and the exact Commercial Policy version it was derived under. `null`
+     * for a legacy version, which has none.
+     */
+    referenceWholesaleMinorUnits: number | null;
+    referencePolicyVersion: string | null;
   };
   constructor(
     capability: string,

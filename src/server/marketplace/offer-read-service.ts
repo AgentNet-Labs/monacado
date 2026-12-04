@@ -27,6 +27,7 @@ import {
   canSchedulePromotion,
   canWithdrawOffer,
   evaluateOfferActivationReadiness,
+  hasCompliantOfferPricing,
   isOfferActionAvailable,
   isPendingPromotionStatus,
   type OfferActivationBlocker,
@@ -45,7 +46,18 @@ type Tx = ReturnType<typeof getPrisma> | Prisma.TransactionClient;
 
 export interface SellerOfferTermsView {
   version: string;
-  wholesalePriceMinorUnits: number;
+  /**
+   * Phase 1.46C (G1-D1, D18). `SELLER_DEFINED`: the Seller's price `P`, the
+   * reference wholesale `W_ref` the frozen commission was computed on, and the
+   * exact Commercial Policy version it was derived under. `LEGACY_WHOLESALE`: a
+   * pre-1.46C version, shown as recorded — its Seller-entered wholesale is NOT
+   * a price, and the version cannot go live or be promoted until revised.
+   */
+  pricingModel: "SELLER_DEFINED" | "LEGACY_WHOLESALE";
+  priceMinorUnits: number | null;
+  referenceWholesaleMinorUnits: number | null;
+  referencePolicyVersion: string | null;
+  legacyWholesaleMinorUnits: number | null;
   currency: string;
   commission:
     | { method: "PERCENT_OF_WHOLESALE"; commissionBasisPoints: number }
@@ -106,12 +118,30 @@ export interface SellerProductOffer {
 
 function termsView(version: OfferSourceVersion): SellerOfferTermsView | null {
   const { price, promotion } = version.terms;
-  if (price.type !== "PAID" || promotion.type !== "PROMOTABLE") return null;
+  if (price.type === "FREE" || promotion.type !== "PROMOTABLE") return null;
   const c = promotion.commission;
+  const reference = version.referencePricing;
+  const pricing =
+    price.type === "SELLER_DEFINED"
+      ? {
+          pricingModel: "SELLER_DEFINED" as const,
+          priceMinorUnits: price.sellerPriceMinorUnits,
+          referenceWholesaleMinorUnits: reference?.referenceWholesaleMinorUnits ?? null,
+          referencePolicyVersion: reference?.commercialPolicyVersion ?? null,
+          legacyWholesaleMinorUnits: null,
+          currency: price.sellerPriceCurrency,
+        }
+      : {
+          pricingModel: "LEGACY_WHOLESALE" as const,
+          priceMinorUnits: null,
+          referenceWholesaleMinorUnits: null,
+          referencePolicyVersion: null,
+          legacyWholesaleMinorUnits: price.wholesalePriceMinorUnits,
+          currency: price.wholesalePriceCurrency,
+        };
   return {
     version: version.sourceRecordVersion,
-    wholesalePriceMinorUnits: price.wholesalePriceMinorUnits,
-    currency: price.wholesalePriceCurrency,
+    ...pricing,
     commission:
       c.method === "PERCENT_OF_WHOLESALE"
         ? { method: c.method, commissionBasisPoints: c.commissionBasisPoints }
@@ -126,6 +156,7 @@ async function blockersFor(
   tx: Tx,
   internalProductId: string,
   sellerParticipantId: string,
+  standingVersion: OfferSourceVersion,
 ): Promise<OfferActivationBlocker[]> {
   const [product, readiness, standing] = await Promise.all([
     readProductLifecycleIn(tx, internalProductId),
@@ -148,6 +179,8 @@ async function blockersFor(
             sellerRoleStatus: readiness.participant.sellerRoleStatus,
             commerceApproval: readiness.participant.commerceApproval,
           },
+    /* Phase 1.46C (D18-5) — the same rule activation enforces. */
+    standingPricingCompliant: hasCompliantOfferPricing(standingVersion),
   }).blockers;
 }
 
@@ -196,7 +229,7 @@ export async function readSellerProductOffersIn(
     };
     const blockers =
       lifecycle === "DRAFT" || lifecycle === "PAUSED"
-        ? await blockersFor(tx, internalProductId, sellerParticipantId)
+        ? await blockersFor(tx, internalProductId, sellerParticipantId, state.standing)
         : [];
     const effective =
       lifecycle !== "ACTIVE" ? "NONE" : promotionStatus === "RUNNING" ? "SCHEDULED_PROMOTION" : "STANDING";

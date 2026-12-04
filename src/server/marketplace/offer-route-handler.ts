@@ -46,6 +46,7 @@
  * | 409    | `OFFER_PROMOTION_NOT_REPLACEABLE`| replace once the promotion has begun                       |
  * | 409    | `OFFER_PROMOTION_NOT_RUNNING`    | end early a promotion that is not running                  |
  * | 409    | `OFFER_CONFLICT`                 | a concurrent change won                                    |
+ * | 503    | `OFFER_PRICING_UNAVAILABLE`      | no Commercial Policy in force to price the version (1.46C) |
  * | 500    | `OFFER_UNAVAILABLE`              | anything unexpected                                        |
  *
  * ## What the answer carries
@@ -87,6 +88,7 @@ import {
   OfferAlreadyExistsError,
   OfferConfirmationRequiredError,
   OfferConflictError,
+  OfferCommercialPolicyUnavailableError,
   OfferNotAuthorizedError,
   OfferNotFoundError,
   OfferNotReadyError,
@@ -116,6 +118,7 @@ export const OFFER_ROUTE_ERROR_CODES = {
   promotionNotReplaceable: "OFFER_PROMOTION_NOT_REPLACEABLE",
   promotionNotRunning: "OFFER_PROMOTION_NOT_RUNNING",
   conflict: "OFFER_CONFLICT",
+  pricingUnavailable: "OFFER_PRICING_UNAVAILABLE",
   unavailable: "OFFER_UNAVAILABLE",
 } as const;
 
@@ -160,7 +163,7 @@ const Bodies = {
   resume: z.strictObject({ expectedVersion: Json }),
   schedule: z.strictObject({
     expectedVersion: Json,
-    wholesalePrice: Json,
+    price: Json,
     effectiveFrom: Json,
     effectiveUntil: Json,
     confirmation: Json.optional(),
@@ -168,7 +171,7 @@ const Bodies = {
   replace: z.strictObject({
     expectedVersion: Json,
     expectedPromotionVersion: Json,
-    wholesalePrice: Json,
+    price: Json,
     effectiveFrom: Json,
     effectiveUntil: Json,
     confirmation: Json.optional(),
@@ -231,6 +234,7 @@ function mapError(error: unknown): OfferRouteResult {
   if (error instanceof OfferPromotionNotReplaceableError) return refuse(409, codes.promotionNotReplaceable);
   if (error instanceof OfferPromotionNotRunningError) return refuse(409, codes.promotionNotRunning);
   if (error instanceof OfferConflictError) return refuse(409, codes.conflict);
+  if (error instanceof OfferCommercialPolicyUnavailableError) return refuse(503, codes.pricingUnavailable);
   return refuse(500, codes.unavailable);
 }
 

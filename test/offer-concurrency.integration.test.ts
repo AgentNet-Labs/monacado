@@ -63,8 +63,8 @@ const next = (): string => new Date(BASE + (minute += 10) * 60_000).toISOString(
 const plusMs = (from: string, ms: number): string => new Date(Date.parse(from) + ms).toISOString();
 const HOUR = 3_600_000;
 
-const TERMS = { wholesalePrice: "50.00", currency: "USD", commission: { method: "PERCENT_OF_WHOLESALE", percent: "20" } };
-const REPRICED = { ...TERMS, wholesalePrice: "60.00" };
+const TERMS = { price: "50.00", currency: "USD", commission: { method: "PERCENT_OF_WHOLESALE", percent: "20" } };
+const REPRICED = { ...TERMS, price: "60.00" };
 const as = (actor: { accountId: string }) => ({ accountId: actor.accountId });
 
 const UNCONFIRMED = {
@@ -128,12 +128,12 @@ async function confirmedRevision(o: Ready, terms: typeof TERMS, now: string) {
 }
 
 /** A confirmed promotion body for the next label. */
-async function confirmedPromotion(o: Ready, window: { from: string; until: string }, wholesalePrice: string, now: string) {
+async function confirmedPromotion(o: Ready, window: { from: string; until: string }, price: string, now: string) {
   const offer = await db.offer.findUniqueOrThrow({ where: { internalOfferId: o.internalOfferId } });
   const body = {
     ...o.sel,
     expectedVersion: offer.currentSourceRecordVersion,
-    wholesalePrice,
+    price,
     effectiveFrom: window.from,
     effectiveUntil: window.until,
     now,
@@ -263,7 +263,7 @@ describeDb("Offer concurrency and history (Phase 1.42)", () => {
     const now = next();
     const results = await Promise.allSettled([
       reviseOfferTermsAs(as(o.seller), { ...o.sel, expectedVersion: "1", terms: REPRICED, now }, { db }),
-      reviseOfferTermsAs(as(o.seller), { ...o.sel, expectedVersion: "1", terms: { ...TERMS, wholesalePrice: "70.00" }, now }, { db }),
+      reviseOfferTermsAs(as(o.seller), { ...o.sel, expectedVersion: "1", terms: { ...TERMS, price: "70.00" }, now }, { db }),
     ]);
     expect(fulfilled(results)).toBe(1);
     expectRefusedAs(results, OfferVersionStaleError, OfferConflictError);
@@ -275,7 +275,7 @@ describeDb("Offer concurrency and history (Phase 1.42)", () => {
     const o = await activeOffer();
     const now = next();
     const a = await confirmedRevision(o, REPRICED, now);
-    const b = await confirmedRevision(o, { ...TERMS, wholesalePrice: "70.00" }, now);
+    const b = await confirmedRevision(o, { ...TERMS, price: "70.00" }, now);
     const results = await Promise.allSettled([
       reviseOfferTermsAs(as(o.seller), a, { db }),
       reviseOfferTermsAs(as(o.seller), b, { db }),
@@ -383,12 +383,12 @@ describeDb("Offer concurrency and history (Phase 1.42)", () => {
       await confirmedPromotion(o, { from: plusMs(now, HOUR), until: plusMs(now, 2 * HOUR) }, "40.00", now),
       { db },
     );
-    const replace = async (wholesalePrice: string) => {
+    const replace = async (price: string) => {
       const body = {
         ...o.sel,
         expectedVersion: "1",
         expectedPromotionVersion: "2",
-        wholesalePrice,
+        price,
         effectiveFrom: plusMs(now, 3 * HOUR),
         effectiveUntil: plusMs(now, 4 * HOUR),
         now,
@@ -484,7 +484,7 @@ describeDb("Offer concurrency and history (Phase 1.42)", () => {
           ...o.sel,
           expectedVersion: "1",
           expectedPromotionVersion: "2",
-          wholesalePrice: "45.00",
+          price: "45.00",
           effectiveFrom: plusMs(now, 3 * HOUR),
           effectiveUntil: plusMs(now, 4 * HOUR),
           now: from,

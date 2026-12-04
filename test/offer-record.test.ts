@@ -17,6 +17,7 @@ import {
   CreateOfferInput,
   DEFERRED_OFFER_PERSISTENCE_EXTENSIONS,
   EndPromotionInput,
+  OfferTermsRequest,
   NEVER_ON_OFFER_RECORD,
   ReplacePromotionInput,
   ResumeOfferInput,
@@ -45,7 +46,7 @@ const OFFER_REF = "ABCDEFGHJKMNPQRSTVWXYZ0123456789";
 const NOW = "2027-10-01T09:00:00.000Z";
 
 const terms = {
-  wholesalePrice: "50.00",
+  price: "50.00",
   currency: "USD",
   commission: { method: "PERCENT_OF_WHOLESALE", percent: "20" },
 };
@@ -108,12 +109,12 @@ describe("terms conversion — money parsed on the server, never rounded", () =>
     expect(percentToBasisPoints("1.234")).toBeNull();
   });
 
-  it("builds PAID + PROMOTABLE USD terms, and names fields it cannot convert", () => {
-    const ok = standingTermsFromRequest({ wholesalePrice: "50", currency: "USD", commission: { method: "FIXED_AMOUNT", amount: "2" } });
+  it("builds SELLER_DEFINED + PROMOTABLE USD terms from the Seller's price (1.46C), and names fields it cannot convert", () => {
+    const ok = standingTermsFromRequest({ price: "50", currency: "USD", commission: { method: "FIXED_AMOUNT", amount: "2" } });
     expect(ok).toEqual({
       ok: true,
       terms: {
-        price: { type: "PAID", wholesalePriceMinorUnits: 5000, wholesalePriceCurrency: "USD" },
+        price: { type: "SELLER_DEFINED", sellerPriceMinorUnits: 5000, sellerPriceCurrency: "USD" },
         promotion: {
           type: "PROMOTABLE",
           commission: { method: "FIXED_AMOUNT", fixedCommissionMinorUnits: 200, fixedCommissionCurrency: "USD" },
@@ -121,28 +122,40 @@ describe("terms conversion — money parsed on the server, never rounded", () =>
       },
     });
     expect(
-      standingTermsFromRequest({ wholesalePrice: "0", currency: "USD", commission: { method: "PERCENT_OF_WHOLESALE", percent: "x" } }),
-    ).toEqual({ ok: false, fields: ["terms.wholesalePrice", "terms.commission.percent"] });
+      standingTermsFromRequest({ price: "0", currency: "USD", commission: { method: "PERCENT_OF_WHOLESALE", percent: "x" } }),
+    ).toEqual({ ok: false, fields: ["terms.price", "terms.commission.percent"] });
   });
 
-  it("refuses FREE, NOT_PROMOTABLE, non-USD, zero, and over-100% terms at the write boundary", () => {
-    const paid = { type: "PAID", wholesalePriceMinorUnits: 5000, wholesalePriceCurrency: "USD" };
+  it("refuses a Seller-entered wholesale amount outright — it is never read as a price (1.46C, G1-D1)", () => {
+    const legacyShaped = { wholesalePrice: "50", currency: "USD", commission: { method: "FIXED_AMOUNT", amount: "2" } };
+    expect(OfferTermsRequest.safeParse(legacyShaped).success).toBe(false);
+    expect(OfferTermsRequest.safeParse({ ...legacyShaped, price: "50" }).success).toBe(false);
+    expect(CreateOfferInput.safeParse(createInput({ terms: legacyShaped })).success).toBe(false);
+  });
+
+  it("refuses FREE, legacy PAID, NOT_PROMOTABLE, non-USD, zero, and over-100% terms at the write boundary", () => {
+    const paid = { type: "SELLER_DEFINED", sellerPriceMinorUnits: 5000, sellerPriceCurrency: "USD" };
+    const legacy = { type: "PAID", wholesalePriceMinorUnits: 5000, wholesalePriceCurrency: "USD" };
     const promotable = { type: "PROMOTABLE", commission: { method: "PERCENT_OF_WHOLESALE", commissionBasisPoints: 2000 } };
     expect(PromotedResaleOfferTerms.safeParse({ price: paid, promotion: promotable }).success).toBe(true);
     expect(PromotedResaleOfferTerms.safeParse({ price: { type: "FREE" }, promotion: { type: "NOT_PROMOTABLE" } }).success).toBe(false);
     expect(PromotedResaleOfferTerms.safeParse({ price: paid, promotion: { type: "NOT_PROMOTABLE" } }).success).toBe(false);
-    expect(PromotedResaleOfferTerms.safeParse({ price: { ...paid, wholesalePriceCurrency: "EUR" }, promotion: promotable }).success).toBe(false);
-    expect(PromotedResaleOfferTerms.safeParse({ price: { ...paid, wholesalePriceMinorUnits: 0 }, promotion: promotable }).success).toBe(false);
+    /* Phase 1.46C (D18-5) — legacy wholesale terms are history; no write path admits them. */
+    expect(PromotedResaleOfferTerms.safeParse({ price: legacy, promotion: promotable }).success).toBe(false);
+    expect(PromotedResaleOfferTerms.safeParse({ price: { ...paid, sellerPriceCurrency: "EUR" }, promotion: promotable }).success).toBe(false);
+    expect(PromotedResaleOfferTerms.safeParse({ price: { ...paid, sellerPriceMinorUnits: 0 }, promotion: promotable }).success).toBe(false);
     expect(
       PromotedResaleOfferTerms.safeParse({
         price: paid,
         promotion: { type: "PROMOTABLE", commission: { method: "PERCENT_OF_WHOLESALE", commissionBasisPoints: 10_001 } },
       }).success,
     ).toBe(false);
+    /* A fixed commission above W_ref is refused where W_ref is derived (the
+       service, with the policy in force) — not here, where no policy exists. */
     expect(
       PromotedResaleOfferTerms.safeParse({
         price: paid,
-        promotion: { type: "PROMOTABLE", commission: { method: "FIXED_AMOUNT", fixedCommissionMinorUnits: 5001, fixedCommissionCurrency: "USD" } },
+        promotion: { type: "PROMOTABLE", commission: { method: "FIXED_AMOUNT", fixedCommissionMinorUnits: 200, fixedCommissionCurrency: "EUR" } },
       }).success,
     ).toBe(false);
   });
@@ -156,7 +169,7 @@ describe("act inputs (Phase 1.42)", () => {
     expect(ReviseOfferTermsInput.safeParse({ ...sel, terms, expectedVersion: "1" }).success).toBe(true);
     expect(ResumeOfferInput.safeParse(sel).success).toBe(false);
     expect(ResumeOfferInput.safeParse({ ...sel, expectedVersion: "1" }).success).toBe(true);
-    const promotion = { ...sel, wholesalePrice: "40.00", effectiveFrom: NOW, effectiveUntil: "2027-10-08T09:00:00.000Z" };
+    const promotion = { ...sel, price: "40.00", effectiveFrom: NOW, effectiveUntil: "2027-10-08T09:00:00.000Z" };
     expect(SchedulePromotionInput.safeParse(promotion).success).toBe(false);
     expect(SchedulePromotionInput.safeParse({ ...promotion, expectedVersion: "1" }).success).toBe(true);
     expect(ReplacePromotionInput.safeParse({ ...promotion, expectedVersion: "1" }).success).toBe(false);
@@ -290,8 +303,9 @@ describe("schema shape", () => {
       SCHEMA_CODE.indexOf("model Listing {"),
     );
     const relations = offerTables.match(/@relation\([^)]*onDelete: \w+/g) ?? [];
-    /* Six from 0M.6, plus OfferAct's two (Phase 1.42): its Offer and its actor. */
-    expect(relations.length).toBe(8);
+    /* Six from 0M.6, plus OfferAct's two (Phase 1.42): its Offer and its actor,
+       plus the version's D18 reference Commercial Policy version (Phase 1.46C). */
+    expect(relations.length).toBe(9);
     for (const relation of relations) expect(relation).toContain("onDelete: Restrict");
     expect(offerTables).not.toContain("onDelete: Cascade");
   });
@@ -303,6 +317,8 @@ describe("schema shape", () => {
   it("keeps the money columns BigInt, so minor units cannot silently overflow", () => {
     for (const column of [
       "wholesalePriceMinorUnits BigInt?",
+      "sellerPriceMinorUnits BigInt?",
+      "referenceWholesaleMinorUnits BigInt?",
       "fixedCommissionMinorUnits BigInt?",
       "calculatedCommissionMinorUnits           BigInt",
       "calculatedCreatorGrossProceedsMinorUnits BigInt",
@@ -317,7 +333,8 @@ describe("schema shape", () => {
     const versionTable = SCHEMA_CODE.slice(
       SCHEMA_CODE.indexOf("model OfferSourceRecordVersionRow {"),
     );
-    expect(versionTable).toMatch(/priceType\s+String\s+@db\.VarChar\(8\)/);
+    /* Widened by Phase 1.46C to hold SELLER_DEFINED. */
+    expect(versionTable).toMatch(/priceType\s+String\s+@db\.VarChar\(16\)/);
     expect(versionTable).toMatch(/promotionType\s+String\s+@db\.VarChar\(16\)/);
     expect(versionTable).toMatch(/wholesalePriceCurrency\s+String\?/);
     expect(versionTable).toMatch(/commissionMethod\s+String\?/);
@@ -353,7 +370,8 @@ describe("the source model was not widened", () => {
     /* The persisted shape must be exactly the contract shape. Phase 1.42 removed
        lifecycle, availability, and the effective interval (lifecycle is Seller
        authority, recorded as acts) and added the terms kind, the promotion
-       window, and the promotion's standing basis — and nothing else. */
+       window, and the promotion's standing basis; Phase 1.46C added the D18
+       reference pricing provenance — and nothing else. */
     const members = Object.keys(OfferSourceVersion._def.shape ?? {});
     expect(members.sort()).toEqual(
       [
@@ -366,6 +384,7 @@ describe("the source model was not widened", () => {
         "offerSourceRecordId",
         "promotionWindow",
         "recordedAt",
+        "referencePricing",
         "sellerParticipantId",
         "sourceClass",
         "sourceRecordType",

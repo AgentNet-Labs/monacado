@@ -5,15 +5,17 @@
  * (Phase 1.46).
  *
  * Shown on `/promote/{productRef}` while the Promoter's authorization for the
- * Product is APPROVED. Place the Product in a Storefront the Promoter controls (a DRAFT,
- * priced or not); set or change the price; see what Monacado keeps, what the
- * Promoter nets, and the lowest viable price under the Seller terms in force;
- * see every blocker; Activate at the version shown; Withdraw; and, once ACTIVE,
- * the buyer link.
+ * Product is APPROVED. Place the Product in a Storefront the Promoter controls (a
+ * DRAFT); see the Seller-defined price it sells at and the Promoter's commission
+ * under the Seller terms in force; see every blocker; Activate at the version
+ * shown; Withdraw; and, once ACTIVE, the buyer link.
+ *
+ * Phase 1.46C (G1-D1): there is no price input. A Promoter has no pricing
+ * authority; the Listing sells at the Seller's price.
  *
  * Everything shown is the server's: after each act the page re-renders and the
- * state is read again. No Seller proceeds, no wholesale or commission figure,
- * and no Listing copy fields — the Listing presents the Product as it is.
+ * state is read again. No Seller proceeds, no wholesale figure, and no Listing
+ * copy fields — the Listing presents the Product as it is.
  */
 
 import { useRouter } from "next/navigation";
@@ -23,53 +25,34 @@ import {
   blockerText,
   submitCreatePromotedListing,
   submitPromotedListingActivation,
-  submitPromotedListingPrice,
   submitPromotedListingWithdrawal,
   type PromotedListingOutcome,
 } from "./promoted-listing-submission";
 
-type EconomicsView =
-  | {
-      ok: true;
-      monacadoRetainedMinorUnits: number;
-      promoterNetProceedsMinorUnits: number;
-      minimumViableRetailMinorUnits: number;
-      currency: string;
-    }
-  | { ok: false; blocker: string; minimumViableRetailMinorUnits: number | null };
+type PriceView =
+  | { ok: true; priceMinorUnits: number; promoterCommissionMinorUnits: number; currency: string }
+  | { ok: false; blocker: string };
 
 export interface PanelListing {
   listingRef: string;
   storefrontHandle: string;
   lifecycle: string;
   sourceRecordVersion: string;
-  retail: { retailPriceMinorUnits: number; retailPriceCurrency: string } | null;
   blockers: string[];
-  economics: EconomicsView | null;
-  upcomingPromotion: { effectiveFrom: string; economics: EconomicsView | null } | null;
+  economics: PriceView | null;
+  upcomingPromotion: { effectiveFrom: string; economics: PriceView | null } | null;
   buyerPath: string | null;
 }
 
-function Economics({ view, currency }: { view: EconomicsView | null; currency: string }) {
-  if (view === null) return <p className="auth-hint">No Seller terms are in force, so there are no economics to show.</p>;
-  if (!view.ok) {
-    return (
-      <p className="auth-hint">
-        {`This price doesn't work: ${blockerText(view.blocker)}.`}
-        {view.minimumViableRetailMinorUnits !== null
-          ? ` The lowest viable price is ${formatRetailPrice(view.minimumViableRetailMinorUnits, currency)}.`
-          : ""}
-      </p>
-    );
-  }
+function Economics({ view }: { view: PriceView | null }) {
+  if (view === null) return <p className="auth-hint">No Seller terms are in force, so there is no price to show.</p>;
+  if (!view.ok) return <p className="auth-hint">{`Not sellable under the Seller's current terms: ${blockerText(view.blocker)}.`}</p>;
   return (
     <dl className="account-details">
-      <dt>Monacado keeps</dt>
-      <dd>{formatRetailPrice(view.monacadoRetainedMinorUnits, view.currency)}</dd>
-      <dt>You net</dt>
-      <dd>{formatRetailPrice(view.promoterNetProceedsMinorUnits, view.currency)}</dd>
-      <dt>Lowest viable price</dt>
-      <dd>{formatRetailPrice(view.minimumViableRetailMinorUnits, view.currency)}</dd>
+      <dt>Price (set by the seller)</dt>
+      <dd>{formatRetailPrice(view.priceMinorUnits, view.currency)}</dd>
+      <dt>Your commission per sale</dt>
+      <dd>{formatRetailPrice(view.promoterCommissionMinorUnits, view.currency)}</dd>
     </dl>
   );
 }
@@ -105,18 +88,13 @@ function useAct() {
 
 function ListingRow({ listing }: { listing: PanelListing }) {
   const { pending, run, errorView } = useAct();
-  const [amount, setAmount] = useState("");
-  const currency = listing.retail?.retailPriceCurrency ?? "USD";
   const terminal = listing.lifecycle !== "DRAFT" && listing.lifecycle !== "ACTIVE";
 
   return (
     <li className="promote-listing">
       <p>
         <strong>{listing.storefrontHandle}</strong>
-        {` — ${listing.lifecycle.toLowerCase()} · `}
-        {listing.retail === null
-          ? "No price set"
-          : formatRetailPrice(listing.retail.retailPriceMinorUnits, listing.retail.retailPriceCurrency)}
+        {` — ${listing.lifecycle.toLowerCase()}`}
       </p>
       {listing.buyerPath !== null ? (
         <p className="auth-hint">
@@ -124,11 +102,11 @@ function ListingRow({ listing }: { listing: PanelListing }) {
           <a href={listing.buyerPath}>{listing.buyerPath}</a>
         </p>
       ) : null}
-      <Economics view={listing.economics} currency={currency} />
+      <Economics view={listing.economics} />
       {listing.upcomingPromotion !== null ? (
         <>
           <p className="auth-hint">{`From ${listing.upcomingPromotion.effectiveFrom} a scheduled promotion applies:`}</p>
-          <Economics view={listing.upcomingPromotion.economics} currency={currency} />
+          <Economics view={listing.upcomingPromotion.economics} />
         </>
       ) : null}
       {listing.blockers.length > 0 ? (
@@ -142,22 +120,6 @@ function ListingRow({ listing }: { listing: PanelListing }) {
         </>
       ) : null}
       {errorView}
-      {!terminal ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void run(() => submitPromotedListingPrice(listing.listingRef, amount));
-          }}
-        >
-          <label>
-            {listing.retail === null ? "Set price (USD) " : "Change price (USD) "}
-            <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="19.99" />
-          </label>{" "}
-          <button type="submit" disabled={pending || amount.trim() === ""}>
-            Save price
-          </button>
-        </form>
-      ) : null}
       {listing.lifecycle === "DRAFT" ? (
         <button
           type="button"
@@ -190,7 +152,6 @@ export function PromotedListingPanel({
 }) {
   const { pending, run, errorView } = useAct();
   const [storefrontHandle, setStorefrontHandle] = useState(storefrontHandles[0] ?? "");
-  const [amount, setAmount] = useState("");
 
   return (
     <>
@@ -208,7 +169,7 @@ export function PromotedListingPanel({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void run(() => submitCreatePromotedListing(productRef, { storefrontHandle, amount }));
+            void run(() => submitCreatePromotedListing(productRef, { storefrontHandle }));
           }}
         >
           {errorView}
@@ -221,10 +182,6 @@ export function PromotedListingPanel({
                 </option>
               ))}
             </select>
-          </label>{" "}
-          <label>
-            {"Price (USD, optional) "}
-            <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="19.99" />
           </label>{" "}
           <button type="submit" disabled={pending || storefrontHandle === ""}>
             Create draft listing

@@ -1580,39 +1580,23 @@ describeDb("Listing persistence (Phase 0M.7)", () => {
     expect(serialized).not.toContain("pricedAt");
   });
 
-  it("46. a persisted PROMOTED version projects with NO public Offer reference", async () => {
-    /* 0M.4B's deliberate privacy decision: the Offer capsule publishes its own
-       wholesale price, so a reference would let a consumer subtract it from this
-       retail price and recover the promoter's spread. Disclosure by composition
-       is disclosure. */
+  it("46. a persisted PROMOTED version is never projected — no Promoter price is ever published (1.46C, G1-D1)", async () => {
+    /* Before 1.46C this published the Promoter's retail (and no Offer
+       reference, 0M.4B). A promoted Listing now sells at the Seller-defined
+       price, which the pure projection is never given, so every promoted
+       version — this legacy one included — is refused outright. */
     const { snapshot } = await seedPromoted();
     await forceActive(snapshot.record.internalListingId);
     const persisted = await getCurrentSourceVersion(snapshot.record.internalListingId, { db });
-
-    const capsule = listingSourceRecordToCapsuleProjection({
-      sourceVersion: persisted,
-      context: projectionContext(persisted),
-    });
-    const serialized = canonicalJsonString(capsule);
-
-    for (const leak of [
-      isLegacyPromotedPlacement(persisted.placement)
-        ? persisted.placement.offerDependency.offerSourceRecordId
-        : "",
-      "offerNode",
-      "offerSourceRecordId",
-      "wholesale",
-      "commission",
-      "sellerProceeds",
-      "promoterSpread",
-      "promoterNetProceeds",
-      "monacadoRetained",
-      "5000",
-    ]) {
-      if (leak !== "") expect(serialized).not.toContain(leak);
-    }
-    /* The promoter's own retail price IS public — it is what a buyer pays. */
-    expect(serialized).toContain("12500");
+    expect(isLegacyPromotedPlacement(persisted.placement)).toBe(true);
+    expect(() =>
+      listingSourceRecordToCapsuleProjection({
+        sourceVersion: persisted,
+        context: projectionContext(persisted),
+      }),
+    ).toThrow(/NOT_PROJECTION_ELIGIBLE/);
+    /* The legacy Promoter retail stays on the row as history, unpublished. */
+    expect(persisted.placement.retail).toEqual({ retailPriceMinorUnits: 12_500, retailPriceCurrency: "USD" });
   });
 
   it("47. persisted and canonical in-memory sources project byte-identically", async () => {

@@ -2051,6 +2051,9 @@ model CommercialPolicyVersionRow {
   transactionSnapshots TransactionEconomicSnapshot[]
   /// Orders quoted under THIS exact version (0M.9). RESTRICT.
   orders               Order[]
+  /// Offer versions whose D18 reference wholesale was derived under THIS exact
+  /// version (Phase 1.46C). RESTRICT.
+  offerReferenceVersions OfferSourceRecordVersionRow[] @relation("OfferVersionReferencePolicy")
 
   /// The composite a future Order binds to. Unique, so a version label names one
   /// immutable set of numbers forever.
@@ -2748,15 +2751,33 @@ model OfferSourceRecordVersionRow {
   // contract and NULL columns here. The mapper rebuilds the union from the
   // discriminator, so an arm value can never be read under the wrong arm.
 
-  /// FREE | PAID.
-  priceType String @db.VarChar(8)
+  /// FREE | PAID (legacy) | SELLER_DEFINED (Phase 1.46C). Widened from
+  /// VarChar(8) by 1.46C to hold SELLER_DEFINED.
+  priceType String @db.VarChar(16)
 
-  /// PAID only. What the CREATOR is owed before promoter commission — never what
-  /// a buyer pays. BIGINT because minor units are integers up to
-  /// Number.MAX_SAFE_INTEGER; the mapper refuses anything outside that range.
+  /// PAID (LEGACY) only. A Seller-entered wholesale amount — history since Phase
+  /// 1.46C, never written again and never reinterpreted as a Seller price.
+  /// BIGINT because minor units are integers up to Number.MAX_SAFE_INTEGER; the
+  /// mapper refuses anything outside that range.
   wholesalePriceMinorUnits BigInt?
-  /// PAID only. Three uppercase letters (structural; not an ISO 4217 registry).
+  /// PAID (LEGACY) only. Three uppercase letters (structural; not an ISO 4217 registry).
   wholesalePriceCurrency   String? @db.VarChar(3)
+
+  // — Seller-defined price and D18 reference pricing (Phase 1.46C) —
+  //
+  // SELLER_DEFINED only, and ALL set together (a CHECK in the migration refuses
+  // any other combination, and every one of them on a non-SELLER_DEFINED row).
+  // `sellerPriceMinorUnits` is P (Contract §15). The reference columns record
+  // how the frozen commission was derived (D18): W_ref, derived from P under
+  // the exact Commercial Policy version applicable at authoring, and the
+  // rounding basis. Provenance only — a sale's W is resolved at commitment
+  // (§20.4, D12) and never read from here.
+  sellerPriceMinorUnits        BigInt?
+  sellerPriceCurrency          String? @db.VarChar(3)
+  referenceWholesaleMinorUnits BigInt?
+  referencePolicyId            String? @db.VarChar(191)
+  referencePolicyVersion       String? @db.VarChar(64)
+  commissionRoundingBasis      String? @db.VarChar(32)
 
   /// NOT_PROMOTABLE | PROMOTABLE.
   promotionType String @db.VarChar(16)
@@ -2785,7 +2806,9 @@ model OfferSourceRecordVersionRow {
   // Stored, not recomputed on read. 0M.2A requires the exact numbers the creator
   // was shown to be reproducible rather than recalculated under whatever policy
   // is current later. The contract re-checks them against the deterministic
-  // calculator on the way out, so a drifted row fails loudly.
+  // calculator on the way out, so a drifted row fails loudly. On a
+  // SELLER_DEFINED row `calculatedCommissionMinorUnits` is the FROZEN `C` (D18)
+  // and the gross proceeds are `W_ref − C` — a reference, not a sale's proceeds.
   calculatedCommissionMinorUnits           BigInt
   calculatedCreatorGrossProceedsMinorUnits BigInt
   commissionCalculationPolicyVersion       String @db.VarChar(48)
@@ -2807,6 +2830,10 @@ model OfferSourceRecordVersionRow {
   product    Product                @relation(fields: [internalProductId], references: [internalProductId], onDelete: Restrict)
   seller     MarketplaceParticipant @relation("OfferVersionSeller", fields: [sellerParticipantId], references: [id], onDelete: Restrict)
   authorizer MarketplaceParticipant @relation("OfferVersionAuthorizer", fields: [authorizedBySellerParticipantId], references: [id], onDelete: Restrict)
+  /// Phase 1.46C (D18): the exact Commercial Policy version W_ref was derived
+  /// under. RESTRICT: a policy version an Offer's commission rests on is not
+  /// deletable beneath it.
+  referencePolicy CommercialPolicyVersionRow? @relation("OfferVersionReferencePolicy", fields: [referencePolicyId, referencePolicyVersion], references: [policyId, policyVersion], onDelete: Restrict, onUpdate: Restrict, map: "OfferSourceRecordVersionRow_referencePolicy_fkey")
 
   /// Promoted Listing versions that accepted THIS exact Offer version (0M.7).
   /// RESTRICT on the far side: an accepted version is a term a promoter agreed
@@ -2839,6 +2866,7 @@ model OfferSourceRecordVersionRow {
   @@index([internalProductId])
   @@index([sellerParticipantId])
   @@index([authorizedBySellerParticipantId])
+  @@index([referencePolicyId, referencePolicyVersion], map: "OfferSourceRecordVersionRow_referencePolicy_idx")
 }
 
 /// One Seller act on an Offer (Phase 1.42) — append-only.
@@ -3275,6 +3303,11 @@ model TransactionEconomicSnapshot {
   // supply side out of retail. Different economic layers, never the same name.
   offerWholesalePriceMinorUnits    BigInt?
   sellerFundedCommissionMinorUnits BigInt?
+  /// Phase 1.46C — PROMOTED only: `SELLER_DEFINED_PRICE` for a sale priced at the
+  /// Seller-defined price (G1-D1), whose spread is asserted zero and whose Offer
+  /// wholesale equals the acquisition amount. NULL on legacy promoter-spread
+  /// snapshots and on every seller-direct snapshot.
+  promotedPricingModel             String? @db.VarChar(32)
   /// acquisition - offerWholesale. SIGNED: 0M.4A permits a negative spread so
   /// long as promoter NET proceeds are not negative.
   promoterRetailSpreadMinorUnits   BigInt?

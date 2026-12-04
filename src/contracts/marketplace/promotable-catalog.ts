@@ -13,8 +13,9 @@
  *   3. a current non-terminal Offer whose Seller holds Product authority;
  *   4. that Offer's derived lifecycle `ACTIVE` (not `PAUSED`, `WITHDRAWN`, or
  *      derived `ENDED`);
- *   5. terms in force (standing, or a running promotion) that are `PAID` +
- *      `PROMOTABLE`;
+ *   5. terms in force (standing, or a running promotion) that are
+ *      `SELLER_DEFINED` (with recorded pricing provenance) + `PROMOTABLE`
+ *      (Phase 1.46C: a legacy wholesale version is not newly promotable, D18-5);
  *   6. the Seller's account `ACTIVE`;
  *   7. the Seller not suspended and holding no active `offer:publish`
  *      restriction;
@@ -29,10 +30,12 @@
  *
  * ## What a card shows
  *
- * Product name, Seller mName, a one-line description, wholesale, and the
- * Offer's ACTUAL commission — a percentage Offer as its percentage, a fixed
- * Offer as its amount; a percentage is never synthesized from an amount. No
- * retail price, no internal id, no Seller personal identity.
+ * Product name, Seller mName, a one-line description, the Seller-defined price
+ * the product sells at (Phase 1.46C, G1-D1), and the Offer's ACTUAL commission
+ * — a percentage Offer as its percentage, a fixed Offer as its amount, with the
+ * exact amount frozen on the version; a percentage is never synthesized from an
+ * amount. No wholesale or reference wholesale (Monacado's economics with the
+ * Seller), no internal id, no Seller personal identity.
  */
 
 import { z } from "zod";
@@ -49,8 +52,8 @@ export const PROMOTABLE_CATALOG_SORTS = [
   "NEWEST",
   "NAME",
   "SELLER",
-  "WHOLESALE_LOW",
-  "WHOLESALE_HIGH",
+  "PRICE_LOW",
+  "PRICE_HIGH",
   "COMMISSION_HIGH",
   "COMMISSION_LOW",
 ] as const;
@@ -65,9 +68,9 @@ export interface PromotableCatalogQuery {
   /** Words that must each appear in the Product name, its description, or the Seller's mName. */
   q: string | null;
   deliveryMode: PromotableCatalogDeliveryMode | null;
-  /** Inclusive bounds on the wholesale price in force, in minor units. */
-  wholesaleMin: number | null;
-  wholesaleMax: number | null;
+  /** Inclusive bounds on the Seller-defined price in force, in minor units (Phase 1.46C). */
+  priceMin: number | null;
+  priceMax: number | null;
   /** Inclusive bounds on the calculated commission in force, in minor units. */
   commissionMin: number | null;
   commissionMax: number | null;
@@ -84,8 +87,8 @@ export interface PromotableCatalogQuery {
 export const PROMOTABLE_CATALOG_PARAMS = {
   q: "q",
   deliveryMode: "delivery",
-  wholesaleMin: "wholesaleMin",
-  wholesaleMax: "wholesaleMax",
+  priceMin: "priceMin",
+  priceMax: "priceMax",
   commissionMin: "commissionMin",
   commissionMax: "commissionMax",
   seller: "seller",
@@ -158,8 +161,8 @@ export function parsePromotableCatalogQuery(
     if (parsed === null) invalid.push(name);
     return parsed;
   };
-  const wholesaleMin = amount(PROMOTABLE_CATALOG_PARAMS.wholesaleMin);
-  const wholesaleMax = amount(PROMOTABLE_CATALOG_PARAMS.wholesaleMax);
+  const priceMin = amount(PROMOTABLE_CATALOG_PARAMS.priceMin);
+  const priceMax = amount(PROMOTABLE_CATALOG_PARAMS.priceMax);
   const commissionMin = amount(PROMOTABLE_CATALOG_PARAMS.commissionMin);
   const commissionMax = amount(PROMOTABLE_CATALOG_PARAMS.commissionMax);
 
@@ -186,7 +189,7 @@ export function parsePromotableCatalogQuery(
   }
 
   return {
-    query: { q, deliveryMode, wholesaleMin, wholesaleMax, commissionMin, commissionMax, seller, sort, cursor },
+    query: { q, deliveryMode, priceMin, priceMax, commissionMin, commissionMax, seller, sort, cursor },
     invalid,
   };
 }
@@ -226,7 +229,7 @@ export interface PromotableCatalogSortKeys {
   activatedAt: string;
   name: string;
   sellerMName: string;
-  wholesalePriceMinorUnits: number;
+  sellerPriceMinorUnits: number;
   calculatedCommissionMinorUnits: number;
 }
 
@@ -239,9 +242,9 @@ export function catalogSortValue(sort: PromotableCatalogSort, keys: PromotableCa
       return foldForSearch(keys.name).slice(0, PROMOTABLE_CATALOG_NAME_SORT_PREFIX);
     case "SELLER":
       return keys.sellerMName;
-    case "WHOLESALE_LOW":
-    case "WHOLESALE_HIGH":
-      return keys.wholesalePriceMinorUnits;
+    case "PRICE_LOW":
+    case "PRICE_HIGH":
+      return keys.sellerPriceMinorUnits;
     case "COMMISSION_HIGH":
     case "COMMISSION_LOW":
       return keys.calculatedCommissionMinorUnits;
@@ -250,13 +253,13 @@ export function catalogSortValue(sort: PromotableCatalogSort, keys: PromotableCa
 
 /** Sorts whose value is a number; every other sort's value is a string. */
 const NUMERIC_SORTS: ReadonlySet<PromotableCatalogSort> = new Set([
-  "WHOLESALE_LOW",
-  "WHOLESALE_HIGH",
+  "PRICE_LOW",
+  "PRICE_HIGH",
   "COMMISSION_HIGH",
   "COMMISSION_LOW",
 ]);
 
-const DESCENDING: ReadonlySet<PromotableCatalogSort> = new Set(["NEWEST", "WHOLESALE_HIGH", "COMMISSION_HIGH"]);
+const DESCENDING: ReadonlySet<PromotableCatalogSort> = new Set(["NEWEST", "PRICE_HIGH", "COMMISSION_HIGH"]);
 
 function compareValues(a: string | number, b: string | number): number {
   if (a === b) return 0;

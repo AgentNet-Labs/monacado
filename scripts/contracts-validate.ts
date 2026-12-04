@@ -161,11 +161,11 @@ if (!ontologyTermSet.has("Storefront") || !("Storefront" in COMMERCE_CONTEXT)) {
 pass("storefront: recognised terms resolve through the local context");
 
 // 10. Synthetic Listing source versions project and validate (Phase 0M.4B).
+//     Phase 1.46C (G1-D1): a promoted Listing has no price of its own and the
+//     pure projection is never given the Seller's, so a promoted source version
+//     must be REFUSED — no public artifact may carry a Promoter price.
 const listingContext = syntheticListingProjectionContext();
-for (const [label, sourceVersion] of [
-  ["seller-direct", syntheticListingSourceVersion()],
-  ["promoted", syntheticPromotedListingSourceVersion()],
-] as const) {
+for (const [label, sourceVersion] of [["seller-direct", syntheticListingSourceVersion()]] as const) {
   const capsule = listingSourceRecordToCapsuleProjection({ sourceVersion, context: listingContext });
   const validation = validateListingCapsuleProjection(capsule);
   if (!validation.ok) {
@@ -177,11 +177,20 @@ for (const [label, sourceVersion] of [
     fail(`Listing ${label} projection does not verify against its own re-derivation`);
   }
 }
-pass("listing: seller-direct and promoted source versions project, validate, and verify");
+pass("listing: a seller-direct source version projects, validates, and verifies");
+let promotedProjected = false;
+try {
+  listingSourceRecordToCapsuleProjection({ sourceVersion: syntheticPromotedListingSourceVersion(), context: listingContext });
+  promotedProjected = true;
+} catch {
+  /* refused, as required */
+}
+if (promotedProjected) fail("Listing promoted projection must be refused: no Promoter price may be published (Phase 1.46C)");
+pass("listing: a promoted source version is refused — no Promoter price is ever published");
 
 // 11. The Listing capsule publishes no private economics.
 const listingCapsule = listingSourceRecordToCapsuleProjection({
-  sourceVersion: syntheticPromotedListingSourceVersion(),
+  sourceVersion: syntheticListingSourceVersion(),
   context: listingContext,
 });
 const listingSerialized = JSON.stringify(listingCapsule);

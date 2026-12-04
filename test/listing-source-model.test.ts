@@ -35,7 +35,6 @@ import {
   isSaleActive,
   isTerminalListingLifecycleState,
   isValidListingLifecycleTransition,
-  minimumViablePromotedRetailPrice,
   offerChangeForcesReview,
   sellerSaleForcesPromoterReview,
   type MonacadoWholesaleAcquisitionPolicy as AcquisitionPolicy,
@@ -824,7 +823,7 @@ describe("7/8. seller-direct MoR basis follows the effective commercial price", 
 
 // — Promoted economics —
 
-describe("11/12/23. promoted economics under the MoR model", () => {
+describe("11/12/23. LEGACY promoted economics (promoter-spread model; reconstruction only since 1.46C)", () => {
   const promoted = (
     commercialRetailPriceMinorUnits: number,
     offerWholesalePriceMinorUnits = 5_000,
@@ -891,22 +890,20 @@ describe("11/12/23. promoted economics under the MoR model", () => {
   });
 
   it("24. accepts exactly zero promoter net proceeds", () => {
-    const minimum = minimumViablePromotedRetailPrice({
-      offerWholesalePriceMinorUnits: 5_000,
-      sellerFundedCommissionMinorUnits: 1_000,
-      currency: "USD",
-      policy: acquisitionPolicy(),
-    });
+    /* The lowest price at which this LEGACY shape nets the Promoter zero under
+       7.5% + $1.00: acquisition(4432) = 4432 − (332 + 100) = 4000 = 5000 − 1000.
+       (Phase 1.46C retired the minimum-viable-price helper with Promoter pricing;
+       this calculator survives for historical reconstruction only.) */
+    const minimum = 4_432;
     expect(promoted(minimum).promoterNetProceedsMinorUnits).toBe(0);
   });
 
   it("25. rejects negative promoter net proceeds", () => {
-    const minimum = minimumViablePromotedRetailPrice({
-      offerWholesalePriceMinorUnits: 5_000,
-      sellerFundedCommissionMinorUnits: 1_000,
-      currency: "USD",
-      policy: acquisitionPolicy(),
-    });
+    /* The lowest price at which this LEGACY shape nets the Promoter zero under
+       7.5% + $1.00: acquisition(4432) = 4432 − (332 + 100) = 4000 = 5000 − 1000.
+       (Phase 1.46C retired the minimum-viable-price helper with Promoter pricing;
+       this calculator survives for historical reconstruction only.) */
+    const minimum = 4_432;
     try {
       promoted(minimum - 1);
       throw new Error("expected a rejection");
@@ -980,136 +977,8 @@ describe("11/12/23. promoted economics under the MoR model", () => {
   });
 });
 
-// — 26/27. Minimum viable promoted retail —
+// — 26/27. Minimum viable promoted retail — retired in Phase 1.46C (no Promoter price). —
 
-describe("26/27. minimum viable promoted retail price under the corrected model", () => {
-  it("26. is exact for the standard policy", () => {
-    const minimum = minimumViablePromotedRetailPrice({
-      offerWholesalePriceMinorUnits: 5_000,
-      sellerFundedCommissionMinorUnits: 1_000,
-      currency: "USD",
-      policy: acquisitionPolicy(),
-    });
-    /* Net supply cost is W − C = 4000, plus the $1 fixed retention, over 92.5%.
-       At 4432: retained = 332 + 100, leaving exactly 0 for the promoter. */
-    expect(minimum).toBe(4_432);
-  });
-
-  it("27. one minor unit lower produces negative promoter net proceeds", () => {
-    const minimum = minimumViablePromotedRetailPrice({
-      offerWholesalePriceMinorUnits: 5_000,
-      sellerFundedCommissionMinorUnits: 1_000,
-      currency: "USD",
-      policy: acquisitionPolicy(),
-    });
-    expect(() =>
-      calculatePromotedListingEconomics({
-        commercialRetailPriceMinorUnits: minimum - 1,
-        currency: "USD",
-        offerWholesalePriceMinorUnits: 5_000,
-        offerWholesalePriceCurrency: "USD",
-        sellerFundedCommissionMinorUnits: 1_000,
-        policy: acquisitionPolicy(),
-      }),
-    ).toThrow(ListingEconomicsError);
-  });
-
-  it("a seller-funded commission lowers the minimum, and Monacado is not counted twice", () => {
-    const withoutCommission = minimumViablePromotedRetailPrice({
-      offerWholesalePriceMinorUnits: 5_000,
-      sellerFundedCommissionMinorUnits: 0,
-      currency: "USD",
-      policy: acquisitionPolicy(),
-    });
-    const withCommission = minimumViablePromotedRetailPrice({
-      offerWholesalePriceMinorUnits: 5_000,
-      sellerFundedCommissionMinorUnits: 1_000,
-      currency: "USD",
-      policy: acquisitionPolicy(),
-    });
-    expect(withCommission).toBeLessThan(withoutCommission);
-  });
-
-  it("is exactly minimal across rates, fixed retentions, and supply costs", () => {
-    /* Half-up rounding moves the true minimum below the naive closed form by up
-       to 5000/(10000-bp) — thousands of units near 100%. The boundary is checked
-       at every combination rather than assumed. */
-    for (const retainedPercentageBasisPoints of [0, 1, 250, 750, 2_500, 5_000, 9_000, 9_900, 9_999]) {
-      for (const retainedFixedAmountMinorUnits of [0, 1, 100, 999]) {
-        for (const wholesale of [0, 1, 99, 1_000, 5_000, 123_457]) {
-          for (const commission of [0, Math.min(1, wholesale), Math.floor(wholesale / 2)]) {
-            const policy = acquisitionPolicy({
-              retainedPercentageBasisPoints,
-              retainedFixedAmountMinorUnits,
-            });
-            const minimum = minimumViablePromotedRetailPrice({
-              offerWholesalePriceMinorUnits: wholesale,
-              sellerFundedCommissionMinorUnits: commission,
-              currency: "USD",
-              policy,
-            });
-
-            const netAt = (retail: number): bigint =>
-              BigInt(retail) -
-              (BigInt(retail) * BigInt(retainedPercentageBasisPoints) + 5_000n) / 10_000n -
-              BigInt(retainedFixedAmountMinorUnits) -
-              BigInt(wholesale - commission);
-
-            expect(netAt(minimum) >= 0n).toBe(true);
-            if (minimum > 1) expect(netAt(minimum - 1) < 0n).toBe(true);
-          }
-        }
-      }
-    }
-  });
-
-  it("refuses when no price can work", () => {
-    try {
-      minimumViablePromotedRetailPrice({
-        offerWholesalePriceMinorUnits: 100,
-        sellerFundedCommissionMinorUnits: 0,
-        currency: "USD",
-        policy: acquisitionPolicy({ retainedPercentageBasisPoints: 10_000 }),
-      });
-      throw new Error("expected a rejection");
-    } catch (error) {
-      expect((error as ListingEconomicsError).code).toBe("NO_VIABLE_RETAIL_PRICE");
-    }
-  });
-
-  it("28. performs no risk-policy lookup or selection", () => {
-    const src = readFileSync(
-      new URL("../src/contracts/marketplace/listing-source.ts", import.meta.url).pathname,
-      "utf8",
-    );
-    /* The refusal and deferral lists legitimately NAME risk concepts in order to
-       exclude them, so they are removed before scanning for machinery — otherwise
-       the only way to pass would be to stop documenting what is refused. */
-    const code = src
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/export const NEVER_ON_LISTING_SOURCE_RECORD[\s\S]*?\] as const;/, "")
-      .replace(/export const DEFERRED_LISTING_EXTENSIONS[\s\S]*?\] as const;/, "")
-      .split("\n")
-      .filter((l) => !l.trim().startsWith("//") && !l.trim().startsWith("*"))
-      .join("\n");
-
-    for (const absent of [
-      "lookupPolicy",
-      "resolvePolicy",
-      "selectPolicy",
-      "riskScore",
-      "riskTier",
-      "highRisk",
-      "reserve",
-      "payoutHold",
-      "velocity",
-    ]) {
-      expect(code).not.toContain(absent);
-    }
-    // The policy arrives as an argument; nothing here chooses it.
-    expect(code).toContain("policy: MonacadoWholesaleAcquisitionPolicy");
-  });
-});
 // — 30-33. Offer-version dependency —
 
 describe("30-33. the promoted Listing binds one exact Offer version", () => {

@@ -47,6 +47,7 @@ import {
   OfferSourceVersion,
   type OfferCommercialTerms,
   type OfferPromotionWindow,
+  type OfferReferencePricing,
   type OfferSourceRecord as SourceRecord,
   type OfferSourceVersion as SourceVersion,
 } from "../../contracts/marketplace/offer-source";
@@ -97,7 +98,13 @@ function termsFromRow(row: VersionRow): unknown {
           ),
           wholesalePriceCurrency: row.wholesalePriceCurrency,
         }
-      : { type: row.priceType };
+      : row.priceType === "SELLER_DEFINED"
+        ? {
+            type: "SELLER_DEFINED",
+            sellerPriceMinorUnits: minorUnitsOrNull(row.sellerPriceMinorUnits, "terms.price.sellerPriceMinorUnits"),
+            sellerPriceCurrency: row.sellerPriceCurrency,
+          }
+        : { type: row.priceType };
 
   let promotion: unknown;
   if (row.promotionType === "PROMOTABLE") {
@@ -121,6 +128,32 @@ function termsFromRow(row: VersionRow): unknown {
   }
 
   return { price, promotion };
+}
+
+/**
+ * Rebuild the reference pricing (Phase 1.46C, D18) from its four nullable
+ * columns. All NULL is "none" (legacy history). Any other combination is passed
+ * through for the contract to refuse — a partly recorded basis is corruption,
+ * never something to complete by guessing (the database CHECK refuses it too).
+ */
+function referencePricingFromRow(row: VersionRow): unknown {
+  if (
+    row.referenceWholesaleMinorUnits === null &&
+    row.referencePolicyId === null &&
+    row.referencePolicyVersion === null &&
+    row.commissionRoundingBasis === null
+  ) {
+    return null;
+  }
+  return {
+    referenceWholesaleMinorUnits: minorUnitsOrNull(
+      row.referenceWholesaleMinorUnits,
+      "referencePricing.referenceWholesaleMinorUnits",
+    ),
+    commercialPolicyId: row.referencePolicyId,
+    commercialPolicyVersion: row.referencePolicyVersion,
+    roundingBasis: row.commissionRoundingBasis,
+  };
 }
 
 /**
@@ -164,6 +197,7 @@ export function versionRowToSourceVersion(row: VersionRow): SourceVersion {
     sellerParticipantId: row.sellerParticipantId,
     termsKind: row.termsKind,
     terms: termsFromRow(row),
+    referencePricing: referencePricingFromRow(row),
     promotionWindow: promotionWindowFromRow(row),
     basisStandingVersion: row.basisStandingVersion,
 
@@ -215,6 +249,7 @@ export function offerRowToSourceRecord(row: OfferRow, currentVersion: VersionRow
     sourceClass: currentVersion.sourceClass,
 
     terms: current.terms,
+    referencePricing: current.referencePricing,
     economics: current.economics,
 
     createdAt: iso(row.createdAt),
@@ -235,6 +270,8 @@ export function termsToColumns(terms: OfferCommercialTerms): {
   priceType: string;
   wholesalePriceMinorUnits: bigint | null;
   wholesalePriceCurrency: string | null;
+  sellerPriceMinorUnits: bigint | null;
+  sellerPriceCurrency: string | null;
   promotionType: string;
   commissionMethod: string | null;
   commissionBasisPoints: number | null;
@@ -242,6 +279,7 @@ export function termsToColumns(terms: OfferCommercialTerms): {
   fixedCommissionCurrency: string | null;
 } {
   const paid = terms.price.type === "PAID" ? terms.price : null;
+  const sellerDefined = terms.price.type === "SELLER_DEFINED" ? terms.price : null;
   const commission = terms.promotion.type === "PROMOTABLE" ? terms.promotion.commission : null;
   const percent = commission?.method === "PERCENT_OF_WHOLESALE" ? commission : null;
   const fixed = commission?.method === "FIXED_AMOUNT" ? commission : null;
@@ -250,12 +288,37 @@ export function termsToColumns(terms: OfferCommercialTerms): {
     priceType: terms.price.type,
     wholesalePriceMinorUnits: paid === null ? null : BigInt(paid.wholesalePriceMinorUnits),
     wholesalePriceCurrency: paid?.wholesalePriceCurrency ?? null,
+    sellerPriceMinorUnits: sellerDefined === null ? null : BigInt(sellerDefined.sellerPriceMinorUnits),
+    sellerPriceCurrency: sellerDefined?.sellerPriceCurrency ?? null,
     promotionType: terms.promotion.type,
     commissionMethod: commission?.method ?? null,
     commissionBasisPoints: percent?.commissionBasisPoints ?? null,
     fixedCommissionMinorUnits:
       fixed === null ? null : BigInt(fixed.fixedCommissionMinorUnits),
     fixedCommissionCurrency: fixed?.fixedCommissionCurrency ?? null,
+  };
+}
+
+/** Flatten reference pricing (or none) into its four nullable columns (Phase 1.46C). */
+export function referencePricingToColumns(referencePricing: OfferReferencePricing | null): {
+  referenceWholesaleMinorUnits: bigint | null;
+  referencePolicyId: string | null;
+  referencePolicyVersion: string | null;
+  commissionRoundingBasis: string | null;
+} {
+  if (referencePricing === null) {
+    return {
+      referenceWholesaleMinorUnits: null,
+      referencePolicyId: null,
+      referencePolicyVersion: null,
+      commissionRoundingBasis: null,
+    };
+  }
+  return {
+    referenceWholesaleMinorUnits: BigInt(referencePricing.referenceWholesaleMinorUnits),
+    referencePolicyId: referencePricing.commercialPolicyId,
+    referencePolicyVersion: referencePricing.commercialPolicyVersion,
+    commissionRoundingBasis: referencePricing.roundingBasis,
   };
 }
 

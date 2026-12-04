@@ -99,6 +99,7 @@ function offerRecord(overrides: Record<string, unknown> = {}) {
     sourceRecordType: "Offer",
     sourceClass: "governed-database-record",
     terms: PAID_TERMS,
+    referencePricing: null,
     economics: calculateOfferEconomics((overrides.terms ?? PAID_TERMS) as never),
     createdAt: "2026-08-01T00:00:00.000Z",
     updatedAt: "2026-08-01T00:00:00.000Z",
@@ -119,6 +120,7 @@ function offerVersion(overrides: Record<string, unknown> = {}) {
     sellerParticipantId: SELLER_PARTICIPANT_ID,
     termsKind: "STANDING",
     terms: PAID_TERMS,
+    referencePricing: null,
     promotionWindow: null,
     basisStandingVersion: null,
     economics: calculateOfferEconomics((overrides.terms ?? PAID_TERMS) as never),
@@ -777,6 +779,7 @@ describe("19. a matching Seller may draft and activate when all gates pass", () 
         sellerRoleStatus: "DRAFT",
         commerceApproval: "NOT_REQUESTED",
       },
+      standingPricingCompliant: false,
     });
     expect(notReady.ready).toBe(false);
     expect(notReady.blockers).toEqual([
@@ -788,6 +791,7 @@ describe("19. a matching Seller may draft and activate when all gates pass", () 
       "SELLER_ROLE_NOT_ACTIVE",
       "COMMERCE_APPROVAL_MISSING",
       "OFFER_PUBLISH_RESTRICTED",
+      "OFFER_PRICING_PROVENANCE_MISSING",
     ]);
   });
 
@@ -803,6 +807,7 @@ describe("19. a matching Seller may draft and activate when all gates pass", () 
           sellerRoleStatus: "ACTIVE",
           commerceApproval: "APPROVED",
         },
+        standingPricingCompliant: true,
       }),
     ).toEqual({ ready: true, blockers: [] });
   });
@@ -1791,6 +1796,7 @@ describe("32. business change classification", () => {
       sellerParticipantId: SELLER_PARTICIPANT_ID,
       termsKind: "STANDING",
       terms: PAID_TERMS,
+    referencePricing: null,
       promotionWindow: null,
       ...overrides,
     }) as Parameters<typeof classifyOfferBusinessChanges>[0];
@@ -2056,6 +2062,7 @@ describe("34. business changes are multi-category and deterministically ordered"
   it("returns a readonly array in the fixed order", () => {
     expect(OFFER_BUSINESS_CHANGE_ORDER).toEqual([
       "COMMERCIAL_AVAILABILITY_CHANGED",
+      "SELLER_PRICE_CHANGED",
       "WHOLESALE_PRICE_CHANGED",
       "COMMISSION_TERMS_CHANGED",
       "OTHER_MATERIAL_OFFER_CHANGE",

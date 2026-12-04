@@ -18,7 +18,9 @@ profiles and automatic fulfillment bundling, resolving D22 and narrowing D6
 physical shipments from shipping-fee aggregation (owner ruling of 2026-11-09),
 against local `e9da75e`, and finalized (owner ruling of 2026-11-11: origin
 default, Product-line semantics, D24 and D25 resolved), against local
-`817fad6`. Rulings and the sections they amend are listed in the Appendix.
+`817fad6`; and the D18 ruling — percentage-commission basis is reference
+wholesale (owner ruling of 2026-12-04), against local `d71bdd8`. Rulings and
+the sections they amend are listed in the Appendix.
 **Companion:** [`DOCUMENT_AUTHORITY.md`](DOCUMENT_AUTHORITY.md) classifies every
 other document under this Contract.
 
@@ -1013,10 +1015,27 @@ as historical provenance (Appendix).
   determined by that Offer version alone.** It is never computed on Monacado's
   final retail price, and **it never fluctuates because Monacado changes a
   wholesale formula or agreement** (§20.4). This supersedes the G1-D1 reading
-  that a percentage applies to the `W` of each sale. Which basis amount a
-  percentage applies to is open (D18).
+  that a percentage applies to the `W` of each sale.
+- **A percentage commission is calculated on reference wholesale `W_ref`**
+  (D18 resolved, 2026-12-04). `W_ref` is derived from the Offer version's
+  Seller-defined price `P` under the versioned Commercial Policy applicable when
+  the Seller authors that Offer version (§17.2, §28). The Offer version records
+  `P`, `W_ref`, the Commercial Policy version, the commission rate, the rounding
+  basis, and the calculated commission `C`.
+- **`C` is frozen for the Offer version.** A later change to Monacado's final
+  retail price, a later wholesale calculation, or a later Commercial Policy
+  version never silently changes it. The recorded `W_ref` and policy version
+  are evidence of how `C` was derived. They never govern the `W` of a cart
+  commitment, which §20.4 resolves independently (D12).
+- **Fixed-amount commissions remain supported.** The fixed amount is `C`.
+- **Historical percentage Offer versions** that lack sufficient authoritative
+  pricing evidence (`P`, `W_ref`, policy version, rounding basis, `C`) stay
+  readable as history. They **cannot become newly promotable** until the Seller
+  replaces them with a compliant Offer version (§19).
 - A **commission cannot exceed `W`** at commitment (§20.4); a percentage cannot
-  exceed 100%.
+  exceed 100%. At each transaction commitment the frozen `C` is compared with
+  the actual applicable `W`. If `C > W`, promotion is suspended and the Seller
+  notified under §20.4. **`C` is never adjusted automatically.**
 - **Promoters have no pricing authority** (§15). There is no Promoter price,
   spread, margin rate, or minimum viable promoted price.
 - There is **no general MAP, minimum resale price, or suggested-price
@@ -2061,7 +2080,7 @@ names still binds.
 | **US-only / USD-only enforcement (G1-M).** Currency is explicit and allow-listed to USD, but the Stripe Checkout shipping allow-list defaults to `US, CA, GB, IE, AU, NZ` (env-overridable); no participant, Product, or shipping-origin country exists; no Market Eligibility Policy; no territory or military-address treatment; `"USD"` is hard-coded in several call sites | §8.1 |
 | **Network-origin risk (G1-M).** No client IP is read or persisted anywhere; no trusted-proxy configuration, geolocation, anonymizer detection, or secondary probe exists | §8.2, §8.4 |
 | **Action-specific Risk Policies (G1-M).** The versioned `RiskPolicy` evaluates checkout only, with outcomes `ALLOW` / `DENY` and no Buyer, device, network, or velocity signal; decisions are not persisted; activation consults no risk policy | §8.3, §8.4 |
-| **Commission basis (G1-M).** The Offer stores a commission rate or fixed amount but no basis amount; the deployed promoted calculation applies the rate to the per-sale wholesale amount | §18, D18 |
+| **Commission basis (G1-M; D18 resolved 2026-12-04).** The Offer stores a commission rate or fixed amount but no `P`, `W_ref`, policy version, rounding basis, or frozen `C`; the deployed promoted calculation applies the rate to the per-sale wholesale amount. Implementation scheduled in Phase 1.46C | §18, D18 |
 | **Shipments (G1-M, G1-S).** No shipping pricing group, planned or actual shipment, weight, origin, or Seller tracking record exists; refund code refuses shipping proration (`SHIPPING_ALLOCATION_SEAM`), consistent with §20.6 | §20.1, §20.9, §20.12 |
 | **Tax payable, filing, and remittance records (G1)**, and **wholesale resale documentation** | §21.1, §21.2 |
 | Digital delivery | §31 |
@@ -2235,7 +2254,7 @@ interim rule is the pre-G1 rule or the absence of any authority to act:
 | D15 | Should public AgentNet capsules carry a coarse availability fact, or must agents read live purchasability from Monacado? | Capsules carry none (only purchasable Listings project) |
 | D16 | Late payment handling and the payment-session window | **Resolved by G1-M (2026-11-05):** 30-minute window; durable payment exception and controlled automatic refund; refund failures visible and recoverable (§20.5) |
 | D17 | May the first Stripe TEST promoted sale run before the cart commitment subphase, as a recorded TEST-only exception to §20.3–§20.5? | No — recommended order is cart commitment first |
-| D18 | A percentage commission applies to which basis amount stated by the Offer version — the Seller-defined price `P`, or a reference wholesale amount computed when the Offer version is authored? (Either way the amount is fixed by the Offer version, §18) | No percentage commission is computed; fixed commissions only. Recommended ruling: the reference wholesale amount computed at Offer-version authoring, recorded on the version (closest to the pre-G1-M "percentage of `W`" text) |
+| D18 | A percentage commission applies to which basis amount stated by the Offer version — the Seller-defined price `P`, or a reference wholesale amount computed when the Offer version is authored? (Either way the amount is fixed by the Offer version, §18) | **Resolved (2026-12-04):** reference wholesale `W_ref`, derived from `P` under the Commercial Policy version applicable at Offer-version authoring; `P`, `W_ref`, policy version, rate, rounding basis, and `C` recorded on the version; `C` frozen; `C > W` at commitment suspends promotion under §20.4 with no automatic adjustment; fixed commissions remain; historical percentage versions without that evidence are readable but not newly promotable (§18) |
 | D19 | US territories, possessions, and military addresses (APO / FPO / DPO): which are authorized, for which participant types and destinations? | None authorized (§8.1) |
 | D20 | Risk Policy content per action: which signals, thresholds, and evidence (including when a secondary probe is required) lead to `ALLOW` / `VERIFY` / `REVIEW` / `DENY`, and what `VERIFY` and `REVIEW` workflows are | No network-risk policy exists; LIVE commerce is not authorized until defined (§32) |
 | D21 | Retention periods, access roles, and privacy disclosures for network and risk evidence; IP-intelligence vendor selection | Not collected beyond present behavior; no vendor selected |
@@ -2339,3 +2358,14 @@ per-unit or per-line shipping components may be refunded by rule before D26.
 | G1-S20 | D24 resolved: each lot keeps its own shipping-policy version; compatible versions may share a group; incompatible versions form distinct groups or a deterministic refusal; never the earliest version indiscriminately | §20.12 |
 | G1-S21 | Pricing group, planned shipment, and actual package / label are separate identities; D26 stays open with evidence preserved and no allocation rule implemented | §20.12, §20.13 |
 
+D18 ruling (owner ruling, 2026-12-04 — percentage-commission basis). Resolves
+D18 by selecting option 2, reference wholesale. Superseded: the D18 interim
+(fixed commissions only).
+
+| Ruling | Subject | Section |
+| --- | --- | --- |
+| D18-1 | A percentage commission is calculated on reference wholesale `W_ref`, derived from `P` under the Commercial Policy version applicable at Offer-version authoring | §18 |
+| D18-2 | The Offer version records `P`, `W_ref`, policy version, commission rate, rounding basis, and `C`; `C` is frozen for the version and never changes with final price, later wholesale calculations, or policy | §18, §20.4 |
+| D18-3 | At commitment, frozen `C` is compared with actual `W`; `C > W` suspends promotion and notifies the Seller under the existing rule; no automatic adjustment | §18, §20.4 |
+| D18-4 | Fixed-amount commissions remain supported | §18 |
+| D18-5 | Historical percentage Offer versions without sufficient authoritative pricing evidence stay readable but cannot become newly promotable until replaced by a compliant version | §18, §19 |

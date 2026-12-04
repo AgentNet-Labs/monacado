@@ -41,7 +41,7 @@ import {
   DETAIL_SELLER,
   DETAIL_STANDARD_RESUMES,
   DETAIL_STANDARD_TERMS,
-  DETAIL_WHOLESALE,
+  DETAIL_PRICE,
   formatCatalogCommissionDetail,
 } from "../promote-copy";
 import { OfferPackageAcceptance } from "../offer-package-acceptance";
@@ -60,8 +60,8 @@ function Terms({ heading, terms }: { heading: string; terms: PromotableCatalogTe
     <>
       <h2>{heading}</h2>
       <dl className="account-details">
-        <dt>{DETAIL_WHOLESALE}</dt>
-        <dd>{formatRetailPrice(terms.wholesalePriceMinorUnits, terms.currency)}</dd>
+        <dt>{DETAIL_PRICE}</dt>
+        <dd>{formatRetailPrice(terms.sellerPriceMinorUnits, terms.currency)}</dd>
         <dt>{DETAIL_COMMISSION}</dt>
         <dd>{formatCatalogCommissionDetail(terms.commission, terms.calculatedCommissionMinorUnits, terms.currency)}</dd>
       </dl>

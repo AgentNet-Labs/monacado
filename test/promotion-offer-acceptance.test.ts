@@ -41,16 +41,16 @@ const OFFER_REF = "ABCDEFGHJKMNPQRSTVWXYZ0123456789";
 
 const standing = {
   version: "2",
-  wholesalePriceMinorUnits: 4000,
+  sellerPriceMinorUnits: 4000,
   currency: "USD",
   commission: { method: "PERCENT_OF_WHOLESALE" as const, commissionBasisPoints: 1000 },
   calculatedCommissionMinorUnits: 400,
-  commissionCalculationPolicyVersion: "WHOLESALE_COMMISSION_V1" as const,
+  commissionCalculationPolicyVersion: "REFERENCE_WHOLESALE_COMMISSION_V1" as const,
 };
 const promotion = {
   ...standing,
   version: "3",
-  wholesalePriceMinorUnits: 3000,
+  sellerPriceMinorUnits: 3000,
   calculatedCommissionMinorUnits: 300,
   effectiveFrom: "2029-09-01T00:00:00.000Z",
   effectiveUntil: "2029-09-08T00:00:00.000Z",

@@ -45,11 +45,11 @@ type Pending = { url: string; body: Record<string, unknown>; disclosure: OfferDi
 function TermsInputs({ prefix }: { prefix: string }) {
   return (
     <>
-      <label htmlFor={`${prefix}-wholesale`}>Wholesale price (USD)</label>
-      <input id={`${prefix}-wholesale`} name="wholesalePrice" inputMode="decimal" placeholder="19.99" required />
+      <label htmlFor={`${prefix}-price`}>Your price (USD)</label>
+      <input id={`${prefix}-price`} name="price" inputMode="decimal" placeholder="19.99" required />
       <label htmlFor={`${prefix}-method`}>Promoter commission</label>
       <select id={`${prefix}-method`} name="commissionMethod" defaultValue="PERCENT_OF_WHOLESALE">
-        <option value="PERCENT_OF_WHOLESALE">Percent of wholesale</option>
+        <option value="PERCENT_OF_WHOLESALE">Percent of reference wholesale</option>
         <option value="FIXED_AMOUNT">Fixed amount (USD)</option>
       </select>
       <input name="commissionValue" inputMode="decimal" placeholder="10" aria-label="Commission value" required />
@@ -60,7 +60,7 @@ function TermsInputs({ prefix }: { prefix: string }) {
 const fieldsOf = (form: HTMLFormElement) => {
   const data = new FormData(form);
   return {
-    wholesalePrice: String(data.get("wholesalePrice") ?? ""),
+    price: String(data.get("price") ?? ""),
     commissionMethod: (String(data.get("commissionMethod")) === "FIXED_AMOUNT" ? "FIXED_AMOUNT" : "PERCENT_OF_WHOLESALE") as
       | "FIXED_AMOUNT"
       | "PERCENT_OF_WHOLESALE",
@@ -106,12 +106,12 @@ export function OfferSellerControls({ productRef, offer }: { productRef: string;
     const f = fieldsOf(event.currentTarget);
     const from = instantFromLocal(f.effectiveFrom);
     const until = instantFromLocal(f.effectiveUntil);
-    const wholesalePrice = f.wholesalePrice.trim();
-    if (from === null || until === null || wholesalePrice === "") return setError(OFFER_INVALID);
+    const price = f.price.trim();
+    if (from === null || until === null || price === "") return setError(OFFER_INVALID);
     void send(offerActEndpoint(productRef, view.offerRef, replace ? "promotions/replace" : "promotions"), {
       expectedVersion: view.standing.version,
       ...(replace && view.promotion !== null ? { expectedPromotionVersion: view.promotion.version } : {}),
-      wholesalePrice,
+      price,
       effectiveFrom: from,
       effectiveUntil: until,
       /* Deliberately unconfirmed: the server answers with the exact economics
@@ -132,7 +132,11 @@ export function OfferSellerControls({ productRef, offer }: { productRef: string;
       <div className="account-offer">
         {errorLine}
         <p className="auth-hint">
-          {`Confirm version ${d.version}: promoter commission ${formatRetailPrice(d.calculatedCommissionMinorUnits, view.standing.currency)} · you receive ${formatRetailPrice(d.calculatedSellerGrossProceedsMinorUnits, view.standing.currency)} per sale before fees · policy ${d.commissionCalculationPolicyVersion}`}
+          {`Confirm version ${d.version}: ${
+            d.referenceWholesaleMinorUnits === null || d.referenceWholesaleMinorUnits === undefined
+              ? ""
+              : `reference wholesale ${formatRetailPrice(d.referenceWholesaleMinorUnits, view.standing.currency)} (commercial policy ${d.referencePolicyVersion ?? "—"}) · `
+          }promoter commission ${formatRetailPrice(d.calculatedCommissionMinorUnits, view.standing.currency)}, fixed for this version · you receive ${formatRetailPrice(d.calculatedSellerGrossProceedsMinorUnits, view.standing.currency)} per promoted sale at the reference wholesale`}
         </p>
         <button
           className="account-placement-withdraw"
@@ -245,8 +249,8 @@ export function OfferSellerControls({ productRef, offer }: { productRef: string;
             <details className="account-storefront-edit">
               <summary>{view.actions.replacePromotion ? "Replace scheduled promotion" : "Schedule a promotion"}</summary>
               <form onSubmit={(e) => submitPromotion(e, view.actions.replacePromotion)}>
-                <label htmlFor={`offer-promo-${productRef}-price`}>Promotional wholesale price (USD)</label>
-                <input id={`offer-promo-${productRef}-price`} name="wholesalePrice" inputMode="decimal" required />
+                <label htmlFor={`offer-promo-${productRef}-price`}>Promotional price (USD)</label>
+                <input id={`offer-promo-${productRef}-price`} name="price" inputMode="decimal" required />
                 <label htmlFor={`offer-promo-${productRef}-from`}>Starts</label>
                 <input id={`offer-promo-${productRef}-from`} name="effectiveFrom" type="datetime-local" required />
                 <label htmlFor={`offer-promo-${productRef}-until`}>Ends</label>

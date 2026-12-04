@@ -60,6 +60,7 @@ import {
 import {
   ListingEconomicsError,
   calculatePromotedListingEconomics,
+  calculateSellerPricedPromotedEconomics,
   calculateSellerDirectEconomics,
   isLegacyPromotedPlacement,
   isPackagePromotedPlacement,
@@ -303,12 +304,22 @@ async function readPromotedBindingTerms(
   db: Reader,
   sourceVersion: ListingSourceVersion,
   binding: PromotedSaleBinding,
-): Promise<{
-  internalOfferId: string;
-  wholesalePriceMinorUnits: number;
-  wholesalePriceCurrency: string;
-  sellerFundedCommissionMinorUnits: number;
-}> {
+): Promise<
+  | {
+      model: "SELLER_DEFINED_PRICE";
+      internalOfferId: string;
+      sellerPriceMinorUnits: number;
+      currency: string;
+      frozenCommissionMinorUnits: number;
+    }
+  | {
+      model: "LEGACY_WHOLESALE";
+      internalOfferId: string;
+      wholesalePriceMinorUnits: number;
+      wholesalePriceCurrency: string;
+      sellerFundedCommissionMinorUnits: number;
+    }
+> {
   const acceptance = await db.promotionOfferAcceptance.findUnique({
     where: { id: binding.promotionOfferAcceptanceId },
     select: { authorizationId: true, offerSourceRecordId: true, standingVersion: true, promotionVersion: true },
@@ -351,8 +362,20 @@ async function readPromotedBindingTerms(
   if (offer.internalProductId !== sourceVersion.internalProductId) {
     throw new CorruptTransactionRecordError(["offerSourceRecordId"]);
   }
+  /* Phase 1.46C — the Seller-defined price and the commission FROZEN on the
+     version (D18). Read, never recomputed. */
+  if (offer.terms.price.type === "SELLER_DEFINED") {
+    return {
+      model: "SELLER_DEFINED_PRICE",
+      internalOfferId: offer.internalOfferId,
+      sellerPriceMinorUnits: offer.terms.price.sellerPriceMinorUnits,
+      currency: offer.terms.price.sellerPriceCurrency,
+      frozenCommissionMinorUnits: offer.economics.calculatedCommissionMinorUnits,
+    };
+  }
   if (offer.terms.price.type !== "PAID") throw new TransactionEconomicsRefusedError("OFFER_NOT_PAID");
   return {
+    model: "LEGACY_WHOLESALE",
     internalOfferId: offer.internalOfferId,
     wholesalePriceMinorUnits: offer.terms.price.wholesalePriceMinorUnits,
     wholesalePriceCurrency: offer.terms.price.wholesalePriceCurrency,
@@ -369,7 +392,33 @@ async function readPromotedBindingTerms(
  * calculators can raise — an unsellable price, negative promoter proceeds, a
  * commission exceeding wholesale — are surfaced with the calculator's own bounded
  * code rather than rewritten.
+ *
+ * Phase 1.46C — `mode`. `RECORD` prices a NEW sale: a promoted sale is priced
+ * only at the Seller-defined price of the bound Offer version, with its frozen
+ * commission (G1-D1, D18); a Promoter-entered price — a legacy placement, or a
+ * package Listing bound to a legacy wholesale version — is refused. `RECONSTRUCT`
+ * recomputes a snapshot ALREADY recorded, under the model it was recorded under,
+ * so pre-1.46C history still reproduces exactly and is never reinterpreted.
  */
+type EconomicsMode = "RECORD" | "RECONSTRUCT";
+
+function requirePlacementRetail(
+  placement: ListingSourceVersion["placement"],
+  currency: string,
+): number {
+  /* Phase 1.34 — an unpriced placement has no commercial basis, so there is no
+     snapshot to write. Refused with the calculators' own bounded vocabulary
+     rather than a currency complaint: nothing disagrees about the currency when
+     there is no price to be in one. */
+  if (placement.retail === null) {
+    throw new TransactionEconomicsRefusedError("LISTING_NOT_PRICED");
+  }
+  if (placement.retail.retailPriceCurrency !== currency) {
+    throw new TransactionCurrencyMismatchError("listingRetailCurrency");
+  }
+  return placement.retail.retailPriceMinorUnits;
+}
+
 async function computeEconomics(
   db: Reader,
   input: {
@@ -379,22 +428,12 @@ async function computeEconomics(
     occurredAt: string;
     /** Phase 1.46 — required for, and only for, a package-based promoted sale. */
     promotedBinding?: PromotedSaleBinding;
+    mode: EconomicsMode;
   },
 ): Promise<{ commercialRetailAmountMinorUnits: number; economics: TransactionEconomics }> {
   const placement = input.sourceVersion.placement;
   if (input.promotedBinding !== undefined && !isPackagePromotedPlacement(placement)) {
     throw new InvalidTransactionAccountingInputError(["promotedBinding"]);
-  }
-
-  /* Phase 1.34 — an unpriced placement has no commercial basis, so there is no
-     snapshot to write. Refused with the calculators' own bounded vocabulary
-     rather than a currency complaint: nothing disagrees about the currency when
-     there is no price to be in one. */
-  if (placement.retail === null) {
-    throw new TransactionEconomicsRefusedError("LISTING_NOT_PRICED");
-  }
-  if (placement.retail.retailPriceCurrency !== input.currency) {
-    throw new TransactionCurrencyMismatchError("listingRetailCurrency");
   }
   if (input.policy.currency !== input.currency) {
     throw new TransactionCurrencyMismatchError("policyCurrency");
@@ -405,6 +444,7 @@ async function computeEconomics(
       /* The EFFECTIVE price at the instant of sale: a scheduled sale window makes
          the sale price the commercial retail basis, and 0M.4A derives that from
          the persisted schedule plus a supplied instant. Nothing is stored for it. */
+      requirePlacementRetail(placement, input.currency);
       const result = calculateSellerDirectEconomics({
         placement,
         now: input.occurredAt,
@@ -430,7 +470,48 @@ async function computeEconomics(
         throw new TransactionEconomicsRefusedError("PROMOTED_COMMERCE_NOT_ENABLED");
       }
       const terms = await readPromotedBindingTerms(db, input.sourceVersion, input.promotedBinding);
-      const retail = placement.retail.retailPriceMinorUnits;
+      const offerBinding = {
+        internalOfferId: terms.internalOfferId,
+        offerSourceRecordId: input.promotedBinding.offerSourceRecordId,
+        offerSourceRecordVersion: input.promotedBinding.offerSourceRecordVersion,
+      };
+      if (terms.model === "SELLER_DEFINED_PRICE") {
+        /* Phase 1.46C — F = P; W under the policy bound at commitment (D12);
+           C frozen on the version (D18). The Listing's own (legacy) retail is
+           never read. */
+        if (terms.currency !== input.currency) {
+          throw new TransactionCurrencyMismatchError("listingRetailCurrency");
+        }
+        const priced = calculateSellerPricedPromotedEconomics({
+          sellerPriceMinorUnits: terms.sellerPriceMinorUnits,
+          currency: terms.currency,
+          frozenCommissionMinorUnits: terms.frozenCommissionMinorUnits,
+          policy: input.policy,
+        });
+        return {
+          commercialRetailAmountMinorUnits: priced.commercialRetailPriceMinorUnits,
+          economics: {
+            transactionType: "PROMOTED",
+            offerBinding,
+            monacadoRetainedAmountMinorUnits: priced.monacadoRetainedAmountMinorUnits,
+            morWholesaleAcquisitionAmountMinorUnits: priced.morWholesaleAcquisitionAmountMinorUnits,
+            /* On this model the Offer wholesale IS the acquisition amount and
+               the spread is zero; the reconciler asserts both. */
+            offerWholesalePriceMinorUnits: priced.morWholesaleAcquisitionAmountMinorUnits,
+            sellerFundedCommissionMinorUnits: priced.sellerFundedCommissionMinorUnits,
+            promoterRetailSpreadMinorUnits: 0,
+            promoterNetProceedsMinorUnits: priced.sellerFundedCommissionMinorUnits,
+            sellerProceedsMinorUnits: priced.sellerProceedsMinorUnits,
+            pricingModel: "SELLER_DEFINED_PRICE",
+          },
+        };
+      }
+      /* A legacy wholesale version priced by a Promoter-entered retail: history
+         only. Recomputed for reconstruction, never used to price a new sale. */
+      if (input.mode === "RECORD") {
+        throw new TransactionEconomicsRefusedError("OFFER_PRICING_PROVENANCE_MISSING");
+      }
+      const retail = requirePlacementRetail(placement, input.currency);
       const result = calculatePromotedListingEconomics({
         commercialRetailPriceMinorUnits: retail,
         currency: input.currency,
@@ -443,11 +524,7 @@ async function computeEconomics(
         commercialRetailAmountMinorUnits: retail,
         economics: {
           transactionType: "PROMOTED",
-          offerBinding: {
-            internalOfferId: terms.internalOfferId,
-            offerSourceRecordId: input.promotedBinding.offerSourceRecordId,
-            offerSourceRecordVersion: input.promotedBinding.offerSourceRecordVersion,
-          },
+          offerBinding,
           monacadoRetainedAmountMinorUnits: result.monacadoRetainedAmountMinorUnits,
           morWholesaleAcquisitionAmountMinorUnits: result.morWholesaleAcquisitionAmountMinorUnits,
           offerWholesalePriceMinorUnits: result.offerWholesalePriceMinorUnits,
@@ -461,12 +538,17 @@ async function computeEconomics(
     if (!isLegacyPromotedPlacement(placement)) {
       throw new TransactionEconomicsRefusedError("PROMOTED_COMMERCE_NOT_ENABLED");
     }
+    /* Phase 1.46C — a legacy promoted placement is priced by a Promoter-entered
+       retail. Reconstruction of history only; never a new sale. */
+    if (input.mode === "RECORD") {
+      throw new TransactionEconomicsRefusedError("PROMOTER_PRICING_NOT_PERMITTED");
+    }
     const dependency = placement.offerDependency;
     const sellerFundedCommissionMinorUnits = await readAcceptedOfferCommission(db, dependency);
 
     /* A promoted Listing has no sale schedule — 0M.4A gives that branch no field
        for one — so the promoter's retail price IS the commercial retail basis. */
-    const retail = placement.retail.retailPriceMinorUnits;
+    const retail = requirePlacementRetail(placement, input.currency);
     const result = calculatePromotedListingEconomics({
       commercialRetailPriceMinorUnits: retail,
       currency: input.currency,
@@ -592,6 +674,7 @@ export async function recordTransactionEconomicSnapshotInTx(
     currency: v.currency,
     occurredAt: v.occurredAt,
     ...(v.promotedBinding === undefined ? {} : { promotedBinding: v.promotedBinding }),
+    mode: "RECORD",
   });
   requireReconciled({ commercialRetailAmountMinorUnits, economics });
 
@@ -723,6 +806,7 @@ export async function reconstructTransactionEconomics(
       currency: snapshot.currency,
       occurredAt: snapshot.occurredAt,
       ...(promotedBinding === undefined ? {} : { promotedBinding }),
+      mode: "RECONSTRUCT",
     });
 
     const drifted: string[] = [];

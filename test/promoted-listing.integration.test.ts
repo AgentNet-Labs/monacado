@@ -1,13 +1,18 @@
 /**
- * Phase 1.45 — Promoted Listing integration, against a real database.
+ * Phase 1.45 — Promoted Listing integration, against a real database
+ * (rewritten for Phase 1.46C: the Seller defines the price, G1-D1; D18; D12).
  *
- *   - DRAFT: an APPROVED Promoter places a Product in its own Storefront, priced
- *     or not; the row names no Offer and carries no legacy binding. Refused
- *     without an APPROVED cycle, without Storefront authority, into the
- *     Seller's own Storefront, as a duplicate, or at a non-viable price.
- *   - PRICE: set / change; zero Promoter proceeds pass, negative are refused.
+ *   - DRAFT: an APPROVED Promoter places a Product in its own Storefront; the
+ *     row carries NO price, names no Offer and carries no legacy binding.
+ *     Refused without an APPROVED cycle, without Storefront authority, into the
+ *     Seller's own Storefront, or as a duplicate.
+ *   - NO PROMOTER PRICE: a price-shaped draft input is refused (not stripped);
+ *     the retired price route refuses; nothing is written.
  *   - ACTIVATION: every blocker reported; the exact version shown; the
  *     five-ACTIVE Storefront limit.
+ *   - D12 / §20.4: W is derived at the instant under the policy then in force;
+ *     the frozen commission is never adjusted; C > W refuses and owes the
+ *     Seller one notice.
  *   - DERIVATION: a Seller revision, a promotion starting and ending, a
  *     revocation, a cancellation, and a re-approval write nothing to the
  *     Listing — effectiveness is re-derived.
@@ -44,7 +49,6 @@ import {
   readPromotedListingCommerceIn,
   readPromoterListingsForProductIn,
   resolvePromotedListingPolicy,
-  setPromotedListingPrice,
   withdrawPromotedListing,
 } from "../src/server/marketplace/promoted-listing-service";
 import {
@@ -59,22 +63,14 @@ import { createPromotedListing, insertFirstVersion, type ListingSnapshot } from 
 import { cryptoListingIdProvider } from "../src/server/marketplace/listing-ids";
 import {
   ListingAlreadyExistsError,
-  ListingEconomicsRefusedError,
   ListingNotAuthorizedError,
-  ListingNotFoundError,
   ListingNotWithdrawableError,
-  ListingPriceUnchangedError,
   ListingVersionStaleError,
   PromotedListingNotReadyError,
   PromotedListingPathRetiredError,
   PromotedListingRefusedError,
 } from "../src/server/marketplace/listing-errors";
 import { prepareCheckout } from "../src/server/marketplace/checkout-service";
-import {
-  activateCommercialPolicyVersion,
-  createCommercialPolicy,
-  recordCommercialPolicyVersion,
-} from "../src/server/marketplace/commercial-policy-service";
 import { findParticipantPrivacyViolations } from "../src/contracts/marketplace/participant-record";
 import { syntheticListingRef } from "./support/listing-ref-fixture";
 import { sellerCommerceFixture, type FixtureActor } from "./support/seller-commerce-fixture";
@@ -88,7 +84,8 @@ const PREFIX = "p145pl";
 
 const fx = sellerCommerceFixture({ db, emailPrefix: PREFIX, now: NOW, origin: ORIGIN });
 
-/* Synthetic, in the shape of the Contract §18 rule: 7.5% of retail + $1.00. */
+/* Synthetic, in the shape of the Contract §18 rule: 7.5% of retail + $1.00 —
+   the same numbers as the fixture's governed policy version "1". */
 const POLICY = {
   policyId: "mon:policy:acquisition/synthetic",
   policyVersion: "1",
@@ -126,8 +123,12 @@ const STALE_CONFIRMATION = {
   calculatedSellerGrossProceedsMinorUnits: 0,
   commissionCalculationPolicyVersion: "WHOLESALE_COMMISSION_V1",
 };
-/** $40.00 wholesale, 10% → a $4.00 commission: the $40.00 retail break-even. */
-const terms = (wholesalePrice: string) => ({ wholesalePrice, currency: "USD", commission: { method: "PERCENT_OF_WHOLESALE", percent: "10" } });
+/**
+ * The Seller's price P and commission. The default: P = $40.00, 10% of
+ * W_ref(4000) = 10% × 3600 → C = $3.60, frozen on the version (D18).
+ */
+const PCT10 = { method: "PERCENT_OF_WHOLESALE", percent: "10" };
+const terms = (price: string, commission: Record<string, string> = PCT10) => ({ price, currency: "USD", commission });
 
 function offerCall(
   handler: typeof handleCreateOfferRequest,
@@ -150,7 +151,7 @@ async function confirmed(handler: typeof handleCreateOfferRequest, item: Listed,
   expect(done.status, JSON.stringify(done.body)).toBeLessThan(300);
 }
 
-async function listed(seller?: FixtureActor): Promise<Listed> {
+async function listed(seller?: FixtureActor, offerTerms = terms("40.00")): Promise<Listed> {
   const s = seller ?? (await fx.readySeller());
   const product = await fx.activeProduct(s);
   const set = await handleSetProductResaleAvailabilityRequest(
@@ -164,7 +165,7 @@ async function listed(seller?: FixtureActor): Promise<Listed> {
     { db, now: next, appOrigin: ORIGIN },
   );
   expect(set.status).toBe(200);
-  const created = await offerCall(handleCreateOfferRequest, s, { productRef: product.productRef }, { terms: terms("40.00") });
+  const created = await offerCall(handleCreateOfferRequest, s, { productRef: product.productRef }, { terms: offerTerms });
   expect(created.status).toBe(201);
   const item = { seller: s, ...product, offerRef: created.body.offerRef as string };
   await confirmed(handleActivateOfferRequest, item, {});
@@ -239,41 +240,19 @@ async function storefront(ownerParticipantId: string): Promise<{ id: string; han
   return { id, handle };
 }
 
-const seededPolicies: string[] = [];
-
-/** A real commercial policy, ACTIVE at 7.5% + $1.00, configured as the checkout identity. */
+/**
+ * The ACTIVE Commercial Policy (7.5% + $1.00, half-up) named by
+ * MONACADO_CHECKOUT_POLICY_ID. Since Phase 1.46C it is the fixture's own: Offer
+ * versions now record the exact policy version their reference wholesale was
+ * derived under (RESTRICT), so the policy must outlive every Offer row, which
+ * only the fixture's cleanup orders correctly.
+ */
 async function configuredPolicy(): Promise<string> {
-  const governor = await fx.seedOperator("commercial-policy:govern");
-  const policy = await createCommercialPolicy({ label: `P145 policy ${next()}`, now: NOW }, { db });
-  seededPolicies.push(policy.policyId);
-  await recordCommercialPolicyVersion(
-    {
-      policyId: policy.policyId,
-      policyVersion: "1",
-      currency: "USD",
-      retainedPercentageBasisPoints: 750,
-      retainedFixedAmountMinorUnits: 100,
-      roundingPolicy: "HALF_UP_TO_MINOR_UNIT",
-      effectiveFrom: NOW,
-      recordedByAccountId: governor,
-      recordedAt: NOW,
-    },
-    { db },
-  );
-  await activateCommercialPolicyVersion(
-    { policyId: policy.policyId, policyVersion: "1", activatedByAccountId: governor, activatedAt: NOW },
-    { db },
-  );
-  process.env.MONACADO_CHECKOUT_POLICY_ID = policy.policyId;
-  return policy.policyId;
+  return await fx.referencePolicy();
 }
 
-/** Everything this suite adds beyond the fixture: Listings, governance, Storefronts, policies. */
+/** Everything this suite adds beyond the fixture: Listings, governance, Storefronts. */
 async function cleanupListings(): Promise<void> {
-  delete process.env.MONACADO_CHECKOUT_POLICY_ID;
-  await db.commercialPolicyVersionRow.deleteMany({ where: { policyId: { in: seededPolicies } } });
-  await db.commercialPolicy.deleteMany({ where: { id: { in: seededPolicies } } });
-  seededPolicies.length = 0;
   const accountIds = (await db.account.findMany({ where: { email: { startsWith: PREFIX } }, select: { id: true } })).map((a) => a.id);
   const participantIds = (
     await db.marketplaceParticipant.findMany({ where: { accountId: { in: accountIds } }, select: { id: true } })
@@ -301,8 +280,8 @@ interface Scene {
 }
 
 /** A ready Promoter, APPROVED and accepted on a listed Product, with its own Storefront. */
-async function scene(opts: { accept?: boolean } = {}): Promise<Scene> {
-  const item = await listed();
+async function scene(opts: { accept?: boolean; terms?: ReturnType<typeof terms> } = {}): Promise<Scene> {
+  const item = await listed(undefined, opts.terms);
   const promoter = await fx.readyParticipant(["PROMOTER"]);
   const shop = await storefront(promoter.participantId);
   const authorizationRef = await approved(promoter, item);
@@ -310,29 +289,30 @@ async function scene(opts: { accept?: boolean } = {}): Promise<Scene> {
   return { item, promoter, shop, authorizationRef };
 }
 
-const draft = (s: Scene, retail: ReturnType<typeof usd> | null = null, actor = s.promoter) =>
+const draft = (s: Scene, actor = s.promoter) =>
   createPromotedListingDraft(
-    { productRef: s.item.productRef, storefrontHandle: s.shop.handle, retail, actingAccountId: actor.accountId, now: next() },
+    { productRef: s.item.productRef, storefrontHandle: s.shop.handle, actingAccountId: actor.accountId, now: next() },
     deps,
   );
-const price = (snapshot: ListingSnapshot, actor: FixtureActor, retail: ReturnType<typeof usd>) =>
-  setPromotedListingPrice({ listingRef: snapshot.listingRef, retail, actingAccountId: actor.accountId, now: next() }, deps);
-const activate = (snapshot: ListingSnapshot, actor: FixtureActor, policy: typeof POLICY | null = POLICY) =>
+type Policy = typeof POLICY;
+const activate = (snapshot: ListingSnapshot, actor: FixtureActor, policy: Policy | null = POLICY) =>
   activatePromotedListing(
     { listingRef: snapshot.listingRef, expectedVersion: snapshot.currentVersion.sourceRecordVersion, actingAccountId: actor.accountId, now: next() },
     { db, policy },
   );
-const commerce = (snapshot: ListingSnapshot, purpose: "ACTIVATION" | "TRANSACTION", at = next()) =>
+const commerce = (snapshot: ListingSnapshot, purpose: "ACTIVATION" | "TRANSACTION", at = next(), policy: Policy | null = POLICY) =>
   db.$transaction((tx) =>
-    readPromotedListingCommerceIn(tx, { internalListingId: snapshot.record.internalListingId, at, policy: POLICY, purpose }),
+    readPromotedListingCommerceIn(tx, { internalListingId: snapshot.record.internalListingId, at, policy, purpose }),
   );
+const conflictNotices = (sellerParticipantId: string) =>
+  db.notificationObligation.findMany({ where: { recipientParticipantId: sellerParticipantId, category: "OFFER_COMMERCIAL_CONFLICT" } });
 const versionCount = (snapshot: ListingSnapshot) =>
   db.listingSourceRecordVersionRow.count({ where: { internalListingId: snapshot.record.internalListingId } });
 const rejection = async (p: Promise<unknown>) => await p.then(() => undefined, (e: unknown) => e);
 
 const describeDb = RUN ? describe : describe.skip;
 
-describeDb("Phase 1.45 — promoted Listing integration", () => {
+describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
   beforeEach(async () => {
     await cleanupListings();
     await fx.cleanup();
@@ -344,7 +324,7 @@ describeDb("Phase 1.45 — promoted Listing integration", () => {
   });
 
   describe("draft creation", () => {
-    it("creates an UNPRICED draft that names no Offer and carries no legacy binding", async () => {
+    it("creates a draft that carries NO price, names no Offer, and carries no legacy binding", async () => {
       const s = await scene();
       const snapshot = await draft(s);
       expect(snapshot.currentVersion.lifecycle).toBe("DRAFT");
@@ -354,6 +334,8 @@ describeDb("Phase 1.45 — promoted Listing integration", () => {
       const row = await db.listingSourceRecordVersionRow.findFirstOrThrow({ where: { internalListingId: snapshot.record.internalListingId } });
       expect(row.promotedTermsBasis).toBe("PROMOTION_PACKAGE");
       for (const column of [
+        row.retailPriceMinorUnits,
+        row.retailPriceCurrency,
         row.acceptedInternalOfferId,
         row.acceptedOfferSourceRecordId,
         row.acceptedOfferSourceRecordVersion,
@@ -423,77 +405,84 @@ describeDb("Phase 1.45 — promoted Listing integration", () => {
       await draft(s);
       expect(await rejection(draft(s))).toBeInstanceOf(ListingAlreadyExistsError);
     });
-
-    it("refuses a non-viable price at draft, and accepts the break-even price", async () => {
-      const s = await scene();
-      expect(await rejection(draft(s, usd(3_999)))).toMatchObject({ economicsCode: "NEGATIVE_PROMOTER_PROCEEDS" });
-      const ok = await draft(s, usd(4_000));
-      expect(ok.currentVersion.placement).toMatchObject({ retail: usd(4_000) });
-    });
   });
 
-  describe("price", () => {
-    it("sets, changes, and refuses negative proceeds — zero proceeds pass", async () => {
+  describe("Phase 1.46C — a Promoter has no pricing authority (G1-D1)", () => {
+    it("refuses any price-shaped draft input outright — never strips it — and writes nothing", async () => {
       const s = await scene();
-      const d = await draft(s);
-      const priced = await price(d, s.promoter, usd(4_000));
-      expect(priced.currentVersion.sourceRecordVersion).toBe("2");
-      expect(priced.currentVersion.lifecycle).toBe("DRAFT");
-
-      const refused = await rejection(price(priced, s.promoter, usd(3_999)));
-      expect(refused).toBeInstanceOf(ListingEconomicsRefusedError);
-      expect((refused as ListingEconomicsRefusedError).economicsCode).toBe("NEGATIVE_PROMOTER_PROCEEDS");
-      expect(await rejection(price(priced, s.promoter, usd(4_000)))).toBeInstanceOf(ListingPriceUnchangedError);
-      expect(await versionCount(d)).toBe(2);
+      const base = { productRef: s.item.productRef, storefrontHandle: s.shop.handle, actingAccountId: s.promoter.accountId, now: next() };
+      for (const injected of [
+        { retail: usd(9_900) },
+        { retail: null },
+        { price: "99.00" },
+        { retailPriceMinorUnits: 9_900 },
+        { spread: 500 },
+        { margin: "10" },
+        { commission: 1_000 },
+      ]) {
+        const refused = await rejection(createPromotedListingDraft({ ...base, ...injected }, deps));
+        expect(refused, JSON.stringify(injected)).toBeInstanceOf(PromotedListingRefusedError);
+        expect((refused as PromotedListingRefusedError).reason).toBe("PROMOTER_PRICING_NOT_PERMITTED");
+      }
+      expect(await db.listing.count({ where: { storefrontId: s.shop.id } })).toBe(0);
     });
 
-    it("answers a stranger exactly as an unknown Listing", async () => {
+    it("prices a sale at the Seller's P with the frozen C — never a Promoter amount, even a legacy one on the row", async () => {
       const s = await scene();
-      const d = await draft(s);
-      const stranger = await fx.readyParticipant(["PROMOTER"]);
-      expect(await rejection(price(d, stranger, usd(5_000)))).toBeInstanceOf(ListingNotFoundError);
-    });
-
-    it("fails closed with no commercial policy", async () => {
-      const s = await scene();
-      const d = await draft(s);
-      const refused = await rejection(
-        setPromotedListingPrice({ listingRef: d.listingRef, retail: usd(9_000), actingAccountId: s.promoter.accountId, now: next() }, { db, policy: null }),
-      );
-      expect(refused).toMatchObject({ economicsCode: "NO_EFFECTIVE_COMMERCIAL_POLICY" });
+      const active = await activate(await draft(s), s.promoter);
+      /* Plant a legacy Promoter retail on the current row, as pre-1.46C history
+         would carry: it must never be read. */
+      await db.listingSourceRecordVersionRow.updateMany({
+        where: { internalListingId: active.record.internalListingId },
+        data: { retailPriceMinorUnits: 99_900n, retailPriceCurrency: "USD" },
+      });
+      const result = await commerce(active, "TRANSACTION");
+      expect(result.economics).toMatchObject({
+        ok: true,
+        economics: {
+          pricingModel: "SELLER_DEFINED_PRICE",
+          commercialRetailPriceMinorUnits: 4_000,
+          monacadoRetainedAmountMinorUnits: 400,
+          morWholesaleAcquisitionAmountMinorUnits: 3_600,
+          sellerFundedCommissionMinorUnits: 360,
+          sellerProceedsMinorUnits: 3_240,
+        },
+      });
+      expect(JSON.stringify(result.economics)).not.toContain("99900");
     });
   });
 
   describe("activation", () => {
-    it("activates a priced draft whose terms are accepted, at the exact version shown", async () => {
+    it("activates a draft whose terms are accepted, at the exact version shown — no price step", async () => {
       const s = await scene();
-      const d = await draft(s, usd(5_000));
+      const d = await draft(s);
       const active = await activate(d, s.promoter);
       expect(active.currentVersion.lifecycle).toBe("ACTIVE");
       expect(active.currentVersion.sourceRecordVersion).toBe("2");
+      expect(active.currentVersion.placement).toMatchObject({ retail: null });
       const listing = await db.listing.findUniqueOrThrow({ where: { internalListingId: d.record.internalListingId } });
       expect(listing.lifecycle).toBe("ACTIVE");
       expect(listing.currentPlacementMarker).not.toBeNull();
     });
 
-    it("reports every blocker of an unpriced, unaccepted draft at once", async () => {
+    it("reports every blocker of an unaccepted draft with no policy at once", async () => {
       const s = await scene({ accept: false });
       const d = await draft(s);
       const refused = await rejection(activate(d, s.promoter, null));
       expect(refused).toBeInstanceOf(PromotedListingNotReadyError);
-      expect((refused as PromotedListingNotReadyError).blockers).toEqual(["TERMS_NOT_ACCEPTED", "RETAIL_PRICE_MISSING"]);
+      expect((refused as PromotedListingNotReadyError).blockers).toEqual(["TERMS_NOT_ACCEPTED", "NO_EFFECTIVE_COMMERCIAL_POLICY"]);
       expect(await versionCount(d)).toBe(1);
     });
 
     it("refuses with no commercial policy in force", async () => {
       const s = await scene();
-      const d = await draft(s, usd(5_000));
+      const d = await draft(s);
       expect(await rejection(activate(d, s.promoter, null))).toMatchObject({ blockers: ["NO_EFFECTIVE_COMMERCIAL_POLICY"] });
     });
 
     it("refuses an unready Promoter, naming why", async () => {
       const s = await scene();
-      const d = await draft(s, usd(5_000));
+      const d = await draft(s);
       await db.marketplaceParticipant.update({ where: { id: s.promoter.participantId }, data: { status: "DRAFT" } });
       const refused = (await rejection(activate(d, s.promoter))) as PromotedListingNotReadyError;
       expect(refused).toBeInstanceOf(PromotedListingNotReadyError);
@@ -502,7 +491,7 @@ describeDb("Phase 1.45 — promoted Listing integration", () => {
 
     it("refuses when the Product is no longer resale-AVAILABLE or the Offer is not ACTIVE", async () => {
       const s = await scene();
-      const d = await draft(s, usd(5_000));
+      const d = await draft(s);
       const set = await handleSetProductResaleAvailabilityRequest(
         {
           productRef: s.item.productRef,
@@ -517,16 +506,34 @@ describeDb("Phase 1.45 — promoted Listing integration", () => {
       expect(((await rejection(activate(d, s.promoter))) as PromotedListingNotReadyError).blockers).toContain("RESALE_NOT_AVAILABLE");
     });
 
-    it("refuses a stale version: a price change between view and click", async () => {
+    it("refuses a stale version: a change between view and click", async () => {
       const s = await scene();
-      const shown = await draft(s, usd(5_000));
-      await price(shown, s.promoter, usd(6_000));
-      expect(await rejection(activate(shown, s.promoter))).toBeInstanceOf(ListingVersionStaleError);
+      const shown = await draft(s);
+      await activate(shown, s.promoter);
+      expect(await rejection(activate(shown, s.promoter))).toBeInstanceOf(PromotedListingRefusedError);
+      expect(
+        await rejection(
+          activatePromotedListing(
+            { listingRef: shown.listingRef, expectedVersion: "7", actingAccountId: s.promoter.accountId, now: next() },
+            { db, policy: POLICY },
+          ),
+        ),
+      ).toMatchObject({ reason: "LISTING_NOT_DRAFT" });
+      const fresh = await scene();
+      const d = await draft(fresh);
+      expect(
+        await rejection(
+          activatePromotedListing(
+            { listingRef: d.listingRef, expectedVersion: "7", actingAccountId: fresh.promoter.accountId, now: next() },
+            { db, policy: POLICY },
+          ),
+        ),
+      ).toBeInstanceOf(ListingVersionStaleError);
     });
 
     it("refuses a second activation, and a withdrawn Listing", async () => {
       const s = await scene();
-      const d = await draft(s, usd(5_000));
+      const d = await draft(s);
       const active = await activate(d, s.promoter);
       expect(await rejection(activate(active, s.promoter))).toMatchObject({ reason: "LISTING_NOT_DRAFT" });
       const withdrawn = await withdrawPromotedListing({ listingRef: d.listingRef, actingAccountId: s.promoter.accountId, now: next() }, { db });
@@ -546,14 +553,14 @@ describeDb("Phase 1.45 — promoted Listing integration", () => {
           storefrontId: s.shop.id,
           internalProductId: other.internalProductId,
           controllingParticipantId: s.promoter.participantId,
-          placement: { listingType: "PROMOTED", termsBasis: "PROMOTION_PACKAGE", retail: usd(5_000) },
+          placement: { listingType: "PROMOTED", termsBasis: "PROMOTION_PACKAGE", retail: null },
           authorizedByParticipantId: s.promoter.participantId,
           authorizedByActorId: s.promoter.accountId,
           recordedAt: new Date(NOW),
         });
         await db.listing.update({ where: { internalListingId }, data: { lifecycle: "ACTIVE" } });
       }
-      const sixth = await draft(s, usd(5_000));
+      const sixth = await draft(s);
       expect(await rejection(activate(sixth, s.promoter))).toMatchObject({ blockers: ["STOREFRONT_ACTIVE_LISTING_LIMIT"] });
 
       const one = await db.listing.findFirstOrThrow({ where: { storefrontId: s.shop.id, lifecycle: "ACTIVE" } });
@@ -563,18 +570,89 @@ describeDb("Phase 1.45 — promoted Listing integration", () => {
     });
   });
 
-  describe("derived effectiveness — nothing is written to the Listing", () => {
-    it("a Seller revision suspends coverage until the Promoter accepts the new terms", async () => {
+  describe("D12 / §20.4 — W at the instant; the frozen commission is never adjusted", () => {
+    it("a later governed policy moves W at commitment, never C or the recorded W_ref", async () => {
       const s = await scene();
-      const active = await activate(await draft(s, usd(5_000)), s.promoter);
+      const active = await activate(await draft(s), s.promoter);
+      /* A stricter policy after the Seller authored version 1: 20% + $1.00. */
+      expect(await fx.adoptPolicyVersion({ retainedPercentageBasisPoints: 2_000, retainedFixedAmountMinorUnits: 100 })).toBe("2");
+      const policy = await resolvePromotedListingPolicy(db);
+      expect(policy).toMatchObject({ policyVersion: "2", retainedPercentageBasisPoints: 2_000 });
+
+      const result = await commerce(active, "TRANSACTION", next(), policy);
+      /* W = 4000 − (800 + 100) = 3100; C = 360 still fits and is unchanged. */
+      expect(result.economics).toMatchObject({
+        ok: true,
+        economics: { policyVersion: "2", morWholesaleAcquisitionAmountMinorUnits: 3_100, sellerFundedCommissionMinorUnits: 360, sellerProceedsMinorUnits: 2_740 },
+      });
+      const version = await db.offerSourceRecordVersionRow.findFirstOrThrow({
+        where: { offer: { offerRef: s.item.offerRef }, sourceRecordVersion: "1" },
+      });
+      expect(version.calculatedCommissionMinorUnits).toBe(360n);
+      expect(version.referenceWholesaleMinorUnits).toBe(3_600n);
+      expect(version.referencePolicyVersion).toBe("1");
+    });
+
+    it("C > W at activation refuses, owes the Seller exactly one notice, and never adjusts C", async () => {
+      /* A fixed $35.00 commission fits W_ref(4000) = 3600 under version 1. */
+      const s = await scene({ terms: terms("40.00", { method: "FIXED_AMOUNT", amount: "35.00" }) });
+      const d = await draft(s);
+      await fx.adoptPolicyVersion({ retainedPercentageBasisPoints: 2_000, retainedFixedAmountMinorUnits: 100 });
+      const policy = await resolvePromotedListingPolicy(db);
+      /* W under version 2 = 3100 < C = 3500. */
+      const refused = await rejection(activate(d, s.promoter, policy));
+      expect(refused).toBeInstanceOf(PromotedListingNotReadyError);
+      expect((refused as PromotedListingNotReadyError).blockers).toEqual(["COMMISSION_EXCEEDS_WHOLESALE"]);
+      expect(await versionCount(d)).toBe(1);
+
+      const notices = await conflictNotices(s.item.seller.participantId);
+      expect(notices).toHaveLength(1);
+      const offer = await db.offer.findUniqueOrThrow({ where: { offerRef: s.item.offerRef } });
+      expect(notices[0]).toMatchObject({
+        subjectKind: "OFFER",
+        subjectRef: offer.offerSourceRecordId,
+        subjectVersionRef: "1",
+        contextCode: "COMMISSION_EXCEEDS_WHOLESALE",
+        status: "UNREAD",
+      });
+      /* A second refused attempt owes no second notice. */
+      await rejection(activate(d, s.promoter, policy));
+      expect(await conflictNotices(s.item.seller.participantId)).toHaveLength(1);
+      /* The Promoter never learns the Seller's wholesale; the notice names no amount. */
+      expect(JSON.stringify(notices[0])).not.toMatch(/3500|3100|3600/);
+
+      const version = await db.offerSourceRecordVersionRow.findFirstOrThrow({ where: { internalOfferId: offer.internalOfferId } });
+      expect(version.fixedCommissionMinorUnits).toBe(3_500n);
+      expect(version.calculatedCommissionMinorUnits).toBe(3_500n);
+
+      /* The policy that authored the version still prices it: the conflict is
+         the policy change's, not the Offer's. */
+      expect((await activate(d, s.promoter, POLICY)).currentVersion.lifecycle).toBe("ACTIVE");
+    });
+
+    it("a transaction-purpose read reports the conflict and records nothing — only a commitment does", async () => {
+      const s = await scene({ terms: terms("40.00", { method: "FIXED_AMOUNT", amount: "35.00" }) });
+      const active = await activate(await draft(s), s.promoter);
+      const stricter = { ...POLICY, policyVersion: "2", retainedPercentageBasisPoints: 2_000 };
+      const result = await commerce(active, "TRANSACTION", next(), stricter);
+      expect(result.blockers).toContain("COMMISSION_EXCEEDS_WHOLESALE");
+      expect(result.commissionConflict).toMatchObject({ sellerParticipantId: s.item.seller.participantId, offerSourceRecordVersion: "1" });
+      expect(await conflictNotices(s.item.seller.participantId)).toHaveLength(0);
+    });
+  });
+
+  describe("derived effectiveness — nothing is written to the Listing", () => {
+    it("a Seller revision suspends coverage until the Promoter accepts the new terms — and reprices the Listing", async () => {
+      const s = await scene();
+      const active = await activate(await draft(s), s.promoter);
       expect((await commerce(active, "TRANSACTION")).blockers).not.toContain("TERMS_NOT_ACCEPTED");
 
       await confirmed(handleReviseOfferRequest, s.item, { expectedVersion: await standingVersion(s.item), terms: terms("45.00") });
       const after = await commerce(active, "TRANSACTION");
       expect(after.blockers).toContain("TERMS_NOT_ACCEPTED");
-      /* $50.00 is still viable at $45.00 wholesale / $4.50 commission. */
-      expect(after.economics).toMatchObject({ ok: true });
-      expect(after.governingTerms?.wholesalePriceMinorUnits).toBe(4_500);
+      /* P = $45.00: W_ref = 4500 − (338 + 100) = 4062; C = 10% → 406, half-up. */
+      expect(after.governingTerms?.pricing).toEqual({ sellerPriceMinorUnits: 4_500, currency: "USD", frozenCommissionMinorUnits: 406 });
+      expect(after.economics).toMatchObject({ ok: true, economics: { commercialRetailPriceMinorUnits: 4_500 } });
 
       await accept(s.promoter, s.item, s.authorizationRef);
       expect((await commerce(active, "TRANSACTION")).blockers).not.toContain("TERMS_NOT_ACCEPTED");
@@ -582,43 +660,33 @@ describeDb("Phase 1.45 — promoted Listing integration", () => {
       expect((await db.listing.findUniqueOrThrow({ where: { internalListingId: active.record.internalListingId } })).lifecycle).toBe("ACTIVE");
     });
 
-    it("a Seller revision can make the price non-viable — reported, never repriced", async () => {
-      const s = await scene();
-      const active = await activate(await draft(s, usd(4_000)), s.promoter);
-      await confirmed(handleReviseOfferRequest, s.item, { expectedVersion: await standingVersion(s.item), terms: terms("45.00") });
-      await accept(s.promoter, s.item, s.authorizationRef);
-      const after = await commerce(active, "TRANSACTION");
-      expect(after.blockers).toContain("NEGATIVE_PROMOTER_PROCEEDS");
-      expect(after.retail).toEqual(usd(4_000));
-      expect(await versionCount(active)).toBe(2);
-    });
-
     it("a promotion governs only while it runs, and is warned of before", async () => {
       const s = await scene();
-      const active = await activate(await draft(s, usd(5_000)), s.promoter);
+      const active = await activate(await draft(s), s.promoter);
       const at = new Date(clock).toISOString();
       const window = { effectiveFrom: plus(at, 600), effectiveUntil: plus(at, 720) };
-      await confirmed(handleSchedulePromotionRequest, s.item, { expectedVersion: await standingVersion(s.item), wholesalePrice: "30.00", ...window });
+      await confirmed(handleSchedulePromotionRequest, s.item, { expectedVersion: await standingVersion(s.item), price: "30.00", ...window });
       await accept(s.promoter, s.item, s.authorizationRef);
 
       const before = await commerce(active, "TRANSACTION");
-      expect(before.governingTerms?.wholesalePriceMinorUnits).toBe(4_000);
+      expect(before.governingTerms?.pricing?.sellerPriceMinorUnits).toBe(4_000);
       expect(before.upcomingPromotion).toMatchObject({ effectiveFrom: window.effectiveFrom, economics: { ok: true } });
 
       advancePast(window.effectiveFrom);
       const during = await commerce(active, "TRANSACTION");
-      expect(during.governingTerms?.wholesalePriceMinorUnits).toBe(3_000);
+      /* The promotion's own P and C: W_ref(3000) = 2675; 10% → 268 (half-up). */
+      expect(during.governingTerms?.pricing).toEqual({ sellerPriceMinorUnits: 3_000, currency: "USD", frozenCommissionMinorUnits: 268 });
       expect(during.blockers).not.toContain("TERMS_NOT_ACCEPTED");
 
       advancePast(window.effectiveUntil);
       const afterwards = await commerce(active, "TRANSACTION");
-      expect(afterwards.governingTerms?.wholesalePriceMinorUnits).toBe(4_000);
+      expect(afterwards.governingTerms?.pricing?.sellerPriceMinorUnits).toBe(4_000);
       expect(await versionCount(active)).toBe(2);
     });
 
     it("revocation suspends it; a new approval and acceptance restore it — the same Listing", async () => {
       const s = await scene();
-      const active = await activate(await draft(s, usd(5_000)), s.promoter);
+      const active = await activate(await draft(s), s.promoter);
       await cycleCall(handleDecidePromotionAuthorizationRequest, s.item.seller, s.item, s.authorizationRef, { decision: "REVOKE" });
       expect((await commerce(active, "TRANSACTION")).blockers).toContain("AUTHORIZATION_NOT_APPROVED");
       expect((await db.listing.findUniqueOrThrow({ where: { internalListingId: active.record.internalListingId } })).lifecycle).toBe("ACTIVE");
@@ -635,7 +703,7 @@ describeDb("Phase 1.45 — promoted Listing integration", () => {
 
     it("a Promoter's cancellation suspends it, and withdrawal still works afterwards", async () => {
       const s = await scene();
-      const active = await activate(await draft(s, usd(5_000)), s.promoter);
+      const active = await activate(await draft(s), s.promoter);
       await cycleCall(handleCancelPromotionAuthorizationRequest, s.promoter, s.item, s.authorizationRef, {});
       expect((await commerce(active, "TRANSACTION")).blockers).toContain("AUTHORIZATION_NOT_APPROVED");
 
@@ -650,16 +718,18 @@ describeDb("Phase 1.45 — promoted Listing integration", () => {
 
     it("binds exactly what governed on a pass, for the later transaction phase", async () => {
       const s = await scene();
-      const active = await activate(await draft(s, usd(5_000)), s.promoter);
+      const active = await activate(await draft(s), s.promoter);
       await db.storefront.update({ where: { internalStorefrontId: s.shop.id }, data: { lifecycle: "ACTIVE" } });
       const result = await commerce(active, "TRANSACTION");
       /* The Storefront owner here has commerce approval, so it is exposed. */
       expect(result.blockers).toEqual([]);
       expect(result.eligible).toBe(true);
+      expect(result.commissionConflict).toBeNull();
       expect(result.notEvaluated).toEqual(["CROSS_ACCOUNT_ECONOMIC_PRINCIPAL", "TRANSACTION_CONDITIONS"]);
       expect(result.bound).toMatchObject({
         governing: { termsKind: "STANDING", economicsVersion: await standingVersion(s.item) },
-        economics: { promoterNetProceedsMinorUnits: 925 },
+        /* P 4000 = Seller 3240 + Promoter C 360 + Monacado 400. */
+        economics: { commercialRetailPriceMinorUnits: 4_000, sellerProceedsMinorUnits: 3_240, sellerFundedCommissionMinorUnits: 360, monacadoRetainedAmountMinorUnits: 400 },
       });
     });
   });
@@ -688,10 +758,10 @@ describeDb("Phase 1.45 — promoted Listing integration", () => {
       expect(await db.listing.count({ where: { storefrontId: s.shop.id } })).toBe(0);
     });
 
-    it("checkout prices an ACTIVE, fully eligible package-based Listing and binds its authority (Phase 1.46)", async () => {
+    it("checkout quotes the Seller's P for an ACTIVE, fully eligible package-based Listing and binds its authority", async () => {
       const s = await scene();
       const policyId = await configuredPolicy();
-      const active = await activate(await draft(s, usd(5_000)), s.promoter);
+      const active = await activate(await draft(s), s.promoter);
       const orders = await db.order.count();
       const prepared = await prepareCheckout(
         {
@@ -712,6 +782,7 @@ describeDb("Phase 1.45 — promoted Listing integration", () => {
         sellerParticipantId: s.item.seller.participantId,
         promoterParticipantId: s.promoter.participantId,
         promotedBinding: { offerSourceRecordVersion: await standingVersion(s.item) },
+        quote: { quotedCommercialRetailAmountMinorUnits: 4_000, currency: "USD" },
       });
       /* Preparation writes nothing. */
       expect(await db.order.count()).toBe(orders);
@@ -759,59 +830,82 @@ describeDb("Phase 1.45 — promoted Listing integration", () => {
         { db, now: next, appOrigin: ORIGIN } as never,
       );
 
-    it("drafts, prices, activates, and withdraws through the routes, answering references only", async () => {
+    it("drafts, activates, and withdraws through the routes, answering references only — no price anywhere", async () => {
       const s = await scene();
       const policyId = await configuredPolicy();
       expect(await resolvePromotedListingPolicy(db)).toMatchObject({ policyId, retainedPercentageBasisPoints: 750 });
 
       const created = await call(handleCreatePromotedListingRequest, s.promoter, { productRef: s.item.productRef }, { storefrontHandle: s.shop.handle });
       expect(created.status, JSON.stringify(created.body)).toBe(201);
-      expect(Object.keys(created.body).sort()).toEqual(["lifecycle", "listingRef", "retail", "version"]);
-      expect(created.body).toMatchObject({ lifecycle: "DRAFT", version: "1", retail: null });
+      expect(Object.keys(created.body).sort()).toEqual(["lifecycle", "listingRef", "version"]);
+      expect(created.body).toMatchObject({ lifecycle: "DRAFT", version: "1" });
       const listingRef = created.body.listingRef as string;
 
-      const priced = await call(handleSetPromotedListingPriceRequest, s.promoter, { listingRef }, { amount: "40.00", currency: "USD" });
-      expect(priced).toMatchObject({ status: 200, body: { version: "2", retail: { amountMinorUnits: 4_000, currency: "USD" } } });
-
-      const negative = await call(handleSetPromotedListingPriceRequest, s.promoter, { listingRef }, { amount: "39.99", currency: "USD" });
-      expect(negative).toMatchObject({ status: 409, body: { error: CODES.economicsRefused, reason: "NEGATIVE_PROMOTER_PROCEEDS" } });
-      /* No wholesale, commission, Seller, or proceeds figure in a refusal. */
-      expect(Object.keys(negative.body).sort()).toEqual(["error", "reason"]);
-
-      const activated = await call(handleActivatePromotedListingRequest, s.promoter, { listingRef }, { expectedVersion: "2" });
-      expect(activated).toMatchObject({ status: 200, body: { lifecycle: "ACTIVE", version: "3" } });
+      const activated = await call(handleActivatePromotedListingRequest, s.promoter, { listingRef }, { expectedVersion: "1" });
+      expect(activated).toMatchObject({ status: 200, body: { lifecycle: "ACTIVE", version: "2" } });
 
       const withdrawn = await call(handleWithdrawPromotedListingRequest, s.promoter, { listingRef }, {});
-      expect(withdrawn).toMatchObject({ status: 200, body: { lifecycle: "WITHDRAWN", version: "4" } });
+      expect(withdrawn).toMatchObject({ status: 200, body: { lifecycle: "WITHDRAWN", version: "3" } });
 
-      for (const r of [created, priced, negative, activated, withdrawn]) {
+      for (const r of [created, activated, withdrawn]) {
         const json = JSON.stringify(r.body);
         expect(json).not.toMatch(/mon:[a-z]+:/);
+        expect(json).not.toMatch(/retail|price|amount/i);
         expect(json).not.toContain(s.promoter.participantId);
         expect(json).not.toContain(s.item.seller.participantId);
         expect(findParticipantPrivacyViolations(r.body)).toEqual([]);
       }
     });
 
+    it("refuses a Promoter price through the create route and the retired price route — explicitly, writing nothing", async () => {
+      const s = await scene();
+      const injected = await call(
+        handleCreatePromotedListingRequest,
+        s.promoter,
+        { productRef: s.item.productRef },
+        { storefrontHandle: s.shop.handle, retail: { amount: "99.00", currency: "USD" } },
+      );
+      expect(injected).toEqual({
+        status: 409,
+        body: { error: CODES.refused, reason: "PROMOTER_PRICING_NOT_PERMITTED" },
+        headers: injected.headers,
+      });
+      expect(await db.listing.count({ where: { storefrontId: s.shop.id } })).toBe(0);
+
+      const d = await draft(s);
+      const stranger = await fx.readyParticipant(["PROMOTER"]);
+      for (const actor of [s.promoter, stranger]) {
+        expect(await call(handleSetPromotedListingPriceRequest, actor, { listingRef: d.listingRef }, { amount: "60.00", currency: "USD" })).toMatchObject({
+          status: 409,
+          body: { error: CODES.refused, reason: "PROMOTER_PRICING_NOT_PERMITTED" },
+        });
+      }
+      /* Still origin- and session-checked first. */
+      expect(await call(handleSetPromotedListingPriceRequest, null, { listingRef: d.listingRef }, { amount: "60.00", currency: "USD" })).toMatchObject({
+        status: 401,
+      });
+      expect(
+        await call(handleSetPromotedListingPriceRequest, s.promoter, { listingRef: d.listingRef }, { amount: "60.00", currency: "USD" }, "https://evil.test"),
+      ).toMatchObject({ status: 403 });
+      expect(await versionCount(d)).toBe(1);
+    });
+
     it("fails closed through the routes when no commercial policy is configured", async () => {
       const s = await scene();
       const created = await call(handleCreatePromotedListingRequest, s.promoter, { productRef: s.item.productRef }, { storefrontHandle: s.shop.handle });
       const listingRef = created.body.listingRef as string;
-      expect(await call(handleSetPromotedListingPriceRequest, s.promoter, { listingRef }, { amount: "50.00", currency: "USD" })).toMatchObject({
-        status: 409,
-        body: { error: CODES.economicsRefused, reason: "NO_EFFECTIVE_COMMERCIAL_POLICY" },
-      });
+      delete process.env.MONACADO_CHECKOUT_POLICY_ID;
       expect(await call(handleActivatePromotedListingRequest, s.promoter, { listingRef }, { expectedVersion: "1" })).toMatchObject({
         status: 409,
-        body: { error: CODES.notReady, blockers: ["RETAIL_PRICE_MISSING"] },
+        body: { error: CODES.notReady, blockers: ["NO_EFFECTIVE_COMMERCIAL_POLICY"] },
       });
     });
 
     it("refuses a stranger, a forged body, a foreign origin, and no session — each bounded", async () => {
       const s = await scene();
-      const d = await draft(s, usd(5_000));
+      const d = await draft(s);
       const stranger = await fx.readyParticipant(["PROMOTER"]);
-      expect(await call(handleSetPromotedListingPriceRequest, stranger, { listingRef: d.listingRef }, { amount: "60.00", currency: "USD" })).toMatchObject({
+      expect(await call(handleActivatePromotedListingRequest, stranger, { listingRef: d.listingRef }, { expectedVersion: "1" })).toMatchObject({
         status: 404,
         body: { error: CODES.listingNotAvailable },
       });
@@ -836,9 +930,9 @@ describeDb("Phase 1.45 — promoted Listing integration", () => {
       expect(await versionCount(d)).toBe(1);
     });
 
-    it("the Promoter's own view carries no internal id, Seller identity, or authorization", async () => {
+    it("the Promoter's own view shows the Seller's price and its commission — no internal id, Seller identity, wholesale, or authorization", async () => {
       const s = await scene();
-      await draft(s, usd(5_000));
+      await draft(s);
       const views = await db.$transaction((tx) =>
         readPromoterListingsForProductIn(tx, {
           internalProductId: s.item.internalProductId,
@@ -848,12 +942,17 @@ describeDb("Phase 1.45 — promoted Listing integration", () => {
         }),
       );
       expect(views).toHaveLength(1);
-      expect(views[0]).toMatchObject({ lifecycle: "DRAFT", storefrontHandle: s.shop.handle, blockers: [] });
+      expect(views[0]).toMatchObject({
+        lifecycle: "DRAFT",
+        storefrontHandle: s.shop.handle,
+        blockers: [],
+        economics: { ok: true, priceMinorUnits: 4_000, promoterCommissionMinorUnits: 360, currency: "USD" },
+      });
       const json = JSON.stringify(views);
       expect(json).not.toMatch(/mon:[a-z]+:/);
       expect(json).not.toContain(s.item.seller.participantId);
       expect(json).not.toContain(s.authorizationRef);
-      expect(json).not.toMatch(/participantId|accountId|authorizationId|acceptance/);
+      expect(json).not.toMatch(/participantId|accountId|authorizationId|acceptance|wholesale|retained|sellerProceeds|retail/i);
     });
   });
 });

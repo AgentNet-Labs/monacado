@@ -517,16 +517,13 @@ export async function getEffectivePrice(
   const { currentVersion } = await getListing(internalListingId, deps);
   const placement = currentVersion.placement;
   if (placement.listingType !== "SELLER_DIRECT") {
-    /* A promoted price has no sale overlay: the promoter's retail price is the
-       price, and 0M.4A gives that branch no schedule through which it could move.
-       Phase 1.45 — a package-based promoted draft may be unpriced, and then has
-       no effective price, exactly as an unpriced seller-direct draft. */
-    if (placement.retail === null) throw new ListingEconomicsRefusedError("LISTING_NOT_PRICED");
-    return {
-      effectivePriceMinorUnits: placement.retail.retailPriceMinorUnits,
-      currency: placement.retail.retailPriceCurrency,
-      saleActive: false,
-    };
+    /* Phase 1.46C (G1-D1) — a promoted Listing has no price of its own. Its
+       price is the Seller-defined price of the governing Offer version at an
+       instant, resolved only by the promoted commerce gate
+       (`readPromotedListingCommerceIn`) — never read off the Listing, whose
+       `retail` is legacy Promoter history. Refused here rather than answering
+       with that history. */
+    throw new ListingEconomicsRefusedError("PROMOTED_PRICE_IS_SELLER_DEFINED");
   }
   try {
     return effectiveSellerRetailPrice({ placement, now });

@@ -96,7 +96,7 @@ import {
   cryptoTaxTransactionIdProvider,
   type TaxTransactionIdProvider,
 } from "../tax/tax-transaction-ids";
-import { prepareCheckout, type PreparedCheckout } from "./checkout-service";
+import { prepareCheckout, prepareCommittedCheckout, type PreparedCheckout } from "./checkout-service";
 import { readParticipantStanding } from "./participant-standing-service";
 import { recordTransactionEconomicSnapshotInTx } from "./transaction-accounting-service";
 import { upsertObligationInTx } from "./notification-obligation-service";
@@ -241,7 +241,9 @@ export async function placeOrder(
   /* Priced outside the write, and deliberately: preparation is a pure read that
      may refuse for a dozen reasons, and none of them should hold a transaction
      open. */
-  const prepared = await prepareCheckout(v, policyId, { db });
+  /* Phase 1.46C — a committing caller: a §20.4 commission conflict also
+     records the Seller's notice before the refusal propagates. */
+  const prepared = await prepareCommittedCheckout(v, policyId, { db });
 
   try {
     /* An account buyer's participant record is looked up, never created. Most
@@ -1099,4 +1101,4 @@ export async function getPurchaseEvidence(
 }
 
 /** Re-exported so a caller can prepare a quote without importing two modules. */
-export { prepareCheckout, type PreparedCheckout };
+export { prepareCheckout, prepareCommittedCheckout, type PreparedCheckout };

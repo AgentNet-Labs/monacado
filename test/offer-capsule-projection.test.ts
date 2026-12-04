@@ -74,6 +74,7 @@ function sourceVersion(overrides: Record<string, unknown> = {}): OfferSourceVers
     sellerParticipantId: SELLER_PARTICIPANT_ID,
     termsKind: "STANDING",
     terms: PAID_TERMS,
+    referencePricing: null,
     promotionWindow: null,
     basisStandingVersion: null,
     economics: calculateOfferEconomics((overrides.terms ?? PAID_TERMS) as never),

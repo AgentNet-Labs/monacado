@@ -42,6 +42,7 @@
  * **No write of any kind**, no payment, and no provider contact.
  */
 
+import { recordOfferCommissionConflictNotice } from "./offer-commercial-conflict-notice";
 import "../server-only";
 import type { Prisma } from "@prisma/client";
 import {
@@ -408,17 +409,23 @@ export async function prepareCheckout(
     });
 
     const placement = sourceVersion.placement;
-    /* Phase 1.34 — a placement may carry no commercial price at all. Unreachable
-       in the ordinary case, because `requirePurchasable` above already refused
-       everything that is not ACTIVE and an unpriced placement cannot become
-       ACTIVE. Kept because checkout is the money boundary: the thing it must
-       never do is quote a buyer a price it invented, and the only safe answer to
-       "what does this cost" when nothing says is to refuse the sale. */
-    if (placement.retail === null) {
-      throw new ListingNotPurchasableError(["LISTING_NOT_PRICED"]);
-    }
-    if (placement.retail.retailPriceCurrency !== v.currency) {
-      throw new OrderCurrencyMismatchError("listingRetailCurrency");
+    /* Phase 1.34 — a seller-direct placement may carry no commercial price at
+       all. Unreachable in the ordinary case, because `requirePurchasable` above
+       already refused everything that is not ACTIVE and an unpriced placement
+       cannot become ACTIVE. Kept because checkout is the money boundary: the
+       thing it must never do is quote a buyer a price it invented, and the only
+       safe answer to "what does this cost" when nothing says is to refuse.
+
+       Phase 1.46C (G1-D1) — a package-based promoted Listing has NO price of
+       its own: it is quoted below at the Seller-defined price of the governing
+       Offer version, and its (legacy) `retail` is never read. */
+    if (!isPackagePromotedPlacement(placement)) {
+      if (placement.retail === null) {
+        throw new ListingNotPurchasableError(["LISTING_NOT_PRICED"]);
+      }
+      if (placement.retail.retailPriceCurrency !== v.currency) {
+        throw new OrderCurrencyMismatchError("listingRetailCurrency");
+      }
     }
 
     const { policyVersion, policy, policyId: boundPolicyId } = await resolveEffectivePolicy(
@@ -429,15 +436,13 @@ export async function prepareCheckout(
       throw new OrderCurrencyMismatchError("policyCurrency");
     }
 
-    /* The EFFECTIVE price at the checkout instant. A seller-direct Listing inside
-       a scheduled sale window quotes the sale price; a promoted Listing has no
-       schedule — 0M.4A gives that branch no field for one — so the promoter's
-       retail price is the basis. Derived from persisted columns plus a supplied
-       instant, and stored nowhere. */
-    const quotedCommercialRetailAmountMinorUnits =
+    /* The EFFECTIVE price at the checkout instant, derived and stored nowhere.
+       A seller-direct Listing inside a scheduled sale window quotes the sale
+       price. A promoted Listing is priced by the gate below (Phase 1.46C). */
+    let quotedCommercialRetailAmountMinorUnits: number | null =
       placement.listingType === "SELLER_DIRECT"
         ? effectiveSellerRetailPrice({ placement, now: v.placedAt }).effectivePriceMinorUnits
-        : placement.retail.retailPriceMinorUnits;
+        : null;
 
     let sellerParticipantId: string;
     let promoterParticipantId: string | null;
@@ -456,7 +461,11 @@ export async function prepareCheckout(
         purpose: "TRANSACTION",
       });
       if (!commerce.eligible || commerce.bound === null || commerce.sellerParticipantId === null) {
-        throw new ListingNotPurchasableError([...commerce.blockers]);
+        /* §20.4 — a frozen commission above `W` at THIS commitment, under the
+           policy in force now (D12): the promotion is unavailable and the
+           Seller is owed notice. Carried on the refusal for the caller that
+           commits to record; `C` is never adjusted to make the sale fit. */
+        throw new ListingNotPurchasableError([...commerce.blockers], commerce.commissionConflict);
       }
       /* The gate read the CURRENT version itself; a Listing that moved between
          the two reads is refused rather than priced against one and bound to
@@ -464,6 +473,11 @@ export async function prepareCheckout(
       if (commerce.listing.listingSourceRecordVersion !== listingSourceRecordVersion) {
         throw new ListingNotPurchasableError(["LISTING_CHANGED"]);
       }
+      /* G1-D1 — F = P: the Seller-defined price of the governing version. */
+      if (commerce.bound.economics.currency !== v.currency) {
+        throw new OrderCurrencyMismatchError("listingRetailCurrency");
+      }
+      quotedCommercialRetailAmountMinorUnits = commerce.bound.economics.commercialRetailPriceMinorUnits;
       sellerParticipantId = commerce.sellerParticipantId;
       promoterParticipantId = commerce.promoterParticipantId;
       promotedBinding = {
@@ -480,6 +494,10 @@ export async function prepareCheckout(
       ));
     }
 
+    if (quotedCommercialRetailAmountMinorUnits === null) {
+      /* Unreachable: a legacy promoted Listing is closed by `requirePurchasable`. */
+      throw new ListingNotPurchasableError(["PROMOTED_COMMERCE_NOT_ENABLED"]);
+    }
     const quote: OrderQuote = {
       currency: v.currency,
       quotedCommercialRetailAmountMinorUnits,
@@ -507,5 +525,35 @@ export async function prepareCheckout(
   } catch (error) {
     if (isDomainError(error)) throw error;
     throw new OrderPersistenceFailureError("prepareCheckout", error);
+  }
+}
+
+/**
+ * `prepareCheckout` for a caller that is COMMITTING a sale (placing an Order,
+ * beginning hosted checkout) — Phase 1.46C, Contract §20.4.
+ *
+ * Identical, except that a refusal caused by a frozen Offer commission
+ * exceeding the wholesale at this commitment also records the Seller's notice
+ * (`OFFER_COMMERCIAL_CONFLICT`), in its own transaction, before the refusal is
+ * rethrown unchanged. A buyer merely VIEWING a Listing goes through
+ * `prepareCheckout` and records nothing: a page view is not a commitment.
+ */
+export async function prepareCommittedCheckout(
+  input: unknown,
+  policyId: string,
+  deps: CheckoutServiceDeps = {},
+): Promise<PreparedCheckout> {
+  try {
+    return await prepareCheckout(input, policyId, deps);
+  } catch (error) {
+    if (error instanceof ListingNotPurchasableError && error.commissionConflict !== null) {
+      const at = PlaceOrderInput.safeParse(input);
+      await recordOfferCommissionConflictNotice(
+        error.commissionConflict,
+        at.success ? at.data.placedAt : new Date().toISOString(),
+        deps.db === undefined ? {} : { db: deps.db },
+      );
+    }
+    throw error;
   }
 }

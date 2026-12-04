@@ -30,7 +30,7 @@ import {
   DETAIL_COMMISSION,
   DETAIL_PROMOTION_HEADING,
   DETAIL_STANDARD_TERMS,
-  DETAIL_WHOLESALE,
+  DETAIL_PRICE,
   formatCatalogCommissionDetail,
   offerPackageAccepted,
   offerPackageStatus,
@@ -49,8 +49,8 @@ function TermsList({
       <dl className="account-details">
         <dt>{ACCEPTANCE_VERSION_LABEL}</dt>
         <dd>{terms.version}</dd>
-        <dt>{DETAIL_WHOLESALE}</dt>
-        <dd>{formatRetailPrice(terms.wholesalePriceMinorUnits, terms.currency)}</dd>
+        <dt>{DETAIL_PRICE}</dt>
+        <dd>{formatRetailPrice(terms.sellerPriceMinorUnits, terms.currency)}</dd>
         <dt>{DETAIL_COMMISSION}</dt>
         <dd>{formatCatalogCommissionDetail(terms.commission, terms.calculatedCommissionMinorUnits, terms.currency)}</dd>
       </dl>

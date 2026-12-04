@@ -4,8 +4,10 @@
  *
  * A promoted Listing reuses the existing `Listing` aggregate with
  * `listingType = PROMOTED` and the `PackagePromotedPlacement` shape: Product +
- * Storefront + the Promoter as controller + an optional retail price. It names
- * no Offer and copies no acceptance. Which Seller terms govern it, whether the
+ * Storefront + the Promoter as controller. Since Phase 1.46C (G1-D1) it has NO
+ * PRICE of its own — it sells at the Seller-defined price of the governing
+ * Offer version, and every version written here carries `retail: null`. It
+ * names no Offer and copies no acceptance. Which Seller terms govern it, whether the
  * Promoter is authorized, and whether it accepted them are DERIVED at an instant
  * by `readPromotedListingCommerceIn` from:
  *
@@ -18,18 +20,20 @@
  * lifecycle stays the Promoter's intent, and its commerce effectiveness is
  * re-derived. History is never rewritten.
  *
- * Four acts, each its own transaction:
+ * Three acts, each its own transaction:
  *
  *   - `createPromotedListingDraft` — an APPROVED cycle, Promoter + Storefront
  *     authority, not self-promotion, a Storefront not owned by the Seller (§14:
- *     that placement would be seller-direct), and no current placement. A price
- *     is optional; when given it must be viable under the terms in force.
- *   - `setPromotedListingPrice` — DRAFT or ACTIVE; an APPROVED cycle, terms in
- *     force, and Promoter proceeds ≥ 0 under them. Mints a version.
+ *     that placement would be seller-direct), and no current placement. A
+ *     request carrying any price input is refused
+ *     (`PROMOTER_PRICING_NOT_PERMITTED`, Phase 1.46C).
  *   - `activatePromotedListing` — the full gate (`decidePromotedListingCommerce`,
  *     purpose ACTIVATION), including the five-ACTIVE Storefront limit counted
  *     under a Storefront row lock, against the exact version the Promoter saw.
  *   - `withdrawPromotedListing` — DRAFT or ACTIVE → WITHDRAWN, never gated.
+ *
+ * Phase 1.46C removed `setPromotedListingPrice`: a Promoter cannot set or
+ * change a price. Its route answers `PROMOTER_PRICING_NOT_PERMITTED`.
  *
  * Locks: the Product row first (as every Offer, authorization, and acceptance
  * act does, so these serialize with Seller revisions and revocations), then the
@@ -50,25 +54,28 @@ import {
   type ListingLifecycleState,
   type MonacadoWholesaleAcquisitionPolicy,
   type PackagePromotedPlacement,
-  type PromotedListingEconomics,
-  type RetailPrice,
+  type SellerPricedPromotedEconomics,
 } from "../../contracts/marketplace/listing-source";
 import {
   ActivatePromotedListingInput,
   CreatePromotedListingDraftInput,
-  SetPromotedListingPriceInput,
   WithdrawPromotedListingInput,
+  carriesPromoterPriceInput,
   decidePromotedListingCommerce,
-  evaluatePromotedRetail,
+  evaluatePromotedPrice,
   evaluatePromoterReadiness,
   type GoverningOfferTerms,
   type PromotedListingBlocker,
   type PromotedListingNotEvaluated,
   type PromotedListingPurpose,
-  type RetailEconomicsBlocker,
-  type RetailEconomicsResult,
+  type PromotedPriceBlocker,
+  type PromotedPriceResult,
 } from "../../contracts/marketplace/promoted-listing";
 import { acceptedTermsOf } from "../../contracts/marketplace/promotion-offer-acceptance";
+import {
+  recordOfferCommissionConflictNotice,
+  type OfferCommissionConflict,
+} from "./offer-commercial-conflict-notice";
 import { canCreatePromotedListing, isAllowed } from "../../contracts/marketplace/capability";
 import { CommercialPolicyId } from "../../contracts/marketplace/commercial-policy";
 import {
@@ -116,12 +123,10 @@ import {
   CorruptListingRecordError,
   InvalidListingInputError,
   ListingAlreadyExistsError,
-  ListingEconomicsRefusedError,
   ListingNotAuthorizedError,
   ListingNotFoundError,
   ListingNotWithdrawableError,
   ListingPersistenceFailureError,
-  ListingPriceUnchangedError,
   ListingProductNotFoundError,
   ListingStorefrontNotFoundError,
   ListingVersionStaleError,
@@ -170,14 +175,29 @@ export async function resolvePromotedListingPolicy(
 
 // — Governing Seller terms —
 
+/**
+ * One Offer version as governing terms (Phase 1.46C): its Seller-defined price
+ * and frozen commission, or — for a PROMOTABLE legacy wholesale version —
+ * `pricing: null`, which the price gate refuses with
+ * `OFFER_PRICING_PROVENANCE_MISSING` (D18-5). `null` for a version that is not
+ * promotable at all.
+ */
 function governingTermsOf(version: OfferSourceVersion): GoverningOfferTerms | null {
+  if (version.terms.promotion.type !== "PROMOTABLE") return null;
+  const base = {
+    sourceRecordVersion: version.sourceRecordVersion,
+    internalOfferId: version.internalOfferId,
+    offerSourceRecordId: version.offerSourceRecordId,
+  };
   const terms = acceptedTermsOf(version);
-  if (terms === null) return null;
+  if (terms === null) return version.terms.price.type === "PAID" ? { ...base, pricing: null } : null;
   return {
-    sourceRecordVersion: terms.version,
-    wholesalePriceMinorUnits: terms.wholesalePriceMinorUnits,
-    currency: terms.currency,
-    calculatedCommissionMinorUnits: terms.calculatedCommissionMinorUnits,
+    ...base,
+    pricing: {
+      sellerPriceMinorUnits: terms.sellerPriceMinorUnits,
+      currency: terms.currency,
+      frozenCommissionMinorUnits: terms.calculatedCommissionMinorUnits,
+    },
   };
 }
 
@@ -237,12 +257,17 @@ export interface PromotedListingCommerce {
   promoterParticipantId: string;
   /** The participant holding Seller authority over the Product, if any. */
   sellerParticipantId: string | null;
-  retail: RetailPrice | null;
-  /** The Seller terms in force and the economics of this price under them. */
+  /** The Seller terms in force and the economics at their Seller-defined price. */
   governingTerms: GoverningOfferTerms | null;
-  economics: RetailEconomicsResult | null;
-  /** A SCHEDULED promotion's economics at this price — a warning only. */
-  upcomingPromotion: { effectiveFrom: string; economics: RetailEconomicsResult } | null;
+  economics: PromotedPriceResult | null;
+  /** A SCHEDULED promotion's economics at its own Seller price — a warning only. */
+  upcomingPromotion: { effectiveFrom: string; economics: PromotedPriceResult } | null;
+  /**
+   * Phase 1.46C (§20.4) — set when the frozen commission of the governing
+   * version exceeds `W` under the policy in force: the exact version and its
+   * Seller, for the notice the caller records after refusing.
+   */
+  commissionConflict: OfferCommissionConflict | null;
   /** On a pass only: exactly what governed — cycle, acceptance, versions, economics. */
   bound: {
     authorizationId: string;
@@ -253,10 +278,10 @@ export interface PromotedListingCommerce {
       standingVersion: string;
       promotionVersion: string | null;
       termsKind: "STANDING" | "SCHEDULED_PROMOTION";
-      /** The version whose wholesale and commission the economics used. */
+      /** The version whose Seller price and frozen commission the economics used. */
       economicsVersion: string;
     };
-    economics: PromotedListingEconomics;
+    economics: SellerPricedPromotedEconomics;
   } | null;
 }
 
@@ -331,20 +356,33 @@ export async function readPromotedListingCommerceIn(
       }).allowed;
   }
 
-  const economics =
-    governing.inForce === null ? null : evaluatePromotedRetail({ retail: placement.retail, terms: governing.inForce, policy });
+  /* Phase 1.46C — priced at the governing version's Seller-defined price, with
+     its frozen commission, under the policy in force at `at` (D12). The
+     Listing's own (legacy) retail is never read. */
+  const economics = governing.inForce === null ? null : evaluatePromotedPrice({ terms: governing.inForce, policy });
   const upcomingPromotion =
-    governing.upcoming === null || placement.retail === null
+    governing.upcoming === null
       ? null
       : {
           effectiveFrom: governing.upcoming.effectiveFrom,
-          economics: evaluatePromotedRetail({ retail: placement.retail, terms: governing.upcoming, policy }),
+          economics: evaluatePromotedPrice({ terms: governing.upcoming, policy }),
         };
+  const commissionConflict =
+    economics !== null &&
+    !economics.ok &&
+    economics.blocker === "COMMISSION_EXCEEDS_WHOLESALE" &&
+    governing.inForce !== null &&
+    sellerParticipantId !== null
+      ? {
+          sellerParticipantId,
+          offerSourceRecordId: governing.inForce.offerSourceRecordId,
+          offerSourceRecordVersion: governing.inForce.sourceRecordVersion,
+        }
+      : null;
 
   const decision = decidePromotedListingCommerce<StoredOfferAcceptance>({
     purpose,
     lifecycle: currentVersion.lifecycle,
-    retailPresent: placement.retail !== null,
     terms,
     storefront: {
       controllerHasAuthority,
@@ -397,10 +435,10 @@ export async function readPromotedListingCommerceIn(
     internalProductId,
     promoterParticipantId,
     sellerParticipantId,
-    retail: placement.retail,
     governingTerms: governing.inForce,
     economics,
     upcomingPromotion,
+    commissionConflict,
     bound,
   };
 }
@@ -498,20 +536,6 @@ async function writeNextVersionIn(
   if (moved.count !== 1) throw new ListingVersionStaleError();
 }
 
-/**
- * Require the Seller terms in force and a viable price under them; returns
- * nothing, writes nothing. Shared by draft-with-price and repricing.
- */
-async function requireViablePriceIn(
-  tx: Tx,
-  input: { internalProductId: string; sellerParticipantId: string | null; retail: RetailPrice; at: string; policy: MonacadoWholesaleAcquisitionPolicy | null },
-): Promise<void> {
-  const governing = await readGoverningTermsIn(tx, input.internalProductId, input.sellerParticipantId, input.at);
-  if (governing.inForce === null) throw new PromotedListingRefusedError("NO_OFFER_TERMS_IN_FORCE");
-  const result = evaluatePromotedRetail({ retail: input.retail, terms: governing.inForce, policy: input.policy });
-  if (!result.ok) throw new ListingEconomicsRefusedError(result.blocker);
-}
-
 /** The current cycle for this Product + Promoter must be APPROVED. */
 async function requireApprovedCycleIn(tx: Tx, internalProductId: string, promoterParticipantId: string): Promise<void> {
   const cycle = await readCurrentPromotionAuthorizationIn(tx, { internalProductId, promoterParticipantId });
@@ -524,13 +548,16 @@ async function requireApprovedCycleIn(tx: Tx, internalProductId: string, promote
  * Storefront authority), `ParticipantActionNotPermittedError` (suspended),
  * `ListingProductNotFoundError`, `ListingStorefrontNotFoundError`,
  * `PromotedListingRefusedError` (`AUTHORIZATION_NOT_APPROVED`,
- * `SELF_PROMOTION`, `STOREFRONT_OWNED_BY_SELLER`, `NO_OFFER_TERMS_IN_FORCE`),
- * `ListingEconomicsRefusedError`, or `ListingAlreadyExistsError`.
+ * `SELF_PROMOTION`, `STOREFRONT_OWNED_BY_SELLER`,
+ * `PROMOTER_PRICING_NOT_PERMITTED`), or `ListingAlreadyExistsError`.
  */
 export async function createPromotedListingDraft(
   input: unknown,
   deps: PromotedListingServiceDeps,
 ): Promise<ListingSnapshot> {
+  /* Phase 1.46C (G1-D1) — an explicit refusal, not a stripped field: a
+     Promoter-stated price must never be silently dropped and look accepted. */
+  if (carriesPromoterPriceInput(input)) throw new PromotedListingRefusedError("PROMOTER_PRICING_NOT_PERMITTED");
   const parsed = CreatePromotedListingDraftInput.safeParse(input);
   if (!parsed.success) throw inputError(parsed.error);
   const data = parsed.data;
@@ -539,7 +566,6 @@ export async function createPromotedListingDraft(
   const internalListingId = ids.nextInternalListingId();
   const listingSourceRecordId = ids.nextListingSourceRecordId();
   const listingRef = (deps.refs ?? cryptoListingRefProvider).nextListingRef();
-  const retail = data.retail ?? null;
 
   try {
     return await db.$transaction(async (tx) => {
@@ -571,9 +597,6 @@ export async function createPromotedListingDraft(
       if (sellerParticipantId !== null && storefront.ownerParticipantId === sellerParticipantId) {
         throw new PromotedListingRefusedError("STOREFRONT_OWNED_BY_SELLER");
       }
-      if (retail !== null) {
-        await requireViablePriceIn(tx, { internalProductId, sellerParticipantId, retail, at: data.now, policy: deps.policy });
-      }
       await requireNoCurrentPlacement(tx, { internalProductId, storefrontId: storefront.internalStorefrontId });
 
       await insertFirstVersion(tx, {
@@ -583,7 +606,8 @@ export async function createPromotedListingDraft(
         storefrontId: storefront.internalStorefrontId,
         internalProductId,
         controllingParticipantId: participantId,
-        placement: { listingType: "PROMOTED", termsBasis: "PROMOTION_PACKAGE", retail },
+        /* No price: the Listing sells at the Seller-defined price (G1-D1). */
+        placement: { listingType: "PROMOTED", termsBasis: "PROMOTION_PACKAGE", retail: null },
         authorizedByParticipantId: participantId,
         authorizedByActorId: data.actingAccountId,
         recordedAt: new Date(data.now),
@@ -592,65 +616,6 @@ export async function createPromotedListingDraft(
     });
   } catch (error) {
     mapWriteError("createPromotedListingDraft", error);
-  }
-}
-
-/**
- * Set or change the retail price of the caller's own DRAFT or ACTIVE promoted
- * Listing. Requires an APPROVED cycle, Seller terms in force, and Promoter
- * proceeds ≥ 0 under them. An ACTIVE Listing stays ACTIVE at the new price.
- */
-export async function setPromotedListingPrice(
-  input: unknown,
-  deps: PromotedListingServiceDeps,
-): Promise<ListingSnapshot> {
-  const parsed = SetPromotedListingPriceInput.safeParse(input);
-  if (!parsed.success) throw inputError(parsed.error);
-  const data = parsed.data;
-  const db = deps.db ?? getPrisma();
-
-  try {
-    return await db.$transaction(async (tx) => {
-      const participantId = await actingPromoterIn(tx, data.actingAccountId);
-      const { snapshot, placement } = await ownPromotedListingIn(tx, data.listingRef, participantId);
-      const current = snapshot.currentVersion;
-      if (isTerminalListingLifecycleState(current.lifecycle)) throw new PromotedListingRefusedError("LISTING_TERMINAL");
-      await lockProduct(tx, current.internalProductId);
-      await assertParticipantMayAuthorMarketplaceState(tx, participantId);
-      if (current.lifecycle === "ACTIVE") {
-        await requireStorefrontPlacementAuthority(tx, {
-          storefrontId: current.storefrontId,
-          controllingParticipantId: participantId,
-          capability: "listing:promoted:create",
-        });
-      }
-      if (
-        placement.retail !== null &&
-        placement.retail.retailPriceMinorUnits === data.retail.retailPriceMinorUnits &&
-        placement.retail.retailPriceCurrency === data.retail.retailPriceCurrency
-      ) {
-        throw new ListingPriceUnchangedError();
-      }
-      await requireApprovedCycleIn(tx, current.internalProductId, participantId);
-      const sellerParticipantId = (await readProductLifecycleIn(tx, current.internalProductId))?.authorityParticipantId ?? null;
-      await requireViablePriceIn(tx, {
-        internalProductId: current.internalProductId,
-        sellerParticipantId,
-        retail: data.retail,
-        at: data.now,
-        policy: deps.policy,
-      });
-
-      await writeNextVersionIn(tx, snapshot, {
-        lifecycle: current.lifecycle,
-        placement: { ...placement, retail: data.retail },
-        actingAccountId: data.actingAccountId,
-        at: new Date(data.now),
-      });
-      return await readSnapshotInTx(tx, current.internalListingId);
-    });
-  } catch (error) {
-    mapWriteError("setPromotedListingPrice", error);
   }
 }
 
@@ -668,6 +633,9 @@ export async function activatePromotedListing(
   if (!parsed.success) throw inputError(parsed.error);
   const data = parsed.data;
   const db = deps.db ?? getPrisma();
+  /* Phase 1.46C (§20.4) — a commission conflict found by the gate, recorded
+     as the Seller's notice AFTER the refused transaction rolls back. */
+  let conflict: OfferCommissionConflict | null = null;
 
   try {
     return await db.$transaction(async (tx) => {
@@ -687,17 +655,22 @@ export async function activatePromotedListing(
         policy: deps.policy,
         purpose: "ACTIVATION",
       });
-      if (!commerce.eligible) throw new PromotedListingNotReadyError(commerce.blockers);
+      if (!commerce.eligible) {
+        conflict = commerce.commissionConflict;
+        throw new PromotedListingNotReadyError(commerce.blockers);
+      }
 
       await writeNextVersionIn(tx, snapshot, {
         lifecycle: "ACTIVE",
-        placement,
+        /* A legacy Promoter price is never carried forward onto a new version. */
+        placement: { ...placement, retail: null },
         actingAccountId: data.actingAccountId,
         at: new Date(data.now),
       });
       return await readSnapshotInTx(tx, current.internalListingId);
     });
   } catch (error) {
+    if (conflict !== null) await recordOfferCommissionConflictNotice(conflict, data.now, { db });
     mapWriteError("activatePromotedListing", error);
   }
 }
@@ -725,7 +698,7 @@ export async function withdrawPromotedListing(
       if (isTerminalListingLifecycleState(current.lifecycle)) throw new ListingNotWithdrawableError(current.lifecycle);
       await writeNextVersionIn(tx, snapshot, {
         lifecycle: "WITHDRAWN",
-        placement,
+        placement: { ...placement, retail: null },
         actingAccountId: data.actingAccountId,
         at: new Date(data.now),
       });
@@ -739,29 +712,23 @@ export async function withdrawPromotedListing(
 // — The Promoter's own view —
 
 /**
- * The economics a Promoter is shown for its own price: what Monacado keeps,
- * what the Promoter nets, and the lowest viable price. Deliberately narrower
- * than `PromotedListingEconomics` — no Seller proceeds line and no policy
- * identity (D4: the Promoter is not shown a Seller-proceeds label).
+ * What a Promoter is shown for a promoted Listing (Phase 1.46C): the Seller's
+ * price the Listing sells at, and the Promoter's compensation — the commission
+ * frozen on the governing Offer version. No Seller proceeds, wholesale, or
+ * policy identity (D4), and no price input of any kind: the Promoter has no
+ * pricing authority.
  */
-export type PromoterRetailEconomicsView =
-  | {
-      ok: true;
-      monacadoRetainedMinorUnits: number;
-      promoterNetProceedsMinorUnits: number;
-      minimumViableRetailMinorUnits: number;
-      currency: string;
-    }
-  | { ok: false; blocker: RetailEconomicsBlocker; minimumViableRetailMinorUnits: number | null };
+export type PromoterPriceView =
+  | { ok: true; priceMinorUnits: number; promoterCommissionMinorUnits: number; currency: string }
+  | { ok: false; blocker: PromotedPriceBlocker };
 
-function promoterEconomicsView(result: RetailEconomicsResult | null): PromoterRetailEconomicsView | null {
+function promoterPriceView(result: PromotedPriceResult | null): PromoterPriceView | null {
   if (result === null) return null;
-  if (!result.ok) return { ok: false, blocker: result.blocker, minimumViableRetailMinorUnits: result.minimumViableRetailMinorUnits };
+  if (!result.ok) return { ok: false, blocker: result.blocker };
   return {
     ok: true,
-    monacadoRetainedMinorUnits: result.economics.monacadoRetainedAmountMinorUnits,
-    promoterNetProceedsMinorUnits: result.economics.promoterNetProceedsMinorUnits,
-    minimumViableRetailMinorUnits: result.minimumViableRetailMinorUnits,
+    priceMinorUnits: result.economics.commercialRetailPriceMinorUnits,
+    promoterCommissionMinorUnits: result.economics.sellerFundedCommissionMinorUnits,
     currency: result.economics.currency,
   };
 }
@@ -773,12 +740,11 @@ export interface PromoterListingView {
   storefrontHandle: string;
   lifecycle: ListingLifecycleState;
   sourceRecordVersion: string;
-  retail: RetailPrice | null;
   /** ACTIVATION blockers for a DRAFT; TRANSACTION blockers for an ACTIVE one. */
   blockers: PromotedListingBlocker[];
-  /** Economics under the Seller terms in force, when there are any. */
-  economics: PromoterRetailEconomicsView | null;
-  upcomingPromotion: { effectiveFrom: string; economics: PromoterRetailEconomicsView | null } | null;
+  /** The Seller's price and the Promoter's commission under the terms in force, when there are any. */
+  economics: PromoterPriceView | null;
+  upcomingPromotion: { effectiveFrom: string; economics: PromoterPriceView | null } | null;
   /**
    * Phase 1.46 — where a buyer reaches this Listing, for an ACTIVE one only:
    * the existing buyer page, `/listings/{internalListingId}`. That page and
@@ -823,15 +789,14 @@ export async function readPromoterListingsForProductIn(
       storefrontHandle: row.storefront.publicHandle,
       lifecycle: commerce.listing.lifecycle,
       sourceRecordVersion: commerce.listing.listingSourceRecordVersion,
-      retail: commerce.retail,
       blockers: commerce.blockers,
-      economics: promoterEconomicsView(commerce.economics),
+      economics: promoterPriceView(commerce.economics),
       upcomingPromotion:
         commerce.upcomingPromotion === null
           ? null
           : {
               effectiveFrom: commerce.upcomingPromotion.effectiveFrom,
-              economics: promoterEconomicsView(commerce.upcomingPromotion.economics),
+              economics: promoterPriceView(commerce.upcomingPromotion.economics),
             },
       buyerPath:
         commerce.listing.lifecycle === "ACTIVE"

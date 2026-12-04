@@ -73,7 +73,7 @@ const advancePast = (iso: string): void => {
 const plus = (from: string, minutes: number): string => new Date(Date.parse(from) + minutes * 60_000).toISOString();
 
 const pct = (percent: string) => ({ method: "PERCENT_OF_WHOLESALE", percent });
-const terms = (wholesalePrice: string, percent = "10") => ({ wholesalePrice, currency: "USD", commission: pct(percent) });
+const terms = (price: string, percent = "10") => ({ price, currency: "USD", commission: pct(percent) });
 
 /** A well-formed confirmation naming no real version: the route answers 409 with the true disclosure. */
 const STALE_CONFIRMATION = {
@@ -152,10 +152,10 @@ async function currentStandingVersion(item: Listed): Promise<string> {
 }
 
 /** Schedules a promotion on the current standing version; answers its window. */
-async function schedule(item: Listed, wholesalePrice: string, fromMinutes: number, lengthMinutes: number) {
+async function schedule(item: Listed, price: string, fromMinutes: number, lengthMinutes: number) {
   const at = new Date(clock).toISOString();
   const window = { effectiveFrom: plus(at, fromMinutes), effectiveUntil: plus(at, fromMinutes + lengthMinutes) };
-  await confirmed(handleSchedulePromotionRequest, item, { expectedVersion: await currentStandingVersion(item), wholesalePrice, ...window });
+  await confirmed(handleSchedulePromotionRequest, item, { expectedVersion: await currentStandingVersion(item), price, ...window });
   return window;
 }
 
@@ -310,7 +310,7 @@ describeDb("Phase 1.44 — Promoter Offer-package acceptance", () => {
       const ref = await approved(promoter, item);
       const window = await schedule(item, "30.00", 600, 60);
       const v = (await view(promoter, ref))!;
-      expect(v.promotion).toMatchObject({ wholesalePriceMinorUnits: 3000, ...window, inForce: false });
+      expect(v.promotion).toMatchObject({ sellerPriceMinorUnits: 3000, ...window, inForce: false });
 
       // All or nothing: S alone while P is pending is refused, and writes nothing.
       const partOnly = await cycleCall(handleAcceptOfferPackageRequest, promoter, item, ref, { ...bodyOf(v), promotion: null });
@@ -446,7 +446,7 @@ describeDb("Phase 1.44 — Promoter Offer-package acceptance", () => {
       await confirmed(handleReplacePromotionRequest, item, {
         expectedVersion: first.standing.version,
         expectedPromotionVersion: first.promotion!.version,
-        wholesalePrice: "32.00",
+        price: "32.00",
         ...window,
       });
       const refused = await cycleCall(handleAcceptOfferPackageRequest, promoter, item, ref, bodyOf(first));
@@ -467,10 +467,10 @@ describeDb("Phase 1.44 — Promoter Offer-package acceptance", () => {
       await schedule(item, "30.00", 600, 60);
       const v = bodyOf((await view(promoter, ref))!);
       const mismatches = [
-        { ...v, standing: { ...v.standing, wholesalePriceMinorUnits: v.standing.wholesalePriceMinorUnits + 1 } },
+        { ...v, standing: { ...v.standing, sellerPriceMinorUnits: v.standing.sellerPriceMinorUnits + 1 } },
         { ...v, standing: { ...v.standing, calculatedCommissionMinorUnits: 1 } },
         { ...v, standing: { ...v.standing, commission: { method: "FIXED_AMOUNT", fixedCommissionMinorUnits: 400 } } },
-        { ...v, promotion: { ...v.promotion!, wholesalePriceMinorUnits: 2999 } },
+        { ...v, promotion: { ...v.promotion!, sellerPriceMinorUnits: 2999 } },
         { ...v, promotion: { ...v.promotion!, effectiveUntil: plus(v.promotion!.effectiveUntil, 1) } },
         { ...v, promotion: { ...v.promotion!, effectiveFrom: plus(v.promotion!.effectiveFrom, -1) } },
       ];
@@ -497,11 +497,12 @@ describeDb("Phase 1.44 — Promoter Offer-package acceptance", () => {
       const body = { offerRef: item.offerRef, standing: null, promotion: null };
       const standing = {
         version: await currentStandingVersion(item),
-        wholesalePriceMinorUnits: 4000,
+        sellerPriceMinorUnits: 4000,
         currency: "USD",
         commission: { method: "PERCENT_OF_WHOLESALE", commissionBasisPoints: 1000 },
-        calculatedCommissionMinorUnits: 400,
-        commissionCalculationPolicyVersion: "WHOLESALE_COMMISSION_V1",
+        /* D18 — 10% of W_ref(4000) = 10% × 3600 = 360, frozen (Phase 1.46C). */
+        calculatedCommissionMinorUnits: 360,
+        commissionCalculationPolicyVersion: "REFERENCE_WHOLESALE_COMMISSION_V1",
       };
       const echo = { ...body, standing };
       expect(await cycleCall(handleAcceptOfferPackageRequest, promoter, item, ref, echo)).toMatchObject({
@@ -612,7 +613,7 @@ describeDb("Phase 1.44 — Promoter Offer-package acceptance", () => {
         offerRef: draft.offerRef,
         standing: {
           version: await currentStandingVersion(draft),
-          wholesalePriceMinorUnits: 4000,
+          sellerPriceMinorUnits: 4000,
           currency: "USD",
           commission: { method: "PERCENT_OF_WHOLESALE", commissionBasisPoints: 1000 },
           calculatedCommissionMinorUnits: 400,

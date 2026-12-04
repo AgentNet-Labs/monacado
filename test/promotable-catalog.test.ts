@@ -41,8 +41,8 @@ describe("1.43 — catalog query parsing", () => {
       query: {
         q: null,
         deliveryMode: null,
-        wholesaleMin: null,
-        wholesaleMax: null,
+        priceMin: null,
+        priceMax: null,
         commissionMin: null,
         commissionMax: null,
         seller: null,
@@ -61,8 +61,8 @@ describe("1.43 — catalog query parsing", () => {
         params({
           q: "  stoneware   mug ",
           delivery: "digital",
-          wholesaleMin: "10",
-          wholesaleMax: "$40.5",
+          priceMin: "10",
+          priceMax: "$40.5",
           commissionMin: "0.99",
           commissionMax: "12.00",
           seller: " M7KX ",
@@ -73,8 +73,8 @@ describe("1.43 — catalog query parsing", () => {
       query: {
         q: "stoneware mug",
         deliveryMode: "DIGITAL",
-        wholesaleMin: 1000,
-        wholesaleMax: 4050,
+        priceMin: 1000,
+        priceMax: 4050,
         commissionMin: 99,
         commissionMax: 1200,
         seller: "m7kx",
@@ -90,15 +90,15 @@ describe("1.43 — catalog query parsing", () => {
       params({
         q: "x".repeat(101),
         delivery: "teleport",
-        wholesaleMin: "ten",
+        priceMin: "ten",
         commissionMax: "1.234",
         seller: "Sam Seller",
         sort: "RANDOM",
         cursor: "not a cursor!",
       }),
     );
-    expect(invalid.sort()).toEqual(["commissionMax", "cursor", "delivery", "q", "seller", "sort", "wholesaleMin"]);
-    expect(query).toMatchObject({ q: null, deliveryMode: null, wholesaleMin: null, commissionMax: null, sort: "NEWEST", cursor: null });
+    expect(invalid.sort()).toEqual(["commissionMax", "cursor", "delivery", "priceMin", "q", "seller", "sort"]);
+    expect(query).toMatchObject({ q: null, deliveryMode: null, priceMin: null, commissionMax: null, sort: "NEWEST", cursor: null });
     expect(query.seller).toBe("");
   });
 
@@ -138,7 +138,7 @@ describe("1.43 — ordering and the cursor", () => {
     activatedAt: "2029-01-01T00:00:00.000Z",
     name: "Mug",
     sellerMName: "m7kx",
-    wholesalePriceMinorUnits: 4000,
+    sellerPriceMinorUnits: 4000,
     calculatedCommissionMinorUnits: 400,
     ...over,
   });
@@ -159,26 +159,26 @@ describe("1.43 — ordering and the cursor", () => {
 
   it("orders each sort, breaking every tie by productRef ascending", () => {
     const es = [
-      entry(C, { activatedAt: "2029-01-03T00:00:00.000Z", name: "apple", sellerMName: "b2bb", wholesalePriceMinorUnits: 1000, calculatedCommissionMinorUnits: 900 }),
-      entry(A, { activatedAt: "2029-01-01T00:00:00.000Z", name: "Banana", sellerMName: "a2aa", wholesalePriceMinorUnits: 3000, calculatedCommissionMinorUnits: 100 }),
-      entry(B, { activatedAt: "2029-01-03T00:00:00.000Z", name: "Éclair", sellerMName: "a2aa", wholesalePriceMinorUnits: 1000, calculatedCommissionMinorUnits: 500 }),
+      entry(C, { activatedAt: "2029-01-03T00:00:00.000Z", name: "apple", sellerMName: "b2bb", sellerPriceMinorUnits: 1000, calculatedCommissionMinorUnits: 900 }),
+      entry(A, { activatedAt: "2029-01-01T00:00:00.000Z", name: "Banana", sellerMName: "a2aa", sellerPriceMinorUnits: 3000, calculatedCommissionMinorUnits: 100 }),
+      entry(B, { activatedAt: "2029-01-03T00:00:00.000Z", name: "Éclair", sellerMName: "a2aa", sellerPriceMinorUnits: 1000, calculatedCommissionMinorUnits: 500 }),
     ];
     expect(order("NEWEST", es)).toEqual([B, C, A]);
     expect(order("NAME", es)).toEqual([C, A, B]); // apple, Banana, Éclair — case and accent folded
     expect(order("SELLER", es)).toEqual([A, B, C]);
-    expect(order("WHOLESALE_LOW", es)).toEqual([B, C, A]);
-    expect(order("WHOLESALE_HIGH", es)).toEqual([A, B, C]);
+    expect(order("PRICE_LOW", es)).toEqual([B, C, A]);
+    expect(order("PRICE_HIGH", es)).toEqual([A, B, C]);
     expect(order("COMMISSION_HIGH", es)).toEqual([C, B, A]);
     expect(order("COMMISSION_LOW", es)).toEqual([A, B, C]);
   });
 
   it("round-trips a cursor, and refuses one for another sort or one it did not issue", () => {
-    const cursor = { s: "WHOLESALE_LOW" as const, v: 4000, r: A };
+    const cursor = { s: "PRICE_LOW" as const, v: 4000, r: A };
     const encoded = encodePromotableCatalogCursor(cursor);
     expect(encoded).toMatch(/^[A-Za-z0-9_-]+$/);
-    expect(decodePromotableCatalogCursor(encoded, "WHOLESALE_LOW")).toEqual(cursor);
+    expect(decodePromotableCatalogCursor(encoded, "PRICE_LOW")).toEqual(cursor);
     expect(decodePromotableCatalogCursor(encoded, "NEWEST")).toBeNull();
-    expect(decodePromotableCatalogCursor("garbage", "WHOLESALE_LOW")).toBeNull();
+    expect(decodePromotableCatalogCursor("garbage", "PRICE_LOW")).toBeNull();
     expect(
       decodePromotableCatalogCursor(
         Buffer.from(JSON.stringify({ s: "NAME", v: "x", r: "mon:product:X" })).toString("base64url"),
@@ -187,7 +187,7 @@ describe("1.43 — ordering and the cursor", () => {
     ).toBeNull();
     expect(PromotableCatalogCursor.safeParse({ s: "NAME", v: "x", r: A, extra: 1 }).success).toBe(false);
     // A value of the wrong type for its sort is not a cursor this catalog issued.
-    expect(PromotableCatalogCursor.safeParse({ s: "WHOLESALE_LOW", v: "4000", r: A }).success).toBe(false);
+    expect(PromotableCatalogCursor.safeParse({ s: "PRICE_LOW", v: "4000", r: A }).success).toBe(false);
     expect(PromotableCatalogCursor.safeParse({ s: "NAME", v: 4000, r: A }).success).toBe(false);
   });
 
@@ -227,8 +227,8 @@ describe("1.43 — commission as the Offer states it", () => {
     expect(formatCatalogCommission(fixed, "USD")).not.toContain("%");
     expect(formatCatalogCommissionDetail(percent, 400, "USD")).toBe("10% ($4.00)");
     expect(formatCatalogCommissionDetail(fixed, 500, "USD")).toBe("$5.00");
-    expect(formatCatalogTermsLine({ wholesalePriceMinorUnits: 4000, currency: "USD", commission: percent })).toBe(
-      "Wholesale $40.00 · Commission 10%",
+    expect(formatCatalogTermsLine({ sellerPriceMinorUnits: 4000, currency: "USD", commission: percent })).toBe(
+      "Price $40.00 · Commission 10%",
     );
     expect(formatBasisPoints(1250)).toBe("12.5%");
     expect(formatBasisPoints(25)).toBe("0.25%");

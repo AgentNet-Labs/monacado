@@ -2,7 +2,7 @@
  * `/promote` — the Promotable Catalog (Phase 1.43, Contract §16.1).
  *
  * Where a signed-in Promoter finds Products to ask permission for: searchable
- * (Product name, description, Seller mName), filterable (delivery, wholesale
+ * (Product name, description, Seller mName), filterable (delivery, price
  * range, commission range, one Seller by mName), and sortable, 24 cards at a
  * time with load-more. Every card links to its detail page, where the request
  * is made through the Phase 1.41 route.
@@ -115,7 +115,7 @@ export default async function PromotePage({ searchParams }: { searchParams: Prom
               ))}
             </select>
           </div>
-          {(["wholesaleMin", "wholesaleMax", "commissionMin", "commissionMax"] as const).map((name) => (
+          {(["priceMin", "priceMax", "commissionMin", "commissionMax"] as const).map((name) => (
             <div className="auth-field" key={name}>
               <label htmlFor={`promote-${name}`}>{CATALOG_FIELD_LABELS[name]}</label>
               <input

@@ -96,9 +96,13 @@ export async function resolvePromotableCatalogAccess(tx: Tx, accountId: string):
 
 // — What is shown —
 
-/** One set of terms as a Promoter sees them: wholesale and commission. No Seller proceeds. */
+/**
+ * One set of terms as a Promoter sees them (Phase 1.46C): the Seller-defined
+ * price and the commission — its method and the exact amount frozen on the
+ * version. No wholesale, reference wholesale, or Seller proceeds.
+ */
 export interface PromotableCatalogTerms {
-  wholesalePriceMinorUnits: number;
+  sellerPriceMinorUnits: number;
   currency: string;
   /** The Offer's own commission method — a percentage is never synthesized from an amount. */
   commission:
@@ -160,13 +164,16 @@ export interface PromotableCatalogDetail extends PromotableCatalogCard {
 
 // — Derivation —
 
+/** `null` for legacy wholesale history (D18-5): never newly promotable, so never listed. */
 function catalogTerms(version: OfferSourceVersion): PromotableCatalogTerms | null {
   const { price, promotion } = version.terms;
-  if (price.type !== "PAID" || promotion.type !== "PROMOTABLE") return null;
+  if (price.type !== "SELLER_DEFINED" || version.referencePricing === null || promotion.type !== "PROMOTABLE") {
+    return null;
+  }
   const c = promotion.commission;
   return {
-    wholesalePriceMinorUnits: price.wholesalePriceMinorUnits,
-    currency: price.wholesalePriceCurrency,
+    sellerPriceMinorUnits: price.sellerPriceMinorUnits,
+    currency: price.sellerPriceCurrency,
     commission:
       c.method === "PERCENT_OF_WHOLESALE"
         ? { method: c.method, commissionBasisPoints: c.commissionBasisPoints }
@@ -312,7 +319,7 @@ async function deriveEntry(
       activatedAt: activatedAt.toISOString(),
       name: facts.name,
       sellerMName,
-      wholesalePriceMinorUnits: inForce.wholesalePriceMinorUnits,
+      sellerPriceMinorUnits: inForce.sellerPriceMinorUnits,
       calculatedCommissionMinorUnits: inForce.calculatedCommissionMinorUnits,
     },
     internalProductId: offer.internalProductId,
@@ -448,7 +455,7 @@ export async function readPromotableCatalogPage(
     )
   ).filter(
     (e) =>
-      inRange(e.keys.wholesalePriceMinorUnits, query.wholesaleMin, query.wholesaleMax) &&
+      inRange(e.keys.sellerPriceMinorUnits, query.priceMin, query.priceMax) &&
       inRange(e.keys.calculatedCommissionMinorUnits, query.commissionMin, query.commissionMax),
   );
 

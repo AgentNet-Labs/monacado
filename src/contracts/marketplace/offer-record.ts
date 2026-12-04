@@ -70,8 +70,9 @@ const DecimalAmount = z.string().trim().min(1).max(40);
 const PERCENT_RE = /^(?:0|[1-9][0-9]{0,2})(?:\.[0-9]{1,2})?$/;
 
 /**
- * The commission a Seller states: a percentage of the wholesale price, or a
- * fixed amount in the wholesale currency (the only one admitted, USD).
+ * The commission a Seller states: a percentage of the reference wholesale
+ * Monacado derives from the Seller's price (D18), or a fixed amount in the
+ * price currency (the only one admitted, USD).
  */
 export const OfferCommissionRequest = z.discriminatedUnion("method", [
   z.strictObject({ method: z.literal("PERCENT_OF_WHOLESALE"), percent: DecimalAmount }),
@@ -79,9 +80,15 @@ export const OfferCommissionRequest = z.discriminatedUnion("method", [
 ]);
 export type OfferCommissionRequest = z.infer<typeof OfferCommissionRequest>;
 
-/** Standing terms as a Seller states them. */
+/**
+ * Standing terms as a Seller states them (Phase 1.46C, G1-D1): the Seller's
+ * price `P`, never a wholesale amount — wholesale is Monacado's to derive. A
+ * request still carrying `wholesalePrice` is refused (strict), not translated:
+ * reading a Seller-entered wholesale amount as `P` is exactly the
+ * reinterpretation the ruling forbids.
+ */
 export const OfferTermsRequest = z.strictObject({
-  wholesalePrice: DecimalAmount,
+  price: DecimalAmount,
   currency: z.literal("USD"),
   commission: OfferCommissionRequest,
 });
@@ -101,16 +108,17 @@ export function usdMinorUnits(amount: string): number | null {
 }
 
 /**
- * Fold a Seller's terms into the contract's PAID + PROMOTABLE shape, or name the
- * fields that could not be converted. Cross-field rules (a fixed commission not
- * above the wholesale price, 1–10 000 basis points) are `PromotedResaleOfferTerms`'.
+ * Fold a Seller's terms into the contract's SELLER_DEFINED + PROMOTABLE shape,
+ * or name the fields that could not be converted. Cross-field rules (1–10 000
+ * basis points, currency) are `PromotedResaleOfferTerms`'; a fixed commission
+ * above the reference wholesale is refused where `W_ref` is derived.
  */
 export function standingTermsFromRequest(
   request: OfferTermsRequest,
 ): { ok: true; terms: unknown } | { ok: false; fields: string[] } {
-  const wholesale = usdMinorUnits(request.wholesalePrice);
+  const price = usdMinorUnits(request.price);
   const fields: string[] = [];
-  if (wholesale === null) fields.push("terms.wholesalePrice");
+  if (price === null) fields.push("terms.price");
   let commission: unknown = null;
   if (request.commission.method === "PERCENT_OF_WHOLESALE") {
     const bp = percentToBasisPoints(request.commission.percent);
@@ -125,24 +133,28 @@ export function standingTermsFromRequest(
   return {
     ok: true,
     terms: {
-      price: { type: "PAID", wholesalePriceMinorUnits: wholesale, wholesalePriceCurrency: request.currency },
+      price: { type: "SELLER_DEFINED", sellerPriceMinorUnits: price, sellerPriceCurrency: request.currency },
       promotion: { type: "PROMOTABLE", commission },
     },
   };
 }
 
 /**
- * A promotion's terms: the STANDING terms with only the wholesale price
- * replaced. The commission is the standing commission, unchanged — a commission
- * promotion is deferred.
+ * A promotion's terms: the STANDING terms with only the Seller price replaced.
+ * The commission TERMS are the standing ones, unchanged — a commission
+ * promotion is deferred; the commission AMOUNT is computed on the promotion's
+ * own reference wholesale and frozen on it (D18).
+ *
+ * `null` when the standing version is legacy history (no Seller price): a
+ * promotion cannot be built on terms that cannot become newly promotable.
  */
 export function promotionTermsFrom(
   standing: OfferCommercialTerms,
-  wholesalePriceMinorUnits: number,
-): unknown {
-  if (standing.price.type !== "PAID") return { price: { type: "FREE" }, promotion: standing.promotion };
+  sellerPriceMinorUnits: number,
+): unknown | null {
+  if (standing.price.type !== "SELLER_DEFINED") return null;
   return {
-    price: { ...standing.price, wholesalePriceMinorUnits },
+    price: { ...standing.price, sellerPriceMinorUnits },
     promotion: standing.promotion,
   };
 }
@@ -165,6 +177,14 @@ export const OfferVersionConfirmation = z.strictObject({
   calculatedCommissionMinorUnits: z.int().min(0).max(MAX_MINOR_UNIT_AMOUNT),
   calculatedSellerGrossProceedsMinorUnits: z.int().min(0).max(MAX_MINOR_UNIT_AMOUNT),
   commissionCalculationPolicyVersion: CommissionCalculationPolicyVersion,
+  /**
+   * Phase 1.46C (D18) — the reference wholesale and policy version the
+   * disclosure showed, echoed back as the Seller saw them. Informational: the
+   * binding check is the amounts above, which a different `W_ref` would move,
+   * and the server derives the reference again itself — never from these.
+   */
+  referenceWholesaleMinorUnits: z.int().min(0).max(MAX_MINOR_UNIT_AMOUNT).nullable().optional(),
+  referencePolicyVersion: z.string().min(1).max(64).nullable().optional(),
 });
 export type OfferVersionConfirmation = z.infer<typeof OfferVersionConfirmation>;
 
@@ -219,13 +239,13 @@ export const ResumeOfferInput = z.strictObject({
 });
 export type ResumeOfferInput = z.infer<typeof ResumeOfferInput>;
 
-/** Schedule a promotion: a promotional wholesale price over a half-open window. */
+/** Schedule a promotion: a promotional Seller price over a half-open window. */
 export const SchedulePromotionInput = z.strictObject({
   ...Selectors,
   /** The STANDING version the promotion is built from. */
   expectedVersion: OfferSourceRecordVersion,
-  /** The promotional wholesale price, as typed; converted on the server. */
-  wholesalePrice: DecimalAmount,
+  /** The promotional Seller price, as typed; converted on the server (Phase 1.46C). */
+  price: DecimalAmount,
   effectiveFrom: Instant,
   effectiveUntil: Instant,
   /** Absent on the first ask: the refusal then discloses what to confirm. */
@@ -261,9 +281,16 @@ export type EndPromotionInput = z.infer<typeof EndPromotionInput>;
  * The economic entries deserve their own note. `promoterRetailPrice`,
  * `promoterSpread`, `monacadoRetainedAmount`, and
  * `wholesaleAcquisitionAmount` are not private data — they are **other layers'
- * facts**. Retail price belongs to a Listing, and Monacado's retention belongs
- * to the MoR policy 0M.R supplies. Persisting either here would make the Offer
- * assert a number its authority never agreed to.
+ * facts**. A Promoter price does not exist at all (G1-D1), and the wholesale a
+ * SALE runs on is resolved at commitment under the terms then in force (§20.4,
+ * D12). Persisting either here would make the Offer assert a number its
+ * authority never agreed to.
+ *
+ * Phase 1.46C (D18) adds the Seller-defined price and its REFERENCE pricing
+ * (`referenceWholesaleMinorUnits`, the Commercial Policy version it was derived
+ * under, and the rounding basis). They are distinct facts under distinct names:
+ * the provenance of the frozen commission, never the acquisition amount of any
+ * sale, and none of the names below.
  */
 export const NEVER_ON_OFFER_RECORD = [
   // Other layers' economics — not private, but not the Offer's to assert

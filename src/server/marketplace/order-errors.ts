@@ -22,6 +22,7 @@
  *      put it in every log that captured the failure.
  */
 
+import type { OfferCommissionConflict } from "./offer-commercial-conflict-notice";
 import { attachInternalCause } from "../product/error-cause";
 
 export type OrderErrorCode =
@@ -97,10 +98,18 @@ export class ListingNotFoundError extends OrderServiceError {
  */
 export class ListingNotPurchasableError extends OrderServiceError {
   readonly blockingReasons: string[];
-  constructor(blockingReasons: string[]) {
+  /**
+   * Phase 1.46C (§20.4) — present when the refusal is a frozen Offer commission
+   * exceeding the wholesale at this commitment: the exact Offer version and its
+   * Seller, for the notice a COMMITTING caller records. Internal only; never
+   * serialized to a buyer (routes return `blockingReasons`, filtered).
+   */
+  readonly commissionConflict: OfferCommissionConflict | null;
+  constructor(blockingReasons: string[], commissionConflict: OfferCommissionConflict | null = null) {
     super("LISTING_NOT_PURCHASABLE", "That listing is not available for purchase");
     this.name = "ListingNotPurchasableError";
     this.blockingReasons = blockingReasons;
+    this.commissionConflict = commissionConflict;
   }
 }
 

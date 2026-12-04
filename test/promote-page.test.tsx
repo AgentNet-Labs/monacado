@@ -55,7 +55,7 @@ const REF2 = "ZYXWVTSRQPNMKJHGFEDCBA9876543210";
 const ALLOWED = { outcome: "ALLOWED", viewerParticipantId: "mon:mpart:VIEWER", canRequest: true, requestRefusals: [] };
 
 const STANDARD = {
-  wholesalePriceMinorUnits: 4000,
+  sellerPriceMinorUnits: 4000,
   currency: "USD",
   commission: { method: "PERCENT_OF_WHOLESALE" as const, commissionBasisPoints: 1000 },
   calculatedCommissionMinorUnits: 400,
@@ -118,7 +118,7 @@ describe("/promote", () => {
     expect(readPromotableCatalogPage).not.toHaveBeenCalled();
   });
 
-  it("renders each card: name (linked), Seller mName, one-line description, wholesale, actual commission — nothing else", async () => {
+  it("renders each card: name (linked), Seller mName, one-line description, Seller price, actual commission — nothing else", async () => {
     readPromotableCatalogPage.mockResolvedValue({
       cards: [
         card(),
@@ -129,7 +129,7 @@ describe("/promote", () => {
           summary: null,
           deliveryMode: "DIGITAL",
           terms: {
-            wholesalePriceMinorUnits: 2500,
+            sellerPriceMinorUnits: 2500,
             currency: "USD",
             commission: { method: "FIXED_AMOUNT", fixedCommissionMinorUnits: 500 },
             calculatedCommissionMinorUnits: 500,
@@ -143,8 +143,8 @@ describe("/promote", () => {
     const html = await renderList();
     const t = text(html);
     expect(html).toContain(`href="/promote/${REF}"`);
-    expect(t).toContain("Hand-thrown Stoneware Mug m7kx 14 oz artisan ceramic mug Wholesale $40.00 · Commission 10%");
-    expect(t).toContain("Pattern pack q4zz Wholesale $25.00 · Commission $5.00 Request pending");
+    expect(t).toContain("Hand-thrown Stoneware Mug m7kx 14 oz artisan ceramic mug Price $40.00 · Commission 10%");
+    expect(t).toContain("Pattern pack q4zz Price $25.00 · Commission $5.00 Request pending");
     expect(t).not.toMatch(/Commission \d+(\.\d+)?% \(|retail/i);
     expect(html).not.toContain("mon:");
     expect(t).not.toContain("Load more");
@@ -152,11 +152,11 @@ describe("/promote", () => {
 
   it("passes the parsed query to the reader, keeps the filters in the form, and offers load-more with the same query", async () => {
     readPromotableCatalogPage.mockResolvedValue({ cards: [card()], nextCursor: "abc_DEF-123", cursorIgnored: false });
-    const html = await renderList({ q: "mug", delivery: "physical", wholesaleMax: "50", seller: "M7KX", sort: "COMMISSION_HIGH" });
+    const html = await renderList({ q: "mug", delivery: "physical", priceMax: "50", seller: "M7KX", sort: "COMMISSION_HIGH" });
     expect(readPromotableCatalogPage.mock.calls[0]![2]).toMatchObject({
       q: "mug",
       deliveryMode: "PHYSICAL",
-      wholesaleMax: 5000,
+      priceMax: 5000,
       seller: "m7kx",
       sort: "COMMISSION_HIGH",
       cursor: null,
@@ -196,14 +196,14 @@ describe("/promote/{productRef}", () => {
     const t = text(html);
     expect(html).toContain('href="/promote?seller=m7kx"');
     expect(t).toContain("Seller: m7kx · More from this seller");
-    expect(t).toContain("Wholesale $40.00 Commission per sale 10% ($4.00)");
+    expect(t).toContain("Price (set by the seller) $40.00 Commission per sale 10% ($4.00)");
     expect(t).toContain("Request to promote");
     expect(html).not.toMatch(/<button[^>]*disabled/);
     expect(html).not.toContain("mon:");
   });
 
   it("always shows the standard terms; a running promotion beside them, marked in force with its window; an upcoming one with its window", async () => {
-    const standard = { ...STANDARD, wholesalePriceMinorUnits: 5000, calculatedCommissionMinorUnits: 500 };
+    const standard = { ...STANDARD, sellerPriceMinorUnits: 5000, calculatedCommissionMinorUnits: 500 };
     readPromotableCatalogDetail.mockResolvedValue(
       detail({
         termsInForce: "SCHEDULED_PROMOTION",
@@ -213,15 +213,15 @@ describe("/promote/{productRef}", () => {
       }),
     );
     const running = text(await renderDetail());
-    expect(running).toContain("Standard terms Wholesale $50.00 Commission per sale 10% ($5.00)");
-    expect(running).toContain("Promotional terms — in force now, Aug 1, 2029 to Aug 5, 2029 Wholesale $40.00 Commission per sale 10% ($4.00)");
+    expect(running).toContain("Standard terms Price (set by the seller) $50.00 Commission per sale 10% ($5.00)");
+    expect(running).toContain("Promotional terms — in force now, Aug 1, 2029 to Aug 5, 2029 Price (set by the seller) $40.00 Commission per sale 10% ($4.00)");
     expect(running).toContain("The standard terms apply again when the promotion ends.");
 
     readPromotableCatalogDetail.mockResolvedValue(
       detail({
         promotion: {
           ...STANDARD,
-          wholesalePriceMinorUnits: 3000,
+          sellerPriceMinorUnits: 3000,
           calculatedCommissionMinorUnits: 300,
           effectiveFrom: "2029-09-01T00:00:00.000Z",
           effectiveUntil: "2029-09-08T00:00:00.000Z",
@@ -231,8 +231,8 @@ describe("/promote/{productRef}", () => {
       }),
     );
     const upcoming = text(await renderDetail());
-    expect(upcoming).toContain("Standard terms Wholesale $40.00");
-    expect(upcoming).toContain("Upcoming promotional terms — Sep 1, 2029 to Sep 8, 2029 Wholesale $30.00 Commission per sale 10% ($3.00)");
+    expect(upcoming).toContain("Standard terms Price (set by the seller) $40.00");
+    expect(upcoming).toContain("Upcoming promotional terms — Sep 1, 2029 to Sep 8, 2029 Price (set by the seller) $30.00 Commission per sale 10% ($3.00)");
     expect(upcoming).toContain("This offer ends Dec 31, 2029.");
     // The terms are presented, never characterized.
     for (const word of [/better/i, /worse/i, /favou?rable/i, /improve/i, /concession/i, /deal\b/i, /save/i]) {
@@ -283,7 +283,7 @@ describe("/promote/{productRef}", () => {
     const promotion = {
       ...standing,
       version: "4",
-      wholesalePriceMinorUnits: 3000,
+      sellerPriceMinorUnits: 3000,
       calculatedCommissionMinorUnits: 300,
       effectiveFrom: "2029-09-01T00:00:00.000Z",
       effectiveUntil: "2029-09-08T00:00:00.000Z",
@@ -330,15 +330,9 @@ describe("/promote/{productRef}", () => {
     expect(plain(changed)).toContain("The seller's terms have changed. The new terms need your acceptance.");
     expect(changed).toMatch(/<button[^>]*>Accept standard terms<\/button>/);
   });
-  it("1.46 — an APPROVED Promoter sees 'Your listing': picker, price, economics, blockers, activate, withdraw, buyer link", async () => {
+  it("1.46/1.46C — an APPROVED Promoter sees 'Your listing': picker, the Seller's price and its commission, blockers, activate, withdraw, buyer link — and no price input", async () => {
     const LISTING_REF = "LISTINGREF000000000000000000000A";
-    const ok = {
-      ok: true as const,
-      monacadoRetainedMinorUnits: 400,
-      promoterNetProceedsMinorUnits: 1500,
-      minimumViableRetailMinorUnits: 4700,
-      currency: "USD",
-    };
+    const ok = { ok: true as const, priceMinorUnits: 5900, promoterCommissionMinorUnits: 1500, currency: "USD" };
     readPromotableCatalogDetail.mockResolvedValue(detail({ authorization: "APPROVED" }));
     readPromoterListingPanelIn.mockResolvedValue({
       storefrontHandles: ["promo-shop"],
@@ -349,7 +343,6 @@ describe("/promote/{productRef}", () => {
           storefrontHandle: "draft-shop",
           lifecycle: "DRAFT",
           sourceRecordVersion: "2",
-          retail: { retailPriceMinorUnits: 5900, retailPriceCurrency: "USD" },
           blockers: ["TERMS_NOT_ACCEPTED"],
           economics: ok,
           upcomingPromotion: null,
@@ -361,7 +354,6 @@ describe("/promote/{productRef}", () => {
           storefrontHandle: "live-shop",
           lifecycle: "ACTIVE",
           sourceRecordVersion: "3",
-          retail: { retailPriceMinorUnits: 5900, retailPriceCurrency: "USD" },
           blockers: [],
           economics: ok,
           upcomingPromotion: null,
@@ -372,10 +364,12 @@ describe("/promote/{productRef}", () => {
     const html = await renderDetail();
     const t = text(html).replaceAll("&#x27;", "'");
     expect(t).toContain("Your listing");
-    expect(t).toContain("Monacado keeps");
-    expect(t).toContain("You net");
-    expect(t).toContain("Lowest viable price");
-    expect(t).toContain("$47.00");
+    expect(t).toContain("Price (set by the seller) $59.00");
+    expect(t).toContain("Your commission per sale $15.00");
+    /* Phase 1.46C (G1-D1) — no price control of any kind, and no Monacado or Seller economics. */
+    expect(html).not.toMatch(/Save price|Set price|Change price|Price \(USD/);
+    expect(html).not.toMatch(/<input[^>]*inputMode="decimal"/i);
+    expect(t).not.toMatch(/Monacado keeps|You net|Lowest viable price/);
     expect(t).toContain("terms not accepted");
     expect(html).toMatch(/<option value="promo-shop"/);
     expect(html).toMatch(/<button[^>]*>Create draft listing<\/button>/);

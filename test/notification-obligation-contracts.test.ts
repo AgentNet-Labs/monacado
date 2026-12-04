@@ -318,6 +318,8 @@ describe("0M.N1 · the vocabulary stays closed and 0M.9-ready", () => {
       "REFUND_OR_CHARGEBACK",
       "OPERATIONAL_ACTION_REQUIRED",
       "PARTICIPANT_STANDING_CHANGED",
+      /* Phase 1.46C — raised when a frozen commission exceeds W at commitment (§20.4). */
+      "OFFER_COMMERCIAL_CONFLICT",
     ]);
     /* Still a strict subset: naming a category here that nothing raises would be
        the same overclaim in the other direction. */

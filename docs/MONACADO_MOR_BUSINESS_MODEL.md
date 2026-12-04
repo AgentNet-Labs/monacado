@@ -156,8 +156,9 @@ Offer version, `F` Monacado's final retail price (`F = P` unless Monacado acts):
 
 ```
 W  = P − retained(P)              wholesale acquisition price (§B)
-C  = commission(Offer version)    fixed, or a percentage of a basis amount the
-                                  Offer version states (D18); ≤ W at commitment
+C  = commission(Offer version)    fixed, or a percentage of W_ref recorded on the
+                                  Offer version (D18, resolved 2026-12-04);
+                                  frozen per version; ≤ W at commitment
 
 sellerNetProceeds    = W − C
 promoterCompensation = C
@@ -170,9 +171,9 @@ The identity holds exactly:
 sellerNetProceeds + promoterCompensation + monacadoGrossSpread = F
 ```
 
-Worked example — Seller-defined price $100.00, commission 10% on a basis equal to
-the wholesale amount when the Offer version was authored ($91.50; the D18
-recommendation), current standard policy:
+Worked example — Seller-defined price $100.00, commission 10% on `W_ref`, the
+wholesale amount when the Offer version was authored ($91.50; D18 as ruled),
+current standard policy:
 
 | | `F` = $100.00 | `F` = $95.00 (Monacado discount) |
 | --- | --- | --- |

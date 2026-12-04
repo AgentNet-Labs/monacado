@@ -264,13 +264,16 @@ export const FreeOfferPrice = z.strictObject({
 });
 
 /**
- * A **PAID** Offer's wholesale price — what the creator is owed for the item,
- * before any promoter commission is deducted.
+ * **LEGACY since Phase 1.46C — readable history only.** A Seller-entered
+ * wholesale price: what the creator was owed, before commission.
  *
- * Deliberately **not** a generic "price": what a buyer eventually pays is the
- * Promoter's retail price, set on a future Listing and never here. Naming this
- * field `price` was the ambiguity this phase exists to correct — the same number
- * cannot be both what the creator receives and what the buyer pays.
+ * Under G1-D1 the Seller defines the price `P` and Monacado derives wholesale
+ * from it (Contract §15, §17.2, §18), so a Seller-entered wholesale amount is no
+ * longer an authoritative input. No path writes this arm any more
+ * (`PromotedResaleOfferTerms` refuses it). Versions that carry it stay readable
+ * exactly as recorded, are **never reinterpreted as `P`**, and cannot become
+ * newly promotable (D18-5): they carry no Seller price and no pricing
+ * provenance.
  */
 export const PaidOfferPrice = z.strictObject({
   type: z.literal("PAID"),
@@ -279,12 +282,66 @@ export const PaidOfferPrice = z.strictObject({
 });
 
 /**
- * A discriminated union, so a FREE Offer has **no field** for a wholesale amount
- * or a currency. Absence by construction: a free Offer cannot carry a stray
- * price because there is nowhere to put one.
+ * The **Seller-defined price `P`** (Phase 1.46C, G1-D1; Contract §15, §17.2).
+ *
+ * What the Seller says the item sells for. A promoted Listing inherits it from
+ * the governing Offer version; the Promoter never sets a price. Monacado's
+ * wholesale acquisition amount `W` is DERIVED from it — at Offer authoring as a
+ * reference (`OfferReferencePricing`, D18), and again at every transaction
+ * commitment under the terms then in force (§20.4, D12).
  */
-export const OfferPrice = z.discriminatedUnion("type", [FreeOfferPrice, PaidOfferPrice]);
+export const SellerDefinedOfferPrice = z.strictObject({
+  type: z.literal("SELLER_DEFINED"),
+  sellerPriceMinorUnits: MinorUnitAmount,
+  sellerPriceCurrency: CurrencyCode,
+});
+
+/**
+ * A discriminated union, so a FREE Offer has **no field** for an amount or a
+ * currency. Absence by construction: a free Offer cannot carry a stray price
+ * because there is nowhere to put one.
+ */
+export const OfferPrice = z.discriminatedUnion("type", [FreeOfferPrice, PaidOfferPrice, SellerDefinedOfferPrice]);
 export type OfferPrice = z.infer<typeof OfferPrice>;
+
+/** The currency an Offer price is stated in; `null` for a FREE Offer. */
+export function offerPriceCurrency(price: OfferPrice): string | null {
+  if (price.type === "PAID") return price.wholesalePriceCurrency;
+  if (price.type === "SELLER_DEFINED") return price.sellerPriceCurrency;
+  return null;
+}
+
+// — Reference wholesale (Phase 1.46C, D18) —
+
+/** The only rounding basis a reference-wholesale commission is computed under. */
+export const REFERENCE_PRICING_ROUNDING_BASES = ["HALF_UP_TO_MINOR_UNIT"] as const;
+export const ReferencePricingRoundingBasis = z.enum(REFERENCE_PRICING_ROUNDING_BASES);
+export type ReferencePricingRoundingBasis = z.infer<typeof ReferencePricingRoundingBasis>;
+
+/**
+ * How a Seller-defined Offer version's commission was derived (D18 resolved,
+ * 2026-12-04; Contract §18).
+ *
+ * `referenceWholesaleMinorUnits` is `W_ref`: the wholesale amount derived from
+ * `P` under the versioned Commercial Policy applicable when the Seller authored
+ * the version, named exactly by `(commercialPolicyId, commercialPolicyVersion)`.
+ * A percentage commission is computed on it, half-up, and the resulting amount
+ * `C` is FROZEN on the version.
+ *
+ * **Provenance, not authority over a sale.** It records how `C` was derived. It
+ * never governs the `W` of a cart or transaction commitment, which is resolved
+ * independently under the terms in force at commitment (§20.4, D12) — so a
+ * later policy version changes neither `C` nor this record.
+ *
+ * Present on, and only on, a `SELLER_DEFINED` version.
+ */
+export const OfferReferencePricing = z.strictObject({
+  referenceWholesaleMinorUnits: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
+  commercialPolicyId: z.string().min(1).max(191),
+  commercialPolicyVersion: z.string().min(1).max(64),
+  roundingBasis: ReferencePricingRoundingBasis,
+});
+export type OfferReferencePricing = z.infer<typeof OfferReferencePricing>;
 
 // — Promotion and commission —
 
@@ -295,7 +352,11 @@ export const MAX_COMMISSION_BASIS_POINTS = 10_000;
 /**
  * The two commission methods, and the only two.
  *
- * **The commission basis is always the wholesale price.** `PERCENT_OF_RETAIL`,
+ * **The commission basis is always a wholesale amount, never a retail price.**
+ * On a legacy `PAID` version that was the Seller-entered wholesale price; on a
+ * `SELLER_DEFINED` version (Phase 1.46C, D18) it is the reference wholesale
+ * `W_ref` recorded with the version, and the method keeps its name because the
+ * basis it names is still wholesale. `PERCENT_OF_RETAIL`,
  * `PERCENT_OF_LISTING_PRICE`, `PERCENT_OF_CHECKOUT_TOTAL`, and any selectable
  * basis are refused by construction: a commission computed from a number the
  * Promoter controls would let the Promoter change what the creator owes them, and
@@ -386,14 +447,17 @@ export const OfferCommercialTerms = z
     const commission = terms.promotion.commission;
     if (commission.method !== "FIXED_AMOUNT") return;
 
-    if (commission.fixedCommissionCurrency !== terms.price.wholesalePriceCurrency) {
+    if (commission.fixedCommissionCurrency !== offerPriceCurrency(terms.price)) {
       ctx.addIssue({
         code: "custom",
         path: ["promotion", "commission", "fixedCommissionCurrency"],
-        message: "a fixed commission must be in the same currency as the wholesale price",
+        message: "a fixed commission must be in the same currency as the Offer price",
       });
     }
-    if (commission.fixedCommissionMinorUnits > terms.price.wholesalePriceMinorUnits) {
+    /* Legacy: bounded by the Seller-entered wholesale. A Seller-defined
+       version's bound is its reference wholesale, which is not a term — it is
+       checked where `W_ref` is known (`calculateOfferEconomics`). */
+    if (terms.price.type === "PAID" && commission.fixedCommissionMinorUnits > terms.price.wholesalePriceMinorUnits) {
       ctx.addIssue({
         code: "custom",
         path: ["promotion", "commission", "fixedCommissionMinorUnits"],
@@ -412,14 +476,28 @@ export type OfferCommercialTerms = z.infer<typeof OfferCommercialTerms>;
  * owed is a business rule, and how a capsule is shaped is a projection rule.**
  * Tying them together would make a presentational change look like a repricing.
  */
-export const COMMISSION_CALCULATION_POLICY_VERSIONS = ["WHOLESALE_COMMISSION_V1"] as const;
+export const COMMISSION_CALCULATION_POLICY_VERSIONS = [
+  /** Legacy: a percentage of the Seller-entered wholesale price. */
+  "WHOLESALE_COMMISSION_V1",
+  /**
+   * Phase 1.46C (D18): a percentage of the reference wholesale `W_ref` derived
+   * from `P` at authoring, half-up to the minor unit; a fixed amount as stated.
+   * The amount is frozen on the version.
+   */
+  "REFERENCE_WHOLESALE_COMMISSION_V1",
+] as const;
 export const CommissionCalculationPolicyVersion = z.enum(COMMISSION_CALCULATION_POLICY_VERSIONS);
 export type CommissionCalculationPolicyVersion = z.infer<
   typeof CommissionCalculationPolicyVersion
 >;
 
+/** The policy every legacy (`FREE` / `PAID`) version was calculated under. */
 export const CURRENT_COMMISSION_CALCULATION_POLICY: CommissionCalculationPolicyVersion =
   "WHOLESALE_COMMISSION_V1";
+
+/** The policy a Seller-defined version's commission is calculated under (D18). */
+export const REFERENCE_WHOLESALE_COMMISSION_POLICY: CommissionCalculationPolicyVersion =
+  "REFERENCE_WHOLESALE_COMMISSION_V1";
 
 /** Half-up to the minor unit — stated as a named policy, not left to a library. */
 export const COMMISSION_ROUNDING_POLICY = "HALF_UP_TO_MINOR_UNIT" as const;
@@ -466,10 +544,21 @@ export class OfferEconomicsError extends Error {
  * separately disclosed fees" means exactly that, and folding a fee in here would
  * make the creator's disclosed number quietly wrong.
  */
-export function calculateOfferEconomics(terms: OfferCommercialTerms): OfferEconomics {
+export function calculateOfferEconomics(
+  terms: OfferCommercialTerms,
+  /**
+   * Phase 1.46C (D18) — required for, and only for, a `SELLER_DEFINED` price:
+   * the reference wholesale the commission is computed on. A legacy `PAID`
+   * version's basis is its own Seller-entered wholesale price.
+   */
+  referencePricing: OfferReferencePricing | null = null,
+): OfferEconomics {
   const parsed = OfferCommercialTerms.parse(terms);
 
   if (parsed.price.type === "FREE") {
+    if (referencePricing !== null) {
+      throw new OfferEconomicsError("a FREE Offer carries no reference pricing");
+    }
     return {
       calculatedCommissionMinorUnits: 0,
       calculatedCreatorGrossProceedsMinorUnits: 0,
@@ -477,14 +566,28 @@ export function calculateOfferEconomics(terms: OfferCommercialTerms): OfferEcono
     };
   }
 
-  const wholesale = parsed.price.wholesalePriceMinorUnits;
+  let basis: number;
+  let policy: CommissionCalculationPolicyVersion;
+  if (parsed.price.type === "PAID") {
+    if (referencePricing !== null) {
+      throw new OfferEconomicsError("a legacy wholesale-priced Offer carries no reference pricing");
+    }
+    basis = parsed.price.wholesalePriceMinorUnits;
+    policy = CURRENT_COMMISSION_CALCULATION_POLICY;
+  } else {
+    if (referencePricing === null) {
+      throw new OfferEconomicsError("a Seller-defined price requires its reference pricing");
+    }
+    basis = OfferReferencePricing.parse(referencePricing).referenceWholesaleMinorUnits;
+    policy = REFERENCE_WHOLESALE_COMMISSION_POLICY;
+  }
 
   let commission = 0;
   if (parsed.promotion.type === "PROMOTABLE") {
     const terms_ = parsed.promotion.commission;
     if (terms_.method === "PERCENT_OF_WHOLESALE") {
       const scaled =
-        (BigInt(wholesale) * BigInt(terms_.commissionBasisPoints) + 5_000n) / 10_000n;
+        (BigInt(basis) * BigInt(terms_.commissionBasisPoints) + 5_000n) / 10_000n;
       if (scaled > BigInt(MAX_MINOR_UNIT_AMOUNT)) {
         throw new OfferEconomicsError(
           "calculated commission exceeds the safe minor-unit range",
@@ -496,28 +599,57 @@ export function calculateOfferEconomics(terms: OfferCommercialTerms): OfferEcono
     }
   }
 
-  /* Guaranteed by the term refinements above; asserted because a violated
-     invariant must fail loudly rather than produce negative proceeds. */
-  if (commission > wholesale) {
-    throw new OfferEconomicsError("calculated commission exceeds the wholesale price");
+  /* Legacy: guaranteed by the term refinements, asserted because a violated
+     invariant must fail loudly. Seller-defined: the one place a fixed amount is
+     bounded by `W_ref` — a commission above the reference wholesale is refused
+     at authoring (Contract §18: `C` may not exceed `W`). */
+  if (commission > basis) {
+    throw new OfferEconomicsError(
+      parsed.price.type === "PAID"
+        ? "calculated commission exceeds the wholesale price"
+        : "the commission exceeds the reference wholesale amount",
+    );
   }
 
   return {
     calculatedCommissionMinorUnits: commission,
-    calculatedCreatorGrossProceedsMinorUnits: wholesale - commission,
-    commissionCalculationPolicyVersion: CURRENT_COMMISSION_CALCULATION_POLICY,
+    calculatedCreatorGrossProceedsMinorUnits: basis - commission,
+    commissionCalculationPolicyVersion: policy,
   };
 }
 
 /** True when a stored economics snapshot exactly matches the calculator. */
-export function economicsMatch(terms: OfferCommercialTerms, stored: OfferEconomics): boolean {
-  const computed = calculateOfferEconomics(terms);
+export function economicsMatch(
+  terms: OfferCommercialTerms,
+  stored: OfferEconomics,
+  referencePricing: OfferReferencePricing | null = null,
+): boolean {
+  let computed: OfferEconomics;
+  try {
+    computed = calculateOfferEconomics(terms, referencePricing);
+  } catch (error) {
+    if (error instanceof OfferEconomicsError) return false;
+    throw error;
+  }
   return (
     computed.calculatedCommissionMinorUnits === stored.calculatedCommissionMinorUnits &&
     computed.calculatedCreatorGrossProceedsMinorUnits ===
       stored.calculatedCreatorGrossProceedsMinorUnits &&
     computed.commissionCalculationPolicyVersion === stored.commissionCalculationPolicyVersion
   );
+}
+
+/**
+ * Phase 1.46C (D18-5) — whether a version carries the authoritative pricing
+ * evidence a newly promotable Offer requires: a Seller-defined price and its
+ * reference pricing. A legacy `PAID` version never does; it stays readable and
+ * is replaced by a compliant version, never reinterpreted.
+ */
+export function hasCompliantOfferPricing(version: {
+  terms: OfferCommercialTerms;
+  referencePricing: OfferReferencePricing | null;
+}): boolean {
+  return version.terms.price.type === "SELLER_DEFINED" && version.referencePricing !== null;
 }
 
 // — Promoted-resale terms (Phase 1.42) —
@@ -538,18 +670,20 @@ export const OFFER_SUPPORTED_CURRENCIES = ["USD"] as const;
  * structural contract every stored version and the capsule projection read: the
  * narrowing is a write rule, not a change to what a version can mean.
  *
- * Retail price is a Listing fact, and the 7.5% + $1 acquisition economics are
- * policy (0M.R); neither is a member here or anywhere on an Offer.
+ * Phase 1.46C (G1-D1): the Seller states the price `P` (`SELLER_DEFINED`). A
+ * Seller-entered wholesale price (`PAID`) is no longer an authoritative input
+ * and is refused here; Monacado derives wholesale from `P` under its Commercial
+ * Policy, which is never a member of the terms.
  */
 export const PromotedResaleOfferTerms = OfferCommercialTerms.superRefine((terms, ctx) => {
-  if (terms.price.type !== "PAID") {
-    ctx.addIssue({ code: "custom", path: ["price", "type"], message: "an Offer must be PAID" });
+  if (terms.price.type !== "SELLER_DEFINED") {
+    ctx.addIssue({ code: "custom", path: ["price", "type"], message: "an Offer must state the Seller-defined price" });
     return;
   }
-  if (!(OFFER_SUPPORTED_CURRENCIES as readonly string[]).includes(terms.price.wholesalePriceCurrency)) {
+  if (!(OFFER_SUPPORTED_CURRENCIES as readonly string[]).includes(terms.price.sellerPriceCurrency)) {
     ctx.addIssue({
       code: "custom",
-      path: ["price", "wholesalePriceCurrency"],
+      path: ["price", "sellerPriceCurrency"],
       message: "only USD is supported",
     });
   }
@@ -566,8 +700,10 @@ export type PromotedResaleOfferTerms = z.infer<typeof PromotedResaleOfferTerms>;
  *
  *   - `STANDING`            — the Offer's normal terms. Exactly one is current.
  *   - `SCHEDULED_PROMOTION` — a complete snapshot of temporary terms: the
- *     standing commission, unchanged, with a promotional wholesale price, in
- *     force only inside its window. Still an ordinary exact version, so a later
+ *     standing commission terms, unchanged, with a promotional Seller price (a
+ *     promotional wholesale price on legacy history), in force only inside its
+ *     window. Its commission AMOUNT is its own: computed on its own reference
+ *     wholesale and frozen on it (D18). Still an ordinary exact version, so a later
  *     acceptance or Listing may bind it exactly as it binds a standing one.
  */
 export const OFFER_TERMS_KINDS = ["STANDING", "SCHEDULED_PROMOTION"] as const;
@@ -746,6 +882,8 @@ export const OfferSourceRecordBase = z.strictObject({
   // Business state — the current STANDING terms. Lifecycle is not a member:
   // it is Seller authority, recorded as acts and derived (Phase 1.42).
   terms: OfferCommercialTerms,
+  /** Phase 1.46C (D18): the current STANDING version's reference pricing, or `null` (legacy). */
+  referencePricing: OfferReferencePricing.nullable(),
 
   // Record control — explicit instants, never read from a clock here
   /**
@@ -759,12 +897,27 @@ export const OfferSourceRecordBase = z.strictObject({
   updatedAt: z.iso.datetime(),
 });
 
-/** Stored economics must match the deterministic calculator exactly. */
+/**
+ * Stored economics must match the deterministic calculator exactly — and, since
+ * Phase 1.46C, reference pricing is present on, and only on, a Seller-defined
+ * price (D18). A Seller-defined version without it would be a commission with
+ * no recorded basis; a legacy version with it would be a basis invented after
+ * the fact.
+ */
 function economicsRefine(
-  value: { terms: OfferCommercialTerms; economics: OfferEconomics },
+  value: { terms: OfferCommercialTerms; economics: OfferEconomics; referencePricing: OfferReferencePricing | null },
   ctx: z.RefinementCtx,
 ): void {
-  if (!economicsMatch(value.terms, value.economics)) {
+  const sellerDefined = value.terms.price.type === "SELLER_DEFINED";
+  if (sellerDefined !== (value.referencePricing !== null)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["referencePricing"],
+      message: "reference pricing is required on, and only on, a Seller-defined price",
+    });
+    return;
+  }
+  if (!economicsMatch(value.terms, value.economics, value.referencePricing)) {
     ctx.addIssue({
       code: "custom",
       path: ["economics"],
@@ -811,6 +964,12 @@ export const OfferSourceVersionBase = z.strictObject({
   /** STANDING, or SCHEDULED_PROMOTION (Phase 1.42). Never a lifecycle. */
   termsKind: OfferTermsKind,
   terms: OfferCommercialTerms,
+  /**
+   * Phase 1.46C (D18): how this version's commission was derived — `W_ref`, the
+   * Commercial Policy version it was derived under, and the rounding basis.
+   * Required on a `SELLER_DEFINED` version, `null` on legacy history.
+   */
+  referencePricing: OfferReferencePricing.nullable(),
   /** SCHEDULED_PROMOTION only: its window. `null` on a STANDING version. */
   promotionWindow: OfferPromotionWindow.nullable(),
   /** SCHEDULED_PROMOTION only: the STANDING version it was built from. */
@@ -874,6 +1033,8 @@ export const CreatorEconomicsDisclosure = z.strictObject({
   /** The exact version whose economics are being shown. */
   sourceRecordVersion: OfferSourceRecordVersion,
   terms: OfferCommercialTerms,
+  /** Phase 1.46C (D18): the reference wholesale the commission was computed on. */
+  referencePricing: OfferReferencePricing.nullable(),
   economics: OfferEconomics,
 });
 export type CreatorEconomicsDisclosure = z.infer<typeof CreatorEconomicsDisclosure>;
@@ -883,12 +1044,15 @@ export function buildCreatorEconomicsDisclosure(input: {
   offerSourceRecordId: string;
   sourceRecordVersion: string;
   terms: OfferCommercialTerms;
+  referencePricing?: OfferReferencePricing | null;
 }): CreatorEconomicsDisclosure {
+  const referencePricing = input.referencePricing ?? null;
   return CreatorEconomicsDisclosure.parse({
     offerSourceRecordId: input.offerSourceRecordId,
     sourceRecordVersion: input.sourceRecordVersion,
     terms: input.terms,
-    economics: calculateOfferEconomics(input.terms),
+    referencePricing,
+    economics: calculateOfferEconomics(input.terms, referencePricing),
   });
 }
 
@@ -938,6 +1102,13 @@ export function checkCreatorEconomicsConfirmation(input: {
   offerSourceRecordId: string;
   sourceRecordVersion: string;
   terms: OfferCommercialTerms;
+  /**
+   * Phase 1.46C (D18): the reference pricing the version is being minted (or
+   * was minted) under. A policy change between disclosure and confirmation
+   * moves `W_ref`, so the confirmed amounts stop matching — the Seller looks
+   * again rather than confirming a commission computed on a basis they never saw.
+   */
+  referencePricing?: OfferReferencePricing | null;
   confirmation: CreatorEconomicsConfirmation | null;
 }): ConfirmationMismatchReason | undefined {
   const { confirmation } = input;
@@ -948,7 +1119,7 @@ export function checkCreatorEconomicsConfirmation(input: {
   if (confirmation.confirmedOfferSourceRecordVersion !== input.sourceRecordVersion) {
     return "CONFIRMATION_VERSION_MISMATCH";
   }
-  const authoritative = calculateOfferEconomics(input.terms);
+  const authoritative = calculateOfferEconomics(input.terms, input.referencePricing ?? null);
   if (
     confirmation.commissionCalculationPolicyVersion !==
     authoritative.commissionCalculationPolicyVersion
@@ -988,6 +1159,14 @@ export const OFFER_BUSINESS_CHANGE_CATEGORIES = [
   "WHOLESALE_PRICE_CHANGED",
   "COMMISSION_TERMS_CHANGED",
   "OTHER_MATERIAL_OFFER_CHANGE",
+  /**
+   * Phase 1.46C (G1-D1): the Seller-defined price `P` changed — including the
+   * move from a legacy Seller-entered wholesale price to a Seller-defined one.
+   * Appended, so every existing member keeps its position. A commission AMOUNT
+   * that moved only because `P` (and so `W_ref`) moved is absorbed here, as the
+   * legacy wholesale category absorbs it.
+   */
+  "SELLER_PRICE_CHANGED",
 ] as const;
 export const OfferBusinessChangeCategory = z.enum(OFFER_BUSINESS_CHANGE_CATEGORIES);
 export type OfferBusinessChangeCategory = z.infer<typeof OfferBusinessChangeCategory>;
@@ -1010,6 +1189,12 @@ function wholesaleOf(terms: OfferCommercialTerms): unknown {
     : null;
 }
 
+function sellerPriceOf(terms: OfferCommercialTerms): unknown {
+  return terms.price.type === "SELLER_DEFINED"
+    ? { amount: terms.price.sellerPriceMinorUnits, currency: terms.price.sellerPriceCurrency }
+    : null;
+}
+
 /**
  * The deterministic order categories are reported in.
  *
@@ -1018,6 +1203,7 @@ function wholesaleOf(terms: OfferCommercialTerms): unknown {
  */
 export const OFFER_BUSINESS_CHANGE_ORDER: readonly OfferBusinessChangeCategory[] = Object.freeze([
   "COMMERCIAL_AVAILABILITY_CHANGED",
+  "SELLER_PRICE_CHANGED",
   "WHOLESALE_PRICE_CHANGED",
   "COMMISSION_TERMS_CHANGED",
   "OTHER_MATERIAL_OFFER_CHANGE",
@@ -1049,6 +1235,9 @@ export function classifyOfferBusinessChanges(
   const categories: OfferBusinessChangeCategory[] = [];
   const differs = (a: unknown, b: unknown) => canonicalJsonString(a) !== canonicalJsonString(b);
 
+  if (differs(sellerPriceOf(prior.terms), sellerPriceOf(next.terms))) {
+    categories.push("SELLER_PRICE_CHANGED");
+  }
   if (differs(wholesaleOf(prior.terms), wholesaleOf(next.terms))) {
     categories.push("WHOLESALE_PRICE_CHANGED");
   }
@@ -1393,6 +1582,8 @@ export const OfferLifecycleActionRequest = OfferAuthorityRequest.extend({
       offerSourceRecordId: OfferSourceRecordId,
       sourceRecordVersion: OfferSourceRecordVersion,
       terms: OfferCommercialTerms,
+      /** Phase 1.46C (D18): the version's reference pricing; absent or `null` on legacy terms. */
+      referencePricing: OfferReferencePricing.nullable().optional(),
       confirmation: CreatorEconomicsConfirmation.nullable(),
     })
     .optional(),
@@ -1485,6 +1676,7 @@ function creatorConfirmationProblem(
     offerSourceRecordId: context.offerSourceRecordId,
     sourceRecordVersion: context.sourceRecordVersion,
     terms: context.terms,
+    referencePricing: context.referencePricing ?? null,
     confirmation: context.confirmation,
   });
   return mismatch === undefined ? undefined : CONFIRMATION_REASON_BY_MISMATCH[mismatch];
@@ -1632,6 +1824,13 @@ export const OFFER_ACTIVATION_BLOCKERS = [
   "SELLER_ROLE_NOT_ACTIVE",
   "COMMERCE_APPROVAL_MISSING",
   "OFFER_PUBLISH_RESTRICTED",
+  /**
+   * Phase 1.46C (D18-5): the STANDING version is legacy history with no
+   * Seller-defined price and no pricing provenance. It stays readable, but the
+   * Offer cannot become newly promotable until the Seller replaces it with a
+   * compliant version.
+   */
+  "OFFER_PRICING_PROVENANCE_MISSING",
 ] as const;
 export const OfferActivationBlocker = z.enum(OFFER_ACTIVATION_BLOCKERS);
 export type OfferActivationBlocker = z.infer<typeof OfferActivationBlocker>;
@@ -1640,6 +1839,8 @@ export type OfferActivationBlocker = z.infer<typeof OfferActivationBlocker>;
 export interface OfferActivationReadinessFacts {
   /** The Product's DERIVED lifecycle is ACTIVE. */
   productActive: boolean;
+  /** Phase 1.46C: the STANDING version carries a Seller-defined price and its reference pricing. */
+  standingPricingCompliant: boolean;
   account: { emailVerifiedAt: string | null; firstName: string | null; lastName: string | null };
   participant: {
     status: string;
@@ -1677,5 +1878,6 @@ export function evaluateOfferActivationReadiness(
     if (participant.commerceApproval !== "APPROVED") blockers.push("COMMERCE_APPROVAL_MISSING");
     if (participant.offerPublishRestricted) blockers.push("OFFER_PUBLISH_RESTRICTED");
   }
+  if (!facts.standingPricingCompliant) blockers.push("OFFER_PRICING_PROVENANCE_MISSING");
   return { ready: blockers.length === 0, blockers };
 }

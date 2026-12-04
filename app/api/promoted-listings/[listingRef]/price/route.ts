@@ -1,5 +1,7 @@
 /**
- * POST /api/promoted-listings/{listingRef}/price — set or change the retail price of your own DRAFT or ACTIVE promoted Listing (Phase 1.45).
+ * POST /api/promoted-listings/{listingRef}/price — RETIRED in Phase 1.46C: a
+ * Promoter has no pricing authority (G1-D1). Always refuses with
+ * `PROMOTER_PRICING_NOT_PERMITTED` after origin and session checks.
  *
  * `POST` only; Next answers 405 for every method not exported. Everything else
  * is argued in `promoted-listing-route-handler.ts`.

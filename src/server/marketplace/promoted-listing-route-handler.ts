@@ -2,11 +2,15 @@
  * Promoted Listing routes (Phase 1.45, Contract §13–§16.3):
  *
  *   POST /api/products/{productRef}/promoted-listings
- *        `{ storefrontHandle, retail?: { amount, currency } | null }` — an
- *        APPROVED Promoter places the Product in a Storefront it controls, as
- *        a DRAFT, priced or not.
+ *        `{ storefrontHandle }` — an APPROVED Promoter places the Product in a
+ *        Storefront it controls, as a DRAFT. It has no price of its own: it
+ *        sells at the Seller-defined price of the governing Offer version
+ *        (Phase 1.46C, G1-D1).
  *   POST /api/promoted-listings/{listingRef}/price
- *        `{ amount, currency }` — set or change the price (DRAFT or ACTIVE).
+ *        RETIRED in Phase 1.46C — always answers 409 `PROMOTED_LISTING_REFUSED`
+ *        with reason `PROMOTER_PRICING_NOT_PERMITTED` (after origin and
+ *        session). Kept as an explicit refusal so a client still sending a
+ *        price learns why, rather than meeting a 404.
  *   POST /api/promoted-listings/{listingRef}/activate
  *        `{ expectedVersion }` — the full activation gate, at the version shown.
  *   POST /api/promoted-listings/{listingRef}/withdraw
@@ -18,9 +22,11 @@
  *
  * ## What a body can say
  *
- * References and a price, nothing else. An Offer, a version of anybody's terms,
- * an authorization, an acceptance, a commission, a wholesale amount, a policy,
- * a participant, and a lifecycle have nowhere to go: every body is strict.
+ * References, nothing else. An Offer, a version of anybody's terms, an
+ * authorization, an acceptance, a commission, a wholesale amount, a policy, a
+ * participant, and a lifecycle have nowhere to go: every body is strict. A body
+ * that states a price, spread, margin, or commission is refused with
+ * `PROMOTER_PRICING_NOT_PERMITTED` — explicitly, never stripped (Phase 1.46C).
  * Which Seller terms govern is derived server-side at the instant of the act.
  *
  * ## Refusals
@@ -30,16 +36,15 @@
  * | 401    | `UNAUTHENTICATED`                        | no session                                             |
  * | 403    | `CROSS_ORIGIN_REQUEST_REFUSED`           | a foreign origin                                       |
  * | 400    | `INVALID_PROMOTED_LISTING_REQUEST`       | malformed body or an extra field                       |
- * | 400    | `INVALID_RETAIL_AMOUNT`                  | the amount or currency is not acceptable               |
  * | 404    | `PRODUCT_NOT_AVAILABLE`                  | no such Product                                        |
  * | 404    | `STOREFRONT_NOT_AVAILABLE`               | no such Storefront                                     |
  * | 404    | `LISTING_NOT_AVAILABLE`                  | no such Listing, or not yours — one answer             |
  * | 403    | `PROMOTED_LISTING_NOT_ELIGIBLE`          | no participant / PROMOTER role / Storefront authority, or standing |
- * | 409    | `PROMOTED_LISTING_REFUSED`               | `reason` names it (authorization, self-promotion, …)   |
+ * | 409    | `PROMOTED_LISTING_REFUSED`               | `reason` names it (authorization, self-promotion,      |
+ * |        |                                          | `PROMOTER_PRICING_NOT_PERMITTED`, …)                   |
  * | 409    | `PROMOTED_LISTING_ECONOMICS_REFUSED`     | `reason` names the economics blocker                   |
  * | 409    | `PROMOTED_LISTING_NOT_READY`             | activation; `blockers` lists every one, in gate order  |
  * | 409    | `LISTING_ALREADY_PLACED`                 | a current Listing already places it there              |
- * | 409    | `LISTING_PRICE_UNCHANGED`                | the same price again                                   |
  * | 409    | `LISTING_VERSION_STALE`                  | the Listing changed since it was shown                 |
  * | 409    | `LISTING_NOT_WITHDRAWABLE`               | withdraw of a terminal Listing                         |
  * | 500    | `PROMOTED_LISTING_UNAVAILABLE`           | anything unexpected                                    |
@@ -50,20 +55,19 @@
  *
  * ## What the answer carries
  *
- * `{ listingRef, lifecycle, version, retail }` — references and the Promoter's
- * own price only.
+ * `{ listingRef, lifecycle, version }` — references only. Phase 1.46C removed
+ * `retail`: the Listing has no price of its own to report.
  */
 
 import "../server-only";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { ListingRef, ProductRef } from "../../contracts/marketplace/listing-record";
-import { parseRetailAmount } from "../../contracts/marketplace/retail-amount";
+import { carriesPromoterPriceInput } from "../../contracts/marketplace/promoted-listing";
 import { resolveActingAccount, type ActingAccount } from "../account/acting-participant-boundary";
 import {
   activateOwnPromotedListingAs,
   createOwnPromotedListingDraftAs,
-  setOwnPromotedListingPriceAs,
   withdrawOwnPromotedListingAs,
 } from "./marketplace-application-service";
 import {
@@ -143,14 +147,8 @@ export interface PromotedListingRouteDeps {
   appOrigin?: string | undefined;
 }
 
-/** Strings on purpose, as on the Phase 1.36 price route: a JSON number is already a float. */
-const AmountBody = z.strictObject({
-  amount: z.string().min(1).max(64),
-  currency: z.string().min(1).max(8),
-});
 const CreateBody = z.strictObject({
   storefrontHandle: z.string().min(1).max(64),
-  retail: AmountBody.nullable().optional(),
 });
 const ActivateBody = z.strictObject({ expectedVersion: z.string().min(1).max(16) });
 const EmptyBody = z.strictObject({});
@@ -212,19 +210,30 @@ function mapError(error: unknown): PromotedListingRouteResult {
 
 function answer(status: number, snapshot: ListingSnapshot): PromotedListingRouteResult {
   const { currentVersion, listingRef } = snapshot;
-  const placement = currentVersion.placement;
-  const retail = "retail" in placement ? placement.retail : null;
   return {
     status,
     body: {
       listingRef,
       lifecycle: currentVersion.lifecycle,
       version: currentVersion.sourceRecordVersion,
-      retail: retail === null ? null : { amountMinorUnits: retail.retailPriceMinorUnits, currency: retail.retailPriceCurrency },
     },
     headers: PROMOTED_LISTING_ROUTE_HEADERS,
   };
 }
+
+/** Phase 1.46C — does a JSON body state any Promoter price input? */
+function bodyCarriesPromoterPrice(contentType: string | null, rawBody: string): boolean {
+  const type = (contentType ?? "").split(";")[0]!.trim().toLowerCase();
+  if (type !== "application/json") return false;
+  try {
+    return carriesPromoterPriceInput(JSON.parse(rawBody));
+  } catch {
+    return false;
+  }
+}
+
+const promoterPricingRefusal = (): PromotedListingRouteResult =>
+  refuse(409, PROMOTED_LISTING_ROUTE_ERROR_CODES.refused, { reason: "PROMOTER_PRICING_NOT_PERMITTED" });
 
 /** The shared preamble: origin, then session. */
 async function authenticate(
@@ -256,18 +265,13 @@ export async function handleCreatePromotedListingRequest(
   if ("refusal" in auth) return auth.refusal;
   const productRef = ProductRef.safeParse(request.productRef);
   if (!productRef.success) return refuse(404, codes.productNotAvailable);
+  if (bodyCarriesPromoterPrice(request.contentType, request.rawBody)) return promoterPricingRefusal();
   const body = parseBody(CreateBody, request.contentType, request.rawBody);
   if (body === null) return refuse(400, codes.invalidRequest);
-  let retail = null;
-  if (body.retail != null) {
-    const amount = parseRetailAmount({ amount: body.retail.amount, currency: body.retail.currency });
-    if (!amount.ok) return refuse(400, codes.invalidAmount);
-    retail = amount.retail;
-  }
   try {
     const snapshot = await createOwnPromotedListingDraftAs(
       auth.actor,
-      { productRef: productRef.data, storefrontHandle: body.storefrontHandle, retail, now: auth.now },
+      { productRef: productRef.data, storefrontHandle: body.storefrontHandle, now: auth.now },
       dbDeps(deps),
     );
     return answer(201, snapshot);
@@ -286,30 +290,21 @@ function listingRefOf(request: PromotedListingRouteRequest): string | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** `POST /api/promoted-listings/{listingRef}/price` */
+/**
+ * `POST /api/promoted-listings/{listingRef}/price` — RETIRED (Phase 1.46C).
+ *
+ * A Promoter has no pricing authority (Contract §15, §18; G1-D1). Origin and
+ * session are still checked, so the refusal discloses nothing to an
+ * unauthenticated or cross-origin caller; then every request — any body, any
+ * Listing — is refused. Nothing is read or written.
+ */
 export async function handleSetPromotedListingPriceRequest(
   request: PromotedListingRouteRequest,
   deps: PromotedListingRouteDeps = {},
 ): Promise<PromotedListingRouteResult> {
-  const codes = PROMOTED_LISTING_ROUTE_ERROR_CODES;
   const auth = await authenticate(request, deps);
   if ("refusal" in auth) return auth.refusal;
-  const listingRef = listingRefOf(request);
-  if (listingRef === null) return refuse(404, codes.listingNotAvailable);
-  const body = parseBody(AmountBody, request.contentType, request.rawBody);
-  if (body === null) return refuse(400, codes.invalidRequest);
-  const amount = parseRetailAmount({ amount: body.amount, currency: body.currency });
-  if (!amount.ok) return refuse(400, codes.invalidAmount);
-  try {
-    const snapshot = await setOwnPromotedListingPriceAs(
-      auth.actor,
-      { listingRef, retail: amount.retail, now: auth.now },
-      dbDeps(deps),
-    );
-    return answer(200, snapshot);
-  } catch (error) {
-    return mapError(error);
-  }
+  return promoterPricingRefusal();
 }
 
 /** `POST /api/promoted-listings/{listingRef}/activate` */

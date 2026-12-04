@@ -124,19 +124,19 @@ describe("request bodies", () => {
     expect(confirmationFrom(DISCLOSURE)).toEqual(DISCLOSURE);
   });
 
-  it("sends terms as typed, with no amount computed in the browser", () => {
-    expect(termsBody({ wholesalePrice: " 19.99 ", commissionMethod: "PERCENT_OF_WHOLESALE", commissionValue: "12.5" })).toEqual({
-      wholesalePrice: "19.99",
+  it("sends the Seller's PRICE as typed — never a wholesale amount — with no amount computed in the browser (1.46C)", () => {
+    expect(termsBody({ price: " 19.99 ", commissionMethod: "PERCENT_OF_WHOLESALE", commissionValue: "12.5" })).toEqual({
+      price: "19.99",
       currency: "USD",
       commission: { method: "PERCENT_OF_WHOLESALE", percent: "12.5" },
     });
-    expect(termsBody({ wholesalePrice: "19.99", commissionMethod: "FIXED_AMOUNT", commissionValue: "2" })).toEqual({
-      wholesalePrice: "19.99",
+    expect(termsBody({ price: "19.99", commissionMethod: "FIXED_AMOUNT", commissionValue: "2" })).toEqual({
+      price: "19.99",
       currency: "USD",
       commission: { method: "FIXED_AMOUNT", amount: "2" },
     });
-    expect(termsBody({ wholesalePrice: "", commissionMethod: "FIXED_AMOUNT", commissionValue: "2" })).toBeNull();
-    expect(termsBody({ wholesalePrice: "5", commissionMethod: "FIXED_AMOUNT", commissionValue: " " })).toBeNull();
+    expect(termsBody({ price: "", commissionMethod: "FIXED_AMOUNT", commissionValue: "2" })).toBeNull();
+    expect(termsBody({ price: "5", commissionMethod: "FIXED_AMOUNT", commissionValue: " " })).toBeNull();
   });
 
   it("reads a datetime-local value as a UTC instant, and refuses blank or garbage", () => {
@@ -181,18 +181,38 @@ describe("copy", () => {
 
   it("formats the commission method and the economics a Seller confirms", () => {
     expect(formatOfferCommission({ method: "PERCENT_OF_WHOLESALE", commissionBasisPoints: 1250 }, "USD")).toBe(
-      "12.5% of wholesale",
+      "12.5% of reference wholesale",
     );
     expect(formatOfferCommission({ method: "FIXED_AMOUNT", fixedCommissionMinorUnits: 200 }, "USD")).toBe("$2.00 per sale");
+    /* Phase 1.46C — P = $60.00 under 7.5% + $1.00: W_ref = 6000 − (450 + 100) = 5450;
+       20% of W_ref = 1090, frozen. */
     const line = formatOfferEconomics({
-      wholesalePriceMinorUnits: 6000,
+      pricingModel: "SELLER_DEFINED",
+      priceMinorUnits: 6000,
+      referenceWholesaleMinorUnits: 5450,
+      referencePolicyVersion: "1",
+      legacyWholesaleMinorUnits: null,
+      currency: "USD",
+      calculatedCommissionMinorUnits: 1090,
+      calculatedSellerGrossProceedsMinorUnits: 4360,
+      commissionCalculationPolicyVersion: "REFERENCE_WHOLESALE_COMMISSION_V1",
+    });
+    expect(line).toBe(
+      "Price $60.00 · reference wholesale $54.50 (commercial policy 1) · promoter commission $10.90, fixed for this version · you receive $43.60 per promoted sale at the reference wholesale",
+    );
+    /* A legacy version is labelled as legacy; its wholesale is never shown as a price. */
+    const legacy = formatOfferEconomics({
+      pricingModel: "LEGACY_WHOLESALE",
+      priceMinorUnits: null,
+      referenceWholesaleMinorUnits: null,
+      referencePolicyVersion: null,
+      legacyWholesaleMinorUnits: 6000,
       currency: "USD",
       calculatedCommissionMinorUnits: 1200,
       calculatedSellerGrossProceedsMinorUnits: 4800,
       commissionCalculationPolicyVersion: "WHOLESALE_COMMISSION_V1",
     });
-    expect(line).toBe(
-      "Wholesale $60.00 · promoter commission $12.00 · you receive $48.00 per sale before fees · policy WHOLESALE_COMMISSION_V1",
-    );
+    expect(legacy).toBe("Legacy terms: wholesale $60.00 · promoter commission $12.00 · revise with your price to go live");
+    expect(legacy).not.toContain("Price");
   });
 });

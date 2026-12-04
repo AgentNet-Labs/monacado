@@ -125,6 +125,19 @@ export const NOTIFICATION_CATEGORIES = [
    * unreadable.
    */
   "PARTICIPANT_STANDING_CHANGED",
+  /**
+   * Phase 1.46C (Contract §20.4, §18, D18) — the commercial terms in force no
+   * longer support a Seller's Offer: at a transaction commitment (or a promoted
+   * Listing's activation) the commission FROZEN on the governing Offer version
+   * exceeded the wholesale derived under the policy then in force. The
+   * promotion is unavailable until the Seller revises; the commission is never
+   * adjusted. Seller-addressed, Offer-version subject.
+   *
+   * A new member rather than `OFFER_CHANGE`, which is the PROMOTER-addressed
+   * notice that a Seller changed their Offer; this is the reverse direction —
+   * Monacado telling the Seller their own terms cannot currently be sold.
+   */
+  "OFFER_COMMERCIAL_CONFLICT",
 ] as const;
 export const NotificationCategory = z.enum(NOTIFICATION_CATEGORIES);
 export type NotificationCategory = z.infer<typeof NotificationCategory>;
@@ -144,6 +157,7 @@ export const IMPLEMENTED_NOTIFICATION_CATEGORIES = [
   "REFUND_OR_CHARGEBACK",
   "OPERATIONAL_ACTION_REQUIRED",
   "PARTICIPANT_STANDING_CHANGED",
+  "OFFER_COMMERCIAL_CONFLICT",
 ] as const satisfies readonly NotificationCategory[];
 
 // — Subject —
@@ -278,10 +292,20 @@ export const PARTICIPANT_DECISION_CONTEXT_CODES = [
 export const ParticipantDecisionContextCode = z.enum(PARTICIPANT_DECISION_CONTEXT_CODES);
 export type ParticipantDecisionContextCode = z.infer<typeof ParticipantDecisionContextCode>;
 
+/**
+ * Why a Seller's Offer cannot currently be sold (Phase 1.46C, §20.4). One member
+ * today; a code, never the amounts — the notice states the conflict, and the
+ * Seller's own view shows their terms.
+ */
+export const OFFER_COMMERCIAL_CONFLICT_CONTEXT_CODES = ["COMMISSION_EXCEEDS_WHOLESALE"] as const;
+export const OfferCommercialConflictContextCode = z.enum(OFFER_COMMERCIAL_CONFLICT_CONTEXT_CODES);
+export type OfferCommercialConflictContextCode = z.infer<typeof OfferCommercialConflictContextCode>;
+
 export const NotificationContextCode = z.union([
   OfferBusinessChangeCategory,
   DisputeNotificationContextCode,
   ParticipantDecisionContextCode,
+  OfferCommercialConflictContextCode,
 ]);
 export type NotificationContextCode = z.infer<typeof NotificationContextCode>;
 

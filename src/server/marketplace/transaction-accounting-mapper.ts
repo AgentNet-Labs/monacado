@@ -126,6 +126,9 @@ function rowToEconomics(row: SnapshotRow): TransactionEconomics {
       requiredOnPromoted(row.promoterNetProceedsMinorUnits, "promoterNetProceedsMinorUnits"),
       "promoterNetProceedsMinorUnits",
     ),
+    // Phase 1.46C: present only on Seller-priced snapshots; a legacy row reads
+    // back exactly as recorded, with no marker invented for it.
+    ...(row.promotedPricingModel === null ? {} : { pricingModel: row.promotedPricingModel }),
   } as TransactionEconomics;
 }
 
@@ -200,6 +203,7 @@ export function economicsToColumns(economics: TransactionEconomics): {
   sellerFundedCommissionMinorUnits: bigint | null;
   promoterRetailSpreadMinorUnits: bigint | null;
   promoterNetProceedsMinorUnits: bigint | null;
+  promotedPricingModel: string | null;
 } {
   const shared = {
     transactionType: economics.transactionType,
@@ -220,6 +224,7 @@ export function economicsToColumns(economics: TransactionEconomics): {
       sellerFundedCommissionMinorUnits: null,
       promoterRetailSpreadMinorUnits: null,
       promoterNetProceedsMinorUnits: null,
+      promotedPricingModel: null,
     };
   }
 
@@ -232,5 +237,6 @@ export function economicsToColumns(economics: TransactionEconomics): {
     sellerFundedCommissionMinorUnits: BigInt(economics.sellerFundedCommissionMinorUnits),
     promoterRetailSpreadMinorUnits: BigInt(economics.promoterRetailSpreadMinorUnits),
     promoterNetProceedsMinorUnits: BigInt(economics.promoterNetProceedsMinorUnits),
+    promotedPricingModel: economics.pricingModel ?? null,
   };
 }

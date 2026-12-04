@@ -15,7 +15,7 @@ import { formatRetailPrice } from "../account/account-home-copy";
 
 export const CATALOG_TITLE = "Promotable products";
 export const CATALOG_INTRO =
-  "Products whose sellers are offering wholesale terms to promoters right now. Asking to promote one sends the seller a request; approval is permission only — nothing is for sale yet.";
+  "Products whose sellers are offering promotion terms to promoters right now. Asking to promote one sends the seller a request; approval is permission only — nothing is for sale yet.";
 export const CATALOG_NOT_PROMOTER =
   "The promotable catalog is for promoters. Start Promoter setup on your account page to browse it.";
 export const CATALOG_ACCOUNT_LINK = "Back to your account";
@@ -29,8 +29,8 @@ export const CATALOG_CLEAR = "Clear";
 export const CATALOG_FIELD_LABELS = {
   q: "Search",
   deliveryMode: "Delivery",
-  wholesaleMin: "Wholesale from ($)",
-  wholesaleMax: "Wholesale to ($)",
+  priceMin: "Price from ($)",
+  priceMax: "Price to ($)",
   commissionMin: "Commission from ($)",
   commissionMax: "Commission to ($)",
   seller: "Seller mName",
@@ -44,8 +44,8 @@ export const CATALOG_SORT_LABELS: Readonly<Record<PromotableCatalogSort, string>
   NEWEST: "Newest",
   NAME: "Name: A–Z",
   SELLER: "Seller: A–Z",
-  WHOLESALE_LOW: "Wholesale: lowest",
-  WHOLESALE_HIGH: "Wholesale: highest",
+  PRICE_LOW: "Price: lowest",
+  PRICE_HIGH: "Price: highest",
   COMMISSION_HIGH: "Commission: highest",
   COMMISSION_LOW: "Commission: lowest",
 };
@@ -77,13 +77,16 @@ export function formatCatalogCommissionDetail(
     : formatRetailPrice(commission.fixedCommissionMinorUnits, currency);
 }
 
-/** "Wholesale $40.00 · Commission 10%". */
+/**
+ * "Price $40.00 · Commission 10%" (Phase 1.46C): the Seller-defined price the
+ * product sells at, never a wholesale figure.
+ */
 export function formatCatalogTermsLine(terms: {
-  wholesalePriceMinorUnits: number;
+  sellerPriceMinorUnits: number;
   currency: string;
   commission: Commission;
 }): string {
-  return `Wholesale ${formatRetailPrice(terms.wholesalePriceMinorUnits, terms.currency)} · ${formatCatalogCommission(terms.commission, terms.currency)}`;
+  return `Price ${formatRetailPrice(terms.sellerPriceMinorUnits, terms.currency)} · ${formatCatalogCommission(terms.commission, terms.currency)}`;
 }
 
 export const CATALOG_PROMOTION_BADGE = "Promotion";
@@ -115,7 +118,8 @@ export const DETAIL_BACK = "Back to promotable products";
 export const DETAIL_SELLER = "Seller";
 export const DETAIL_MORE_FROM_SELLER = "More from this seller";
 export const DETAIL_DELIVERY = "Delivery";
-export const DETAIL_WHOLESALE = "Wholesale";
+/** Phase 1.46C — the Seller-defined price; the Listing sells at exactly this. */
+export const DETAIL_PRICE = "Price (set by the seller)";
 export const DETAIL_COMMISSION = "Commission per sale";
 export const DETAIL_STANDARD_TERMS = "Standard terms";
 /** Phase 1.44 — a running promotion is marked as the terms in force; a scheduled one by its window. */

@@ -58,6 +58,9 @@ import {
   TransactionSnapshotNotFoundError,
 } from "../src/server/marketplace/transaction-accounting-errors";
 import { TRANSACTION_SNAPSHOT_ID_PATTERN } from "../src/server/marketplace/transaction-accounting-ids";
+import { economicsToColumns } from "../src/server/marketplace/transaction-accounting-mapper";
+import { calculatePromotedListingEconomics, isLegacyPromotedPlacement } from "../src/contracts/marketplace/listing-source";
+import type { ListingSnapshot } from "../src/server/marketplace/listing-service";
 import type { TransactionSnapshotIdProvider } from "../src/server/marketplace/transaction-accounting-ids";
 import { buyerChargedTotalMinorUnits } from "../src/contracts/marketplace/transaction-accounting";
 
@@ -371,6 +374,77 @@ const NO_PASS_THROUGH = {
   otherPassThroughAmountMinorUnits: 0,
 };
 
+/**
+ * Phase 1.46C — a legacy promoted sale as Phases 0M.T1–1.46B RECORDED it: the
+ * Promoter-entered retail, the accepted legacy wholesale, and the 0M.4A
+ * promoter-spread calculator. No service records one any longer (D18-5,
+ * G1-D1), so history is written here the way it was written then, and the
+ * service must still reconstruct it exactly and never reinterpret it.
+ * The bound policy is 7.5% + $1.00 (`seedPolicy`'s default).
+ */
+async function recordLegacyPromotedSnapshot(
+  listing: ListingSnapshot,
+  policy: { policyId: string; policyVersion: string },
+  amounts: { taxAmountMinorUnits?: number } = {},
+): Promise<{ snapshotId: string }> {
+  const placement = listing.currentVersion.placement;
+  if (!isLegacyPromotedPlacement(placement) || placement.retail === null) throw new Error("expected a priced legacy placement");
+  const dependency = placement.offerDependency;
+  const offerRow = await db.offerSourceRecordVersionRow.findUniqueOrThrow({
+    where: {
+      offerSourceRecordId_sourceRecordVersion: {
+        offerSourceRecordId: dependency.offerSourceRecordId,
+        sourceRecordVersion: dependency.acceptedOfferSourceRecordVersion,
+      },
+    },
+  });
+  const legacy = calculatePromotedListingEconomics({
+    commercialRetailPriceMinorUnits: placement.retail.retailPriceMinorUnits,
+    currency: "USD",
+    offerWholesalePriceMinorUnits: dependency.acceptedWholesalePriceMinorUnits,
+    offerWholesalePriceCurrency: dependency.acceptedWholesalePriceCurrency,
+    sellerFundedCommissionMinorUnits: Number(offerRow.calculatedCommissionMinorUnits),
+    policy: { ...ACQUISITION_POLICY, policyId: policy.policyId, policyVersion: policy.policyVersion },
+  });
+  const snapshotId = snapshotIds.nextSnapshotId();
+  await db.transactionEconomicSnapshot.create({
+    data: {
+      id: snapshotId,
+      internalListingId: listing.record.internalListingId,
+      listingSourceRecordId: listing.record.listingSourceRecordId,
+      listingSourceRecordVersion: listing.currentVersion.sourceRecordVersion,
+      policyId: policy.policyId,
+      policyVersion: policy.policyVersion,
+      currency: "USD",
+      commercialRetailAmountMinorUnits: BigInt(legacy.commercialRetailPriceMinorUnits),
+      ...economicsToColumns({
+        transactionType: "PROMOTED",
+        offerBinding: {
+          internalOfferId: dependency.internalOfferId,
+          offerSourceRecordId: dependency.offerSourceRecordId,
+          offerSourceRecordVersion: dependency.acceptedOfferSourceRecordVersion,
+        },
+        monacadoRetainedAmountMinorUnits: legacy.monacadoRetainedAmountMinorUnits,
+        morWholesaleAcquisitionAmountMinorUnits: legacy.morWholesaleAcquisitionAmountMinorUnits,
+        offerWholesalePriceMinorUnits: legacy.offerWholesalePriceMinorUnits,
+        sellerFundedCommissionMinorUnits: legacy.sellerFundedCommissionMinorUnits,
+        promoterRetailSpreadMinorUnits: legacy.promoterRetailSpreadMinorUnits,
+        promoterNetProceedsMinorUnits: legacy.promoterNetProceedsMinorUnits,
+        sellerProceedsMinorUnits: legacy.sellerProceedsMinorUnits,
+      }),
+      taxAmountMinorUnits: BigInt(amounts.taxAmountMinorUnits ?? 0),
+      shippingAmountMinorUnits: 0n,
+      otherPassThroughAmountMinorUnits: 0n,
+      occurredAt: new Date(SALE_INSTANT),
+      recordedAt: new Date(SALE_INSTANT),
+      promotionAuthorizationId: null,
+      promotionOfferAcceptanceId: null,
+    },
+  });
+  await db.transactionSettlement.create({ data: { snapshotId, state: "PENDING", provider: null, providerTransactionRef: null } });
+  return { snapshotId };
+}
+
 const describeDb = RUN ? describe : describe.skip;
 
 describeDb("0M.T1 — MoR transaction accounting foundation", () => {
@@ -413,11 +487,10 @@ describeDb("0M.T1 — MoR transaction accounting foundation", () => {
       expect(settlement.providerTransactionRef).toBeNull();
     });
 
-    it("records the $100 promoted example and its reconciliation identity", async () => {
-      const { snapshot: listing, offer } = await seedPromoted();
+    it("refuses to RECORD a new sale on a legacy promoted placement — a Promoter-entered price (1.46C, G1-D1)", async () => {
+      const { snapshot: listing } = await seedPromoted();
       const policy = await seedPolicy();
-
-      const { snapshot } = await recordTransactionEconomicSnapshot(
+      const refused = await recordTransactionEconomicSnapshot(
         {
           internalListingId: listing.record.internalListingId,
           listingSourceRecordVersion: listing.currentVersion.sourceRecordVersion,
@@ -429,11 +502,26 @@ describeDb("0M.T1 — MoR transaction accounting foundation", () => {
           recordedAt: SALE_INSTANT,
         },
         deps(),
+      ).then(
+        () => undefined,
+        (e: unknown) => e,
       );
+      expect(refused).toBeInstanceOf(TransactionEconomicsRefusedError);
+      expect(refused).toMatchObject({ reason: "PROMOTER_PRICING_NOT_PERMITTED" });
+      expect(await db.transactionEconomicSnapshot.count({ where: { internalListingId: listing.record.internalListingId } })).toBe(0);
+    });
 
+    it("reconstructs a pre-1.46C $100 promoted snapshot exactly — history is never reinterpreted", async () => {
+      const { snapshot: listing, offer } = await seedPromoted();
+      const policy = await seedPolicy();
+      const { snapshotId } = await recordLegacyPromotedSnapshot(listing, policy);
+
+      const { snapshot, matches } = await reconstructTransactionEconomics(snapshotId, deps());
+      expect(matches).toBe(true);
       const e = snapshot.economics;
       if (e.transactionType !== "PROMOTED") throw new Error("expected a promoted snapshot");
-
+      /* Legacy promoter-spread model: no pricing model recorded. */
+      expect(e.pricingModel).toBeUndefined();
       expect(e.monacadoRetainedAmountMinorUnits).toBe(850);
       expect(e.morWholesaleAcquisitionAmountMinorUnits).toBe(9_150);
       expect(e.offerWholesalePriceMinorUnits).toBe(5_000);
@@ -524,10 +612,10 @@ describeDb("0M.T1 — MoR transaction accounting foundation", () => {
       ).toBe(0);
     });
 
-    it("refuses a promoted sale that would leave the promoter negative", async () => {
+    it("refuses a legacy promoted sale under any policy — the refusal precedes the economics (1.46C)", async () => {
       const { snapshot: listing } = await seedPromoted();
-      // 60% retention leaves $40.00 acquisition against a $50.00 Offer wholesale,
-      // and the $10.00 commission does not close a $10.00 gap.
+      // 60% retention would have left the promoter negative under the legacy
+      // model; since 1.46C no legacy promoted sale is priced at all.
       const policy = await seedPolicy({
         retainedPercentageBasisPoints: 6_000,
         retainedFixedAmountMinorUnits: 100,
@@ -547,7 +635,7 @@ describeDb("0M.T1 — MoR transaction accounting foundation", () => {
           },
           deps(),
         ),
-      ).rejects.toMatchObject({ reason: "NEGATIVE_PROMOTER_PROCEEDS" });
+      ).rejects.toMatchObject({ reason: "PROMOTER_PRICING_NOT_PERMITTED" });
     });
 
     it("refuses a currency that disagrees with the Listing or the policy", async () => {
@@ -696,19 +784,7 @@ describeDb("0M.T1 — MoR transaction accounting foundation", () => {
       const { snapshot: listing, offer, seller } = await seedPromoted();
       const policy = await seedPolicy();
 
-      const { snapshot } = await recordTransactionEconomicSnapshot(
-        {
-          internalListingId: listing.record.internalListingId,
-          listingSourceRecordVersion: "1",
-          policyId: policy.policyId,
-          policyVersion: policy.policyVersion,
-          currency: "USD",
-          ...NO_PASS_THROUGH,
-          occurredAt: SALE_INSTANT,
-          recordedAt: SALE_INSTANT,
-        },
-        deps(),
-      );
+      const snapshot = await recordLegacyPromotedSnapshot(listing, policy);
 
       // The seller raises wholesale to $70.00 and drops the commission to 5%.
       await seedOfferStandingVersion(
@@ -876,19 +952,7 @@ describeDb("0M.T1 — MoR transaction accounting foundation", () => {
       const { snapshot: listing, offer } = await seedPromoted();
       const policy = await seedPolicy();
 
-      await recordTransactionEconomicSnapshot(
-        {
-          internalListingId: listing.record.internalListingId,
-          listingSourceRecordVersion: "1",
-          policyId: policy.policyId,
-          policyVersion: policy.policyVersion,
-          currency: "USD",
-          ...NO_PASS_THROUGH,
-          occurredAt: SALE_INSTANT,
-          recordedAt: SALE_INSTANT,
-        },
-        deps(),
-      );
+      await recordLegacyPromotedSnapshot(listing, policy);
 
       await expect(
         db.listingSourceRecordVersionRow.deleteMany({
@@ -1110,21 +1174,7 @@ describeDb("0M.T1 — MoR transaction accounting foundation", () => {
     it("leaves every economic column untouched by settlement and provider writes", async () => {
       const { snapshot: listing } = await seedPromoted();
       const policy = await seedPolicy();
-      const { snapshot } = await recordTransactionEconomicSnapshot(
-        {
-          internalListingId: listing.record.internalListingId,
-          listingSourceRecordVersion: "1",
-          policyId: policy.policyId,
-          policyVersion: policy.policyVersion,
-          currency: "USD",
-          taxAmountMinorUnits: 825,
-          shippingAmountMinorUnits: 0,
-          otherPassThroughAmountMinorUnits: 0,
-          occurredAt: SALE_INSTANT,
-          recordedAt: SALE_INSTANT,
-        },
-        deps(),
-      );
+      const snapshot = await recordLegacyPromotedSnapshot(listing, policy, { taxAmountMinorUnits: 825 });
 
       const before = await db.transactionEconomicSnapshot.findUnique({
         where: { id: snapshot.snapshotId },

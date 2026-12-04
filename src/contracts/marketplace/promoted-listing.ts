@@ -2,7 +2,9 @@
  * Promoted Listings (Phase 1.45, Contract §13, §14, §15, §16.3, §18, §19) — pure.
  *
  * A promoted Listing is the Promoter's placement of a Seller's Product in a
- * Storefront the Promoter controls, at a retail price the Promoter sets. It is
+ * Storefront the Promoter controls. Since Phase 1.46C (G1-D1) it has NO PRICE
+ * of its own: it sells at the Seller-defined price `P` of the governing Offer
+ * version, and the Promoter has no pricing authority (Contract §15, §18). It is
  * a `PackagePromotedPlacement`: it NAMES NO OFFER. Its authority is derived at
  * an instant from records Phases 1.41–1.44 already keep:
  *
@@ -17,31 +19,31 @@
  * Three permissions, kept apart:
  *
  *   - **draft** — an APPROVED cycle, Promoter + Storefront authority, not
- *     self-promotion, no current placement. No price, payment readiness,
- *     commerce approval, terms in force, or acceptance is needed.
+ *     self-promotion, no current placement. No payment readiness, commerce
+ *     approval, terms in force, or acceptance is needed — and no price may be
+ *     supplied at all.
  *   - **activate** — everything in `decidePromotedListingCommerce` with
  *     purpose `ACTIVATION`, including the five-ACTIVE Storefront limit.
  *   - **transact** — the same gate with purpose `TRANSACTION`, at the instant
  *     of sale. Nothing consumes it yet: checkout refuses every promoted Listing
  *     until the transaction phase wires it.
  *
- * Economics: Monacado's retention is the supplied commercial policy (7.5% of
- * retail + $1.00 today, never a constant here); Promoter proceeds =
- * acquisition − wholesale + commission and may be zero, never negative (§18).
- * Wholesale and commission come from the governing Offer version in force —
- * the promotion while it runs, else the standing terms. Nothing is stored.
+ * Economics (Phase 1.46C): `P` and the frozen commission `C` come from the
+ * governing Offer version in force — the promotion while it runs, else the
+ * standing terms. `W` is derived from `P` under the supplied Commercial Policy
+ * (the one in force at the instant: D12), and `C ≤ W` is required (§20.4): a
+ * frozen commission above `W` makes the promotion unavailable and is never
+ * adjusted. Promoter compensation is exactly `C`. Nothing is stored.
  */
 
 import { z } from "zod";
 import {
   ListingEconomicsError,
   ListingSourceRecordVersion,
-  RetailPrice,
-  calculatePromotedListingEconomics,
-  minimumViablePromotedRetailPrice,
+  calculateSellerPricedPromotedEconomics,
   type ListingLifecycleState,
   type MonacadoWholesaleAcquisitionPolicy,
-  type PromotedListingEconomics,
+  type SellerPricedPromotedEconomics,
 } from "./listing-source";
 import { ListingRef, ProductRef } from "./listing-record";
 import { PublicHandle } from "./storefront-source";
@@ -56,28 +58,45 @@ const ActingAccountId = z.string().min(1).max(191);
 // — Inputs —
 
 /**
- * Create a promoted DRAFT. Two selectors and an optional price; the Promoter
- * is resolved from the session, and nothing names an Offer, a version, a
- * cycle, or an acceptance — those are derived.
+ * Create a promoted DRAFT. Two selectors; the Promoter is resolved from the
+ * session, and nothing names an Offer, a version, a cycle, or an acceptance —
+ * those are derived.
+ *
+ * Phase 1.46C (G1-D1): there is no price member. A request that still carries
+ * one (`retail`, or any other price-shaped key) is refused by the service with
+ * `PROMOTER_PRICING_NOT_PERMITTED` before anything is read — an explicit
+ * refusal, not a silently ignored field.
  */
 export const CreatePromotedListingDraftInput = z.strictObject({
   productRef: ProductRef,
   storefrontHandle: PublicHandle,
-  /** Optional: a promoted draft may be unpriced (owner ruling, Phase 1.45). */
-  retail: RetailPrice.nullable().optional(),
   actingAccountId: ActingAccountId,
   now: z.iso.datetime(),
 });
 export type CreatePromotedListingDraftInput = z.infer<typeof CreatePromotedListingDraftInput>;
 
-/** Set or change the retail price of the Promoter's own DRAFT or ACTIVE Listing. */
-export const SetPromotedListingPriceInput = z.strictObject({
-  listingRef: ListingRef,
-  retail: RetailPrice,
-  actingAccountId: ActingAccountId,
-  now: z.iso.datetime(),
-});
-export type SetPromotedListingPriceInput = z.infer<typeof SetPromotedListingPriceInput>;
+/**
+ * Request keys through which a Promoter might try to state a price or an
+ * economic figure (Phase 1.46C). Their presence is refused with
+ * `PROMOTER_PRICING_NOT_PERMITTED` at every promoted-Listing boundary.
+ */
+export const PROMOTER_PRICE_INPUT_KEYS = [
+  "retail",
+  "price",
+  "retailPrice",
+  "retailPriceMinorUnits",
+  "amount",
+  "currency",
+  "spread",
+  "margin",
+  "commission",
+] as const;
+
+/** True when a request body carries any Promoter price input. */
+export function carriesPromoterPriceInput(body: unknown): boolean {
+  if (body === null || typeof body !== "object") return false;
+  return PROMOTER_PRICE_INPUT_KEYS.some((key) => Object.prototype.hasOwnProperty.call(body, key));
+}
 
 /**
  * Activate the Promoter's own DRAFT. `expectedVersion` is the Listing version
@@ -154,90 +173,81 @@ export function evaluatePromoterReadiness(facts: PromoterReadinessFacts): Promot
   return blockers;
 }
 
-// — Retail economics —
-
-/** Why a retail price does not work under the governing terms. */
-export const RETAIL_ECONOMICS_BLOCKERS = [
-  "RETAIL_PRICE_MISSING",
-  "NO_EFFECTIVE_COMMERCIAL_POLICY",
-  "RETAIL_CURRENCY_MISMATCH",
-  "NEGATIVE_PROMOTER_PROCEEDS",
-  "RETAIL_ECONOMICS_NOT_VIABLE",
-] as const;
-export type RetailEconomicsBlocker = (typeof RETAIL_ECONOMICS_BLOCKERS)[number];
-
-/** The Seller terms the economics are computed against: one exact Offer version. */
-export interface GoverningOfferTerms {
-  /** The exact version whose wholesale and commission apply (P while it runs, else S). */
-  sourceRecordVersion: string;
-  wholesalePriceMinorUnits: number;
-  currency: string;
-  /** The Offer's own calculated commission for that version — never recomputed. */
-  calculatedCommissionMinorUnits: number;
-}
-
-export type RetailEconomicsResult =
-  | {
-      ok: true;
-      economics: PromotedListingEconomics;
-      /** The lowest price at which Promoter proceeds are not negative. */
-      minimumViableRetailMinorUnits: number;
-    }
-  | { ok: false; blocker: RetailEconomicsBlocker; minimumViableRetailMinorUnits: number | null };
+// — Promoted price economics (Phase 1.46C) —
 
 /**
- * One authoritative calculation for a promoted retail price, under the
- * governing terms and the supplied policy, with the policy's own half-up
- * rounding. Zero Promoter proceeds pass; negative are refused (§18).
+ * Why the Seller terms in force cannot be sold through a promoted Listing at
+ * this instant. A closed vocabulary.
+ *
+ *   - `OFFER_PRICING_PROVENANCE_MISSING` — the governing version is legacy
+ *     history with no Seller-defined price (D18-5);
+ *   - `NO_EFFECTIVE_COMMERCIAL_POLICY` — no policy is in force to derive `W`;
+ *   - `PRICE_CURRENCY_MISMATCH` — the policy is not in the price's currency;
+ *   - `WHOLESALE_NEGATIVE` — `P` does not cover Monacado's retention;
+ *   - `COMMISSION_EXCEEDS_WHOLESALE` — the frozen `C` exceeds `W` under the
+ *     terms in force (§20.4): the promotion is unavailable and the Seller must
+ *     revise; `C` is never adjusted.
  */
-export function evaluatePromotedRetail(input: {
-  retail: { retailPriceMinorUnits: number; retailPriceCurrency: string } | null;
+export const PROMOTED_PRICE_BLOCKERS = [
+  "OFFER_PRICING_PROVENANCE_MISSING",
+  "NO_EFFECTIVE_COMMERCIAL_POLICY",
+  "PRICE_CURRENCY_MISMATCH",
+  "WHOLESALE_NEGATIVE",
+  "COMMISSION_EXCEEDS_WHOLESALE",
+] as const;
+export type PromotedPriceBlocker = (typeof PROMOTED_PRICE_BLOCKERS)[number];
+
+/**
+ * The Seller terms a promoted sale is priced on: one exact Offer version's
+ * Seller-defined price and frozen commission — or a legacy version, which
+ * carries neither and cannot be sold (`pricing: null`).
+ */
+export interface GoverningOfferTerms {
+  /** The exact version whose price and commission apply (P while it runs, else S). */
+  sourceRecordVersion: string;
+  internalOfferId: string;
+  offerSourceRecordId: string;
+  pricing: {
+    sellerPriceMinorUnits: number;
+    currency: string;
+    /** `C`, frozen on the version — never recomputed. */
+    frozenCommissionMinorUnits: number;
+  } | null;
+}
+
+export type PromotedPriceResult =
+  | { ok: true; economics: SellerPricedPromotedEconomics }
+  | { ok: false; blocker: PromotedPriceBlocker };
+
+/**
+ * One authoritative evaluation of a promoted sale at the Seller-defined price,
+ * under the governing terms and the supplied policy (the one in force at the
+ * instant asked about). Pure.
+ */
+export function evaluatePromotedPrice(input: {
   terms: GoverningOfferTerms;
   policy: MonacadoWholesaleAcquisitionPolicy | null;
-}): RetailEconomicsResult {
+}): PromotedPriceResult {
   const { terms, policy } = input;
-  let minimum: number | null = null;
-  if (policy !== null && policy.currency === terms.currency) {
-    try {
-      minimum = minimumViablePromotedRetailPrice({
-        offerWholesalePriceMinorUnits: terms.wholesalePriceMinorUnits,
-        sellerFundedCommissionMinorUnits: terms.calculatedCommissionMinorUnits,
-        currency: terms.currency,
-        policy,
-      });
-    } catch (error) {
-      if (!(error instanceof ListingEconomicsError)) throw error;
-    }
-  }
-  const refuse = (blocker: RetailEconomicsBlocker): RetailEconomicsResult => ({
-    ok: false,
-    blocker,
-    minimumViableRetailMinorUnits: minimum,
-  });
-
-  if (input.retail === null) return refuse("RETAIL_PRICE_MISSING");
-  if (policy === null) return refuse("NO_EFFECTIVE_COMMERCIAL_POLICY");
-  if (input.retail.retailPriceCurrency !== terms.currency || policy.currency !== terms.currency) {
-    return refuse("RETAIL_CURRENCY_MISMATCH");
-  }
+  if (terms.pricing === null) return { ok: false, blocker: "OFFER_PRICING_PROVENANCE_MISSING" };
+  if (policy === null) return { ok: false, blocker: "NO_EFFECTIVE_COMMERCIAL_POLICY" };
+  if (policy.currency !== terms.pricing.currency) return { ok: false, blocker: "PRICE_CURRENCY_MISMATCH" };
   try {
-    const economics = calculatePromotedListingEconomics({
-      commercialRetailPriceMinorUnits: input.retail.retailPriceMinorUnits,
-      currency: input.retail.retailPriceCurrency,
-      offerWholesalePriceMinorUnits: terms.wholesalePriceMinorUnits,
-      offerWholesalePriceCurrency: terms.currency,
-      sellerFundedCommissionMinorUnits: terms.calculatedCommissionMinorUnits,
-      policy,
-    });
-    return { ok: true, economics, minimumViableRetailMinorUnits: minimum ?? 0 };
+    return {
+      ok: true,
+      economics: calculateSellerPricedPromotedEconomics({
+        sellerPriceMinorUnits: terms.pricing.sellerPriceMinorUnits,
+        currency: terms.pricing.currency,
+        frozenCommissionMinorUnits: terms.pricing.frozenCommissionMinorUnits,
+        policy,
+      }),
+    };
   } catch (error) {
     if (!(error instanceof ListingEconomicsError)) throw error;
-    /* A price below the fixed retention leaves a negative acquisition, which is
-       negative Promoter proceeds too — one answer for the Promoter. */
-    if (error.code === "NEGATIVE_PROMOTER_PROCEEDS" || error.code === "NEGATIVE_ACQUISITION_AMOUNT") {
-      return refuse("NEGATIVE_PROMOTER_PROCEEDS");
-    }
-    return refuse("RETAIL_ECONOMICS_NOT_VIABLE");
+    if (error.code === "COMMISSION_EXCEEDS_WHOLESALE") return { ok: false, blocker: "COMMISSION_EXCEEDS_WHOLESALE" };
+    if (error.code === "NEGATIVE_ACQUISITION_AMOUNT") return { ok: false, blocker: "WHOLESALE_NEGATIVE" };
+    if (error.code === "POLICY_CURRENCY_MISMATCH") return { ok: false, blocker: "PRICE_CURRENCY_MISMATCH" };
+    throw error;
   }
 }
 
@@ -260,7 +270,7 @@ export const PROMOTED_LISTING_BLOCKERS = [
   "STOREFRONT_OWNED_BY_SELLER",
   ...PROMOTER_READINESS_BLOCKERS,
   "SELLER_NOT_PERMITTED",
-  ...RETAIL_ECONOMICS_BLOCKERS,
+  ...PROMOTED_PRICE_BLOCKERS,
   "STOREFRONT_ACTIVE_LISTING_LIMIT",
   "STOREFRONT_NOT_PUBLICLY_ACCESSIBLE",
 ] as const;
@@ -275,8 +285,6 @@ export type PromotedListingPurpose = "ACTIVATION" | "TRANSACTION";
 export interface PromotedListingCommerceFacts<A extends RecordedOfferAcceptance> {
   purpose: PromotedListingPurpose;
   lifecycle: ListingLifecycleState;
-  /** The Listing carries a retail price (§15: an unpriced Listing cannot be ACTIVE). */
-  retailPresent: boolean;
   /** The 1.44 promoted-terms decision for this Product + Promoter at the instant. */
   terms: PromotedTermsEligibility<A>;
   storefront: {
@@ -291,7 +299,7 @@ export interface PromotedListingCommerceFacts<A extends RecordedOfferAcceptance>
   /** TRANSACTION only: the Seller's governed standing permits a new sale. */
   sellerMayTransact: boolean;
   /** `null` when no Seller terms are in force (already a terms blocker). */
-  economics: RetailEconomicsResult | null;
+  economics: PromotedPriceResult | null;
   activeListingAllowance: number;
 }
 
@@ -315,7 +323,6 @@ export function decidePromotedListingCommerce<A extends RecordedOfferAcceptance>
   const activation = facts.purpose === "ACTIVATION";
   if (activation && facts.lifecycle !== "DRAFT") blockers.push("LISTING_NOT_DRAFT");
   if (!activation && facts.lifecycle !== "ACTIVE") blockers.push("LISTING_NOT_ACTIVE");
-  if (!facts.retailPresent) blockers.push("RETAIL_PRICE_MISSING");
   if (!facts.terms.eligible) blockers.push(...(facts.terms.blockers as PromotedTermsBlocker[]));
   if (!facts.storefront.controllerHasAuthority) blockers.push("STOREFRONT_AUTHORITY_REQUIRED");
   if (facts.storefront.ownedBySeller) blockers.push("STOREFRONT_OWNED_BY_SELLER");

@@ -133,7 +133,7 @@ describe("1. no marketplace mutation input accepts an authorization conclusion",
        silently-ignored field into a visible contract break. */
     const offer = {
       productRef: "0123456789ABCDEFGHJKMNPQRSTVWXYZ",
-      terms: { wholesalePrice: "50.00", currency: "USD", commission: { method: "PERCENT_OF_WHOLESALE", percent: "10" } },
+      terms: { price: "50.00", currency: "USD", commission: { method: "PERCENT_OF_WHOLESALE", percent: "10" } },
       now: "2027-10-01T09:00:00.000Z",
     };
     expect(CreateOfferInput.safeParse(offer).success).toBe(true);

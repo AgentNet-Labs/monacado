@@ -105,7 +105,6 @@ import {
   activatePromotedListing,
   createPromotedListingDraft,
   resolvePromotedListingPolicy,
-  setPromotedListingPrice,
   withdrawPromotedListing,
   type PromotedListingServiceDeps,
 } from "./promoted-listing-service";
@@ -461,32 +460,22 @@ async function promotedDeps(deps: { db?: ReturnType<typeof getPrisma> }): Promis
   return { db, policy: await resolvePromotedListingPolicy(db) };
 }
 
-/** Create a promoted DRAFT as the acting Promoter. Only the references and an optional price travel. */
+/**
+ * Create a promoted DRAFT as the acting Promoter. Only the references travel:
+ * a Promoter has no pricing authority (Phase 1.46C, G1-D1).
+ */
 export async function createOwnPromotedListingDraftAs(
   actor: ActingAccount,
-  input: { productRef: unknown; storefrontHandle: unknown; retail: unknown; now: string },
+  input: { productRef: unknown; storefrontHandle: unknown; now: string },
   deps: { db?: ReturnType<typeof getPrisma> } = {},
 ): Promise<ListingSnapshot> {
   return await createPromotedListingDraft(
     {
       productRef: input.productRef,
       storefrontHandle: input.storefrontHandle,
-      retail: input.retail,
       actingAccountId: actor.accountId,
       now: input.now,
     },
-    await promotedDeps(deps),
-  );
-}
-
-/** Set or change the retail price of the acting Promoter's own promoted Listing. */
-export async function setOwnPromotedListingPriceAs(
-  actor: ActingAccount,
-  input: { listingRef: unknown; retail: unknown; now: string },
-  deps: { db?: ReturnType<typeof getPrisma> } = {},
-): Promise<ListingSnapshot> {
-  return await setPromotedListingPrice(
-    { listingRef: input.listingRef, retail: input.retail, actingAccountId: actor.accountId, now: input.now },
     await promotedDeps(deps),
   );
 }

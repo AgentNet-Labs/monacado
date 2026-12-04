@@ -383,7 +383,14 @@ export type PromotedListingRefusal =
   | "NO_OFFER_TERMS_IN_FORCE"
   | "NOT_PROMOTED_LISTING"
   | "LISTING_TERMINAL"
-  | "LISTING_NOT_DRAFT";
+  | "LISTING_NOT_DRAFT"
+  /**
+   * Phase 1.46C (G1-D1; Contract §15, §18) — the request stated a price, a
+   * spread, a margin, or a commission. A Promoter has no pricing authority: the
+   * Listing sells at the Seller-defined price of the governing Offer version.
+   * Refused on the request alone, before anything is read or written.
+   */
+  | "PROMOTER_PRICING_NOT_PERMITTED";
 
 /**
  * A promoted Listing write is refused for a bounded reason (Phase 1.45).

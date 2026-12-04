@@ -95,11 +95,11 @@ refused. That threshold is derived from the policy, never a constant.
 | --- | --- | --- |
 | Wholesale acquisition `W` | `P − retained(P)` | `P − retained(P)`, `P` from the governing Offer version |
 | Seller net | `W` | `W − C` |
-| Promoter compensation | — | `C`: fixed, or a percentage of a basis amount stated by the Offer version (D18); fixed per Offer version; `≤ W` at commitment |
+| Promoter compensation | — | `C`: fixed, or a percentage of the reference wholesale `W_ref` recorded on the Offer version (D18, resolved 2026-12-04); frozen per Offer version; `≤ W` at commitment |
 | Monacado spread | `F − W` | `F − W` |
 | Identity | Seller + Monacado = `F` | Seller + Promoter + Monacado = `F` |
 
-Worked example — promoted, `P` $100.00, commission 10% on a basis equal to `W` under the terms in force when the Offer version was authored ($91.50, so `C` = $9.15; the D18 recommendation — until ruled only fixed commissions are computed):
+Worked example — promoted, `P` $100.00, commission 10% on `W_ref`, the wholesale under the policy in force when the Offer version was authored ($91.50, so `C` = $9.15; D18 as ruled, implemented locally in Phase 1.46C):
 
 | | `F` = $100.00 | `F` = $95.00 | `F` = $105.00 |
 | --- | --- | --- | --- |
@@ -517,9 +517,9 @@ described as a settled or disbursed transaction (Contract §32).
 ## 14. What this document does not decide
 
 The open decisions of the Contract Appendix (D1 is resolved by G1-D1, D12 by
-G1-C, and D13, D14, D16 by G1-M): the seller-direct price locus; final-price
+G1-C, D13, D14, D16 by G1-M, and D18 by the 2026-12-04 ruling): the seller-direct price locus; final-price
 adjustment governance; recovery grounds; capsule availability (D15); the TEST
-sale ordering (D17); the percentage-commission basis (D18); territories and
+sale ordering (D17); territories and
 military addresses (D19); Risk Policy content (D20); risk-evidence retention and
 vendor (D21); Buyer-facing shipping adjustment authority (D23); mixed profile
 shipping allocation on partial refunds (D26; D24 and D25 resolved by G1-S

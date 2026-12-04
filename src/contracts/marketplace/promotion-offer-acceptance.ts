@@ -77,13 +77,16 @@ export const AcceptedCommission = z.discriminatedUnion("method", [
 export type AcceptedCommission = z.infer<typeof AcceptedCommission>;
 
 /**
- * One version's terms as the Promoter was shown them: the exact version label
- * and the economics. No Seller proceeds (Promoters are never shown them), no
- * retail price (the Listing's), and no Monacado retention (policy).
+ * One version's terms as the Promoter was shown them: the exact version label,
+ * the Seller-defined price the Listing will sell at, the commission terms, and
+ * the exact commission amount frozen on the version (Phase 1.46C, G1-D1, D18).
+ * No Seller proceeds (Promoters are never shown them), no wholesale or
+ * reference wholesale (Monacado's economics with the Seller), and no Monacado
+ * retention (policy).
  */
 const acceptedTermsShape = {
   version: OfferSourceRecordVersion,
-  wholesalePriceMinorUnits: MinorUnits,
+  sellerPriceMinorUnits: MinorUnits,
   currency: CurrencyCode,
   commission: AcceptedCommission,
   calculatedCommissionMinorUnits: MinorUnits,
@@ -113,15 +116,24 @@ export const OfferPackageAcceptanceInput = z.strictObject({
 });
 export type OfferPackageAcceptanceInput = z.infer<typeof OfferPackageAcceptanceInput>;
 
-/** One version's terms in the shape the Promoter is shown — and sends back. */
+/**
+ * One version's terms in the shape the Promoter is shown — and sends back.
+ *
+ * `null` for legacy history (Phase 1.46C, D18-5): a version with no
+ * Seller-defined price and no reference pricing has no price a Listing could
+ * sell at and no recorded basis for its commission, so it is never presented
+ * for acceptance and never becomes newly promotable.
+ */
 export function acceptedTermsOf(version: OfferSourceVersion): AcceptedTermsEcho | null {
   const { price, promotion } = version.terms;
-  if (price.type !== "PAID" || promotion.type !== "PROMOTABLE") return null;
+  if (price.type !== "SELLER_DEFINED" || version.referencePricing === null || promotion.type !== "PROMOTABLE") {
+    return null;
+  }
   const c = promotion.commission;
   return {
     version: version.sourceRecordVersion,
-    wholesalePriceMinorUnits: price.wholesalePriceMinorUnits,
-    currency: price.wholesalePriceCurrency,
+    sellerPriceMinorUnits: price.sellerPriceMinorUnits,
+    currency: price.sellerPriceCurrency,
     commission:
       c.method === "PERCENT_OF_WHOLESALE"
         ? { method: c.method, commissionBasisPoints: c.commissionBasisPoints }
@@ -145,7 +157,7 @@ function sameInstant(a: string, b: string): boolean {
 function sameTerms(echo: AcceptedTermsEcho, actual: AcceptedTermsEcho): boolean {
   return (
     echo.version === actual.version &&
-    echo.wholesalePriceMinorUnits === actual.wholesalePriceMinorUnits &&
+    echo.sellerPriceMinorUnits === actual.sellerPriceMinorUnits &&
     echo.currency === actual.currency &&
     echo.commission.method === actual.commission.method &&
     (echo.commission.method === "PERCENT_OF_WHOLESALE"

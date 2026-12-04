@@ -18,10 +18,11 @@
  *      discriminated union, so the wrong field cannot be set — not "is rejected
  *      by a rule", but has nowhere to go.
  *
- *   3. **A promoter's retail price never touches the seller's economics.**
- *      Changing it creates no Offer version, alters no wholesale price, and
- *      changes nothing the seller agreed to. The Offer stays authoritative for
- *      wholesale, and this record binds to one exact Offer source version.
+ *   3. **A promoted Listing has no price of its own** (Phase 1.46C, G1-D1;
+ *      Contract §15, §18). It inherits the Seller-defined price from the
+ *      governing Offer version. The legacy 0M.7 / 1.45 promoted shapes still
+ *      read back with the Promoter-entered price they recorded, as history; no
+ *      path writes one and no calculation prices a sale from one.
  *
  *   4. **A seller's temporary sale is local to that Listing.** It does not
  *      change the wholesale price, mint an Offer version, alter any promoted
@@ -127,8 +128,9 @@ export type ListingSourceRecordVersion = z.infer<typeof ListingSourceRecordVersi
  * and sets the retail price. No Offer is involved: there is no third party to
  * agree wholesale terms with.
  *
- * `PROMOTED` — a promoter resells someone else's Product under an Offer's
- * wholesale terms, at a retail price the promoter controls.
+ * `PROMOTED` — a promoter places someone else's Product under the Seller's
+ * Offer, at the Seller-defined price of the governing Offer version (Phase
+ * 1.46C). The Promoter has no pricing authority (Contract §15, §18).
  */
 export const LISTING_TYPES = ["SELLER_DIRECT", "PROMOTED"] as const;
 export const ListingType = z.enum(LISTING_TYPES);
@@ -545,9 +547,15 @@ export function calculateSellerDirectEconomics(input: {
   });
 }
 
-// — Promoted economics —
+// — Promoted economics: LEGACY promoter-spread model —
 
 /**
+ * **LEGACY since Phase 1.46C — historical reconstruction only.** The pre-G1-D1
+ * model, in which a Promoter set the retail price and earned a spread. Contract
+ * §15 and §18 supersede it: no new sale is priced by it. It is kept, unchanged,
+ * because snapshots recorded under it must still recompute exactly
+ * (`reconstructTransactionEconomics`); history is never reinterpreted.
+ *
  * The full economic reconciliation of one promoted sale.
  *
  * Three layers meet here, and each keeps its own name:
@@ -697,96 +705,99 @@ export function calculatePromotedListingEconomics(input: {
   });
 }
 
+// — Seller-priced promoted economics (Phase 1.46C, G1-D1, D18, D12) —
+
 /**
- * The lowest commercial retail price at which promoter net proceeds are not
- * negative, under the corrected MoR model.
+ * The economics of one promoted sale under the governing model (Contract §15,
+ * §17.2, §17.3, §18, §20.4):
  *
  * ```
- * promoterNet(R) = (R − retained(R)) − W + C  ≥ 0
+ * P  = the Seller-defined price of the governing Offer version   (F = P; D3)
+ * W  = P − retained(P)        under the policy in force at commitment (D12)
+ * C  = the commission FROZEN on the governing Offer version       (D18)
+ * sellerProceeds        = W − C
+ * promoterCompensation  = C           (no Promoter price, no spread, §18)
+ * monacadoRetained      = P − W
+ * identity:  sellerProceeds + C + monacadoRetained = P
+ * validity:  W ≥ 0,  C ≤ W            (§20.4: otherwise the promotion is unavailable)
  * ```
  *
- * Solved exactly by binary search, with no floating-point arithmetic at any step.
- * The rule survives the correction — it is still a Listing-layer invariant,
- * because it is the promoter's own price that determines it — but the threshold
- * moves: a seller-funded commission `C` lowers it, and Monacado's retention is
- * counted once rather than twice.
- *
- * **Why bisection is valid.** With `retained(R) = ⌊(R·bp + 5000)/10000⌋ + fixed`
- * and `0 ≤ bp ≤ 10000`, raising the price by one minor unit raises the retention
- * by zero or one, so `promoterNet(R)` is non-decreasing and the feasible prices
- * form a suffix.
- *
- * **Why the bound is sound.** `R₀ = ⌈(W − C + fixed) × 10000 / (10000 − bp)⌉` is
- * feasible: it is the answer ignoring rounding, and half-up rounding only reduces
- * the retention relative to the exact share, so `promoterNet(R₀) ≥ −0.5` and —
- * being an integer — therefore `≥ 0`.
- *
- * A closed form plus a small fixed window would be wrong here, and quietly so:
- * half-up rounding can move the true minimum below `R₀` by as much as
- * `5000 / (10000 − bp)` — a fraction of a unit at ordinary rates, thousands as
- * the rate approaches 100%. Bisection has no window to size.
+ * `C` is an INPUT, never recomputed: it was fixed when the Seller authored the
+ * version, on the reference wholesale recorded there, and neither a later
+ * policy nor the `W` computed here changes it. When `C > W` the sale is refused
+ * — the commission is never adjusted to fit.
  */
-export function minimumViablePromotedRetailPrice(input: {
-  offerWholesalePriceMinorUnits: number;
-  sellerFundedCommissionMinorUnits: number;
+export const PROMOTED_PRICING_MODELS = ["SELLER_DEFINED_PRICE"] as const;
+export const PromotedPricingModel = z.enum(PROMOTED_PRICING_MODELS);
+export type PromotedPricingModel = z.infer<typeof PromotedPricingModel>;
+
+export const SellerPricedPromotedEconomics = z.strictObject({
+  pricingModel: z.literal("SELLER_DEFINED_PRICE"),
+  /** `F = P`: the Seller-defined price of the governing Offer version. */
+  commercialRetailPriceMinorUnits: z.int().min(0).max(MAX_MINOR_UNIT_AMOUNT),
+  monacadoRetainedAmountMinorUnits: z.int().min(0).max(MAX_MINOR_UNIT_AMOUNT),
+  /** `W` at commitment, under the policy named below. */
+  morWholesaleAcquisitionAmountMinorUnits: z.int().min(0).max(MAX_MINOR_UNIT_AMOUNT),
+  /** `C`, frozen on the Offer version — the Promoter's whole compensation. */
+  sellerFundedCommissionMinorUnits: z.int().min(0).max(MAX_MINOR_UNIT_AMOUNT),
+  /** `W − C`. */
+  sellerProceedsMinorUnits: z.int().min(0).max(MAX_MINOR_UNIT_AMOUNT),
+  currency: CurrencyCode,
+  policyId: z.string().min(1).max(191),
+  policyVersion: z.string().min(1).max(64),
+});
+export type SellerPricedPromotedEconomics = z.infer<typeof SellerPricedPromotedEconomics>;
+
+/**
+ * Compute one Seller-priced promoted sale at commitment. Integer minor units
+ * throughout. Throws `ListingEconomicsError`:
+ *
+ *   - `POLICY_CURRENCY_MISMATCH` — the policy is not in the price's currency;
+ *   - `NEGATIVE_ACQUISITION_AMOUNT` — `P` does not cover Monacado's retention;
+ *   - `COMMISSION_EXCEEDS_WHOLESALE` — the frozen `C` exceeds `W` (§20.4).
+ */
+export function calculateSellerPricedPromotedEconomics(input: {
+  sellerPriceMinorUnits: number;
   currency: string;
+  frozenCommissionMinorUnits: number;
   policy: MonacadoWholesaleAcquisitionPolicy;
-}): number {
-  const policy = MonacadoWholesaleAcquisitionPolicy.parse(input.policy);
-  if (policy.currency !== input.currency) {
+}): SellerPricedPromotedEconomics {
+  const acquisition = calculateMorWholesaleAcquisition({
+    commercialRetailPriceMinorUnits: input.sellerPriceMinorUnits,
+    currency: input.currency,
+    policy: input.policy,
+  });
+  const w = acquisition.morWholesaleAcquisitionAmountMinorUnits;
+  const c = input.frozenCommissionMinorUnits;
+  if (!Number.isSafeInteger(c) || c < 0) {
+    throw new ListingEconomicsError("INVALID_COMMISSION", "the frozen commission must be a non-negative integer");
+  }
+  if (c > w) {
     throw new ListingEconomicsError(
-      "POLICY_CURRENCY_MISMATCH",
-      "the wholesale-acquisition policy currency does not match the requested currency",
+      "COMMISSION_EXCEEDS_WHOLESALE",
+      "the frozen commission exceeds the wholesale acquisition amount at commitment",
     );
   }
-  if (input.sellerFundedCommissionMinorUnits > input.offerWholesalePriceMinorUnits) {
+  const sellerProceeds = w - c;
+  if (sellerProceeds + c + acquisition.monacadoRetainedAmountMinorUnits !== input.sellerPriceMinorUnits) {
     throw new ListingEconomicsError(
-      "COMMISSION_EXCEEDS_OFFER_WHOLESALE",
-      "the seller-funded commission exceeds the Offer wholesale price",
+      "RECONCILIATION_IMBALANCE",
+      "seller, promoter, and Monacado amounts do not sum to the Seller-defined price",
     );
   }
-
-  /** `W − C`: what the acquisition amount must still cover after the commission. */
-  const netSupplyCost = BigInt(
-    input.offerWholesalePriceMinorUnits - input.sellerFundedCommissionMinorUnits,
-  );
-
-  /** Exact promoter net at `retail`, in BigInt so no bound can overflow. */
-  const promoterNetAt = (retail: bigint): bigint =>
-    retail -
-    ((retail * BigInt(policy.retainedPercentageBasisPoints) + 5_000n) / 10_000n) -
-    BigInt(policy.retainedFixedAmountMinorUnits) -
-    netSupplyCost;
-
-  const denominator = 10_000n - BigInt(policy.retainedPercentageBasisPoints);
-  if (denominator <= 0n) {
-    throw new ListingEconomicsError(
-      "NO_VIABLE_RETAIL_PRICE",
-      "no commercial retail price yields non-negative promoter proceeds under this policy",
-    );
-  }
-
-  // ⌈(W − C + fixed) × 10000 / (10000 − bp)⌉ — always feasible, so a valid bound.
-  const numerator =
-    (netSupplyCost + BigInt(policy.retainedFixedAmountMinorUnits)) * 10_000n;
-  let hi = (numerator + denominator - 1n) / denominator;
-  if (hi < 1n) hi = 1n;
-
-  if (hi > BigInt(MAX_MINOR_UNIT_AMOUNT) || promoterNetAt(hi) < 0n) {
-    throw new ListingEconomicsError(
-      "NO_VIABLE_RETAIL_PRICE",
-      "no commercial retail price yields non-negative promoter proceeds under this policy",
-    );
-  }
-
-  let lo = 1n;
-  while (lo < hi) {
-    const mid = lo + (hi - lo) / 2n;
-    if (promoterNetAt(mid) >= 0n) hi = mid;
-    else lo = mid + 1n;
-  }
-  return Number(lo);
+  return SellerPricedPromotedEconomics.parse({
+    pricingModel: "SELLER_DEFINED_PRICE",
+    commercialRetailPriceMinorUnits: input.sellerPriceMinorUnits,
+    monacadoRetainedAmountMinorUnits: acquisition.monacadoRetainedAmountMinorUnits,
+    morWholesaleAcquisitionAmountMinorUnits: w,
+    sellerFundedCommissionMinorUnits: c,
+    sellerProceedsMinorUnits: sellerProceeds,
+    currency: input.currency,
+    policyId: acquisition.policyId,
+    policyVersion: acquisition.policyVersion,
+  });
 }
+
 // — Listing placement (the discriminated core) —
 
 /**
@@ -872,8 +883,11 @@ export type PromotedTermsBasis = z.infer<typeof PromotedTermsBasis>;
  * therefore mints nothing here, and the Listing never becomes a second answer
  * to the Seller's terms.
  *
- * `retail` may be null on a DRAFT (owner ruling, Phase 1.45): placement precedes
- * pricing, and an unpriced Listing cannot become ACTIVE (§15).
+ * `retail` is **legacy history only since Phase 1.46C** (G1-D1): a Promoter
+ * has no pricing authority, so every new version writes `null` and the price a
+ * buyer pays is the Seller-defined price of the governing Offer version. A
+ * Promoter-entered price recorded before 1.46C reads back unchanged and is never
+ * used to price, display, or publish anything.
  */
 export const PackagePromotedPlacement = z.strictObject({
   listingType: z.literal("PROMOTED"),

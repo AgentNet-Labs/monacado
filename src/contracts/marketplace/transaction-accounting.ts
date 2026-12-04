@@ -252,6 +252,17 @@ export const PromotedTransactionEconomics = z.strictObject({
 
   /** `offerWholesale − commission`. The seller's own contracted proceeds. */
   sellerProceedsMinorUnits: Amount,
+
+  /**
+   * Phase 1.46C — present, as `SELLER_DEFINED_PRICE`, on a sale priced at the
+   * Seller-defined price of the governing Offer version (G1-D1). On that model
+   * there is no Promoter price and no spread: the Offer wholesale IS the
+   * acquisition amount `W` at commitment, the spread is identically zero, and
+   * the Promoter's net is exactly the frozen commission `C` — each asserted by
+   * `reconcileTransactionEconomics`, not merely computed. Absent on legacy
+   * promoter-spread snapshots, which keep their recorded meaning.
+   */
+  pricingModel: z.literal("SELLER_DEFINED_PRICE").optional(),
 });
 export type PromotedTransactionEconomics = z.infer<typeof PromotedTransactionEconomics>;
 
@@ -359,6 +370,30 @@ export function reconcileTransactionEconomics(input: {
       "SELLER_PROCEEDS_IMBALANCE",
       "seller proceeds are not the Offer wholesale price less the seller-funded commission",
     );
+  }
+
+  /* Phase 1.46C — the Seller-defined-price model admits no spread. Asserted
+     rather than inferred from the arithmetic above: a snapshot that claims this
+     model while carrying a spread is a Promoter price by another name. */
+  if (economics.pricingModel === "SELLER_DEFINED_PRICE") {
+    if (economics.promoterRetailSpreadMinorUnits !== 0) {
+      throw new TransactionAccountingError(
+        "SELLER_PRICED_SPREAD_NOT_ZERO",
+        "a Seller-priced promoted sale carries no Promoter spread",
+      );
+    }
+    if (economics.offerWholesalePriceMinorUnits !== economics.morWholesaleAcquisitionAmountMinorUnits) {
+      throw new TransactionAccountingError(
+        "SELLER_PRICED_WHOLESALE_MISMATCH",
+        "a Seller-priced promoted sale's Offer wholesale must equal the acquisition amount",
+      );
+    }
+    if (economics.promoterNetProceedsMinorUnits !== economics.sellerFundedCommissionMinorUnits) {
+      throw new TransactionAccountingError(
+        "SELLER_PRICED_PROMOTER_NOT_COMMISSION",
+        "a Seller-priced promoted sale pays the Promoter exactly the frozen commission",
+      );
+    }
   }
 
   /* The identity itself, last: with every component checked it is a restatement

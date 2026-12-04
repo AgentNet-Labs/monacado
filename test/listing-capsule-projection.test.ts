@@ -119,10 +119,19 @@ describe("1/2. both Listing types project", () => {
     expect(capsule.data.listingType).toBe("SELLER_DIRECT");
   });
 
-  it("2. a promoted source version produces a valid capsule", () => {
-    const capsule = project(promoted());
-    expect(validateListingCapsuleProjection(capsule).ok).toBe(true);
-    expect(capsule.data.listingType).toBe("PROMOTED");
+  it("2. a promoted source version is REFUSED — no promoted capsule may carry a Promoter price (Phase 1.46C, G1-D1)", () => {
+    /* Before 1.46C this published the Promoter's retail. A promoted Listing now
+       sells at the governing Offer version's Seller-defined price, which this
+       pure projection is never given — so every promoted shape is refused,
+       legacy included, until a governed shape revision binds the Seller price. */
+    try {
+      project(promoted());
+      throw new Error("expected a projection error");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ListingProjectionError);
+      expect((error as ListingProjectionError).code).toBe("NOT_PROJECTION_ELIGIBLE");
+      expect((error as ListingProjectionError).reason).toBe("NOT_BUYER_ACTIVE");
+    }
   });
 
   it("carries exactly the four ANS top-level members", () => {
@@ -303,7 +312,8 @@ describe("6-9. every public relationship comes from a supplied binding", () => {
 // — 10-14. Internal identifiers —
 
 describe("10-14. internal identifiers stay internal", () => {
-  const capsule = project(promoted());
+  /* Seller-direct since Phase 1.46C: no promoted capsule exists to inspect. */
+  const capsule = project(seller());
   const dataSerialized = JSON.stringify(capsule.data);
   const serialized = JSON.stringify(capsule);
 
@@ -387,11 +397,6 @@ describe("1-11. public price semantics are self-describing across time", () => {
   });
 
   it("3/4/5. sale price, start, and end are public only for SELLER_DIRECT", () => {
-    const promotedCapsule = project(promoted());
-    const serialized = JSON.stringify(promotedCapsule);
-    for (const field of ["sale", "salePrice", "validFrom", "validThrough"]) {
-      expect(serialized).not.toContain(field);
-    }
     // The promoted price schema has no member for any of them.
     expect([...PUBLIC_PROMOTED_PRICE_FIELDS]).toEqual(["basePrice", "priceCurrency"]);
     expect(
@@ -403,15 +408,16 @@ describe("1-11. public price semantics are self-describing across time", () => {
     ).toBe(false);
   });
 
-  it("6/7. a promoted Listing publishes the promoter's price and no seller sale", () => {
-    const capsule = project(promoted());
-    expect(capsule.data.listingType).toBe("PROMOTED");
-    expect(capsule.data.price.basePrice).toBe(12_500);
-    expect(Object.keys(capsule.data.price).sort()).toEqual([...PUBLIC_PROMOTED_PRICE_FIELDS].sort());
-    // Neither the seller's ordinary price nor the seller's sale price appears.
-    const serialized = JSON.stringify(capsule);
-    expect(serialized).not.toContain("10000");
-    expect(serialized).not.toContain("8000");
+  it("6/7. a promoted Listing publishes NO Promoter price — it is refused before any price is mapped (1.46C)", () => {
+    /* The fixture's legacy placement carries a Promoter retail of 12500. */
+    expect(() => project(promoted())).toThrow(ListingProjectionError);
+    let published: unknown = null;
+    try {
+      published = project(promoted());
+    } catch {
+      /* refused */
+    }
+    expect(published).toBeNull();
   });
 
   it("8. the helper uses the ordinary price before the sale", () => {
@@ -459,9 +465,9 @@ describe("1-11. public price semantics are self-describing across time", () => {
   });
 
   it("the helper reports no active sale for a promoted price", () => {
-    const capsule = project(promoted());
+    const price = PublicPromotedPrice.parse({ basePrice: 12_500, priceCurrency: "USD" });
     expect(
-      effectivePublicListingPrice({ price: capsule.data.price, now: "2026-03-03T00:00:00.000Z" }),
+      effectivePublicListingPrice({ price, now: "2026-03-03T00:00:00.000Z" }),
     ).toEqual({ effectivePriceMinorUnits: 12_500, priceCurrency: "USD", saleActive: false });
   });
 
@@ -483,14 +489,13 @@ describe("1-11. public price semantics are self-describing across time", () => {
 
   it("publishes no time-selected currentPrice", () => {
     expect(JSON.stringify(project(seller()))).not.toContain("currentPrice");
-    expect(JSON.stringify(project(promoted()))).not.toContain("currentPrice");
   });
 
   it("prices in integer minor units, never a decimal", () => {
     /* Asserted on the monetary values themselves: the published sale schedule
        contains ISO instants, whose fractional seconds would defeat a blanket
        "no digit-dot-digit" scan over the serialized object. */
-    for (const src of [seller(), promoted(), noSale()]) {
+    for (const src of [seller(), noSale()]) {
       const price = project(src).data.price;
       expect(Number.isInteger(price.basePrice)).toBe(true);
       if ("sale" in price && price.sale !== undefined) {
@@ -549,7 +554,8 @@ describe("14/15. the projection needs no pricing instant", () => {
 // — 23-38. Economic and privacy exclusions —
 
 describe("23-38. no private economics, checkout amounts, or operational data", () => {
-  const capsule = project(promoted());
+  /* Seller-direct since Phase 1.46C: no promoted capsule exists to inspect. */
+  const capsule = project(seller());
   const serialized = JSON.stringify(capsule).toLowerCase();
 
   it("23-25. publishes no Monacado retained amount, acquisition amount, or policy identity", () => {
@@ -639,7 +645,7 @@ describe("23-38. no private economics, checkout amounts, or operational data", (
     /* Deliberate: the Offer capsule publishes its own wholesale price, so a
        reference here would let a consumer subtract it from this retail price and
        recover the promoter's spread — a figure that is explicitly not public. */
-    expect(Object.keys(project(promoted()).data.relationships)).toEqual([
+    expect(Object.keys(project(seller()).data.relationships)).toEqual([
       "offeredProduct",
       "listedInStorefront",
       "operatedBy",
@@ -850,7 +856,7 @@ describe("the public allow-list is the privacy boundary", () => {
   });
 
   it("equals the keys a projected Listing actually emits", () => {
-    for (const src of [seller(), promoted()]) {
+    for (const src of [seller()]) {
       expect(Object.keys(project(src).data).sort()).toEqual(
         [...PUBLIC_LISTING_CAPSULE_FIELDS].sort(),
       );

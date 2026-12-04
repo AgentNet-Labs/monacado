@@ -46,7 +46,7 @@ let minute = 0;
 const next = (): string => new Date(BASE + (minute += 10) * 60_000).toISOString();
 const plus = (from: string, hours: number): string => new Date(Date.parse(from) + hours * 3_600_000).toISOString();
 
-const TERMS = { wholesalePrice: "50.00", currency: "USD", commission: { method: "PERCENT_OF_WHOLESALE", percent: "20" } };
+const TERMS = { price: "50.00", currency: "USD", commission: { method: "PERCENT_OF_WHOLESALE", percent: "20" } };
 
 type Handler = typeof handleCreateOfferRequest;
 
@@ -173,9 +173,9 @@ describeDb("Offer Seller routes (Phase 1.42)", () => {
       handleCreateOfferRequest,
       seller,
       { productRef: product.productRef },
-      { terms: { ...TERMS, wholesalePrice: "1.999" } },
+      { terms: { ...TERMS, price: "1.999" } },
     );
-    expect(invalid).toMatchObject({ status: 400, body: { error: CODES.invalidRequest, fields: ["terms.wholesalePrice"] } });
+    expect(invalid).toMatchObject({ status: 400, body: { error: CODES.invalidRequest, fields: ["terms.price"] } });
     expect(await call(handleCreateOfferRequest, seller, { productRef: product.productRef }, { terms: TERMS })).toMatchObject({
       status: 409,
       body: { error: CODES.alreadyExists },
@@ -196,7 +196,14 @@ describeDb("Offer Seller routes (Phase 1.42)", () => {
       status: 409,
       body: {
         error: CODES.confirmationStale,
-        disclosure: { version: "1", calculatedCommissionMinorUnits: 1000, calculatedSellerGrossProceedsMinorUnits: 4000 },
+        /* D18 — P $50.00 → W_ref $45.25; 20% → $9.05 frozen (Phase 1.46C). */
+        disclosure: {
+          version: "1",
+          calculatedCommissionMinorUnits: 905,
+          calculatedSellerGrossProceedsMinorUnits: 3620,
+          referenceWholesaleMinorUnits: 4525,
+          referencePolicyVersion: "1",
+        },
       },
     });
     expectNoInternalIds(asked);
@@ -251,7 +258,7 @@ describeDb("Offer Seller routes (Phase 1.42)", () => {
       body: { error: CODES.noMaterialChange },
     });
     await activateViaRoutes(seller, refs);
-    const repriced = { ...TERMS, wholesalePrice: "60.00" };
+    const repriced = { ...TERMS, price: "60.00" };
     const asked = await call(handleReviseOfferRequest, seller, refs, { expectedVersion: "1", terms: repriced });
     expect(asked).toMatchObject({ status: 409, body: { error: CODES.confirmationStale, disclosure: { version: "2" } } });
     expect(
@@ -264,7 +271,7 @@ describeDb("Offer Seller routes (Phase 1.42)", () => {
     await activateViaRoutes(seller, refs);
     const now = next();
     const window = { effectiveFrom: plus(now, 1), effectiveUntil: plus(now, 2) };
-    const body = { expectedVersion: "1", wholesalePrice: "40.00", ...window };
+    const body = { expectedVersion: "1", price: "40.00", ...window };
     const asked = await call(handleSchedulePromotionRequest, seller, refs, body, { now });
     expect(asked).toMatchObject({ status: 409, body: { error: CODES.confirmationStale, disclosure: { version: "2" } } });
     const scheduled = await call(handleSchedulePromotionRequest, seller, refs, { ...body, confirmation: asked.body.disclosure }, { now });
@@ -274,7 +281,7 @@ describeDb("Offer Seller routes (Phase 1.42)", () => {
       await call(handleSchedulePromotionRequest, seller, refs, { ...body, confirmation: asked.body.disclosure }, { now }),
     ).toMatchObject({ status: 409, body: { error: CODES.promotionPending } });
 
-    const replaceBody = { ...body, expectedPromotionVersion: "2", wholesalePrice: "45.00" };
+    const replaceBody = { ...body, expectedPromotionVersion: "2", price: "45.00" };
     const askedReplace = await call(handleReplacePromotionRequest, seller, refs, replaceBody, { now });
     expect(askedReplace.body.disclosure).toMatchObject({ version: "3" });
     expect(

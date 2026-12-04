@@ -92,7 +92,7 @@ frozen record of Contract §20.3, **per unit**:
 | Identity | `listingSourceRecordId/Version`, `internalProductId`, `productSourceVersion`, `sellerParticipantId`, `promoterParticipantId?`, `listingType`, `deliveryMode` |
 | Authority | `offerSourceRecordId/Version?`, `promotionAuthorizationId?`, `promotionOfferAcceptanceId?` |
 | Wholesale terms | `wholesaleAgreementKind` (PLATFORM_DEFAULT \| SELLER_SPECIFIC), `wholesaleAgreementId?`, `policyId`, `policyVersion` |
-| Unit amounts (BIGINT minor units) | `sellerDefinedPrice`, `finalRetailPrice`, `wholesaleAcquisition`, `sellerNetProceeds`, `promoterCommission?`, `commissionMethod?`, `commissionBasisPoints?`, `commissionBasisAmount?` (D18), `fixedCommission?`, `currency` |
+| Unit amounts (BIGINT minor units) | `sellerDefinedPrice`, `finalRetailPrice`, `wholesaleAcquisition`, `sellerNetProceeds`, `promoterCommission?`, `commissionMethod?`, `commissionBasisPoints?`, `commissionBasisAmount?` (D18 resolved: the Offer version's recorded `W_ref`, copied as provenance — never re-derived; Phase 1.46C), `fixedCommission?`, `currency` |
 | Shipping terms (G1-S, §5) | `shippingProfileVersionId?` (NULL for digital), `physicalFulfillment`, `feeTreatment`, `productRateMethod?` and its amounts, `handlingSurcharge?`, `unitShippingWeight?`, `shipFromLocationVersionId?`, `fulfillmentMethod` (MODEL_A). **No shipping amount** |
 | Provenance | `economicsModel` (`SELLER_TERMS_D1`), `createdAt`, `cartExpiresAt` (copied) |
 

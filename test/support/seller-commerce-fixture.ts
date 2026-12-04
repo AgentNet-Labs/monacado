@@ -11,6 +11,13 @@
  * suite built on this fixture proves its flow without one. Participant and role
  * status are set directly, as those suites do — no service activates them yet.
  *
+ * Phase 1.46C (D18) — authoring an Offer version derives its reference
+ * wholesale under the ACTIVE Commercial Policy that `MONACADO_CHECKOUT_POLICY_ID`
+ * names, and records that exact version (RESTRICT foreign key). A ready Seller
+ * therefore comes with the fixture's own governed policy — created, recorded and
+ * activated through the real service, 7.5% + $1.00 half-up — and `cleanup`
+ * removes it only after every Offer version that names it.
+ *
  * Synthetic data only, scoped by an email prefix; `cleanup` deletes exactly
  * what a suite created, children first, Offer rows included.
  */
@@ -28,6 +35,11 @@ import { handleReviseProductRequest } from "../../src/server/product/product-rev
 import { handleActivateProductRequest } from "../../src/server/product/product-activation-route-handler";
 import { handleClassifyProductTaxRequest } from "../../src/server/product/product-tax-classification-route-handler";
 import { productRevisionToken } from "../../src/server/product/product-revision-token";
+import {
+  activateCommercialPolicyVersion,
+  createCommercialPolicy,
+  recordCommercialPolicyVersion,
+} from "../../src/server/marketplace/commercial-policy-service";
 
 export interface FixtureActor {
   accountId: string;
@@ -54,6 +66,8 @@ export function sellerCommerceFixture(config: { db: PrismaClient; emailPrefix: s
   /** A strictly increasing instant after NOW, one minute per call. */
   const tick = (): string => new Date(Date.parse(NOW) + (clock += 1) * 60_000).toISOString();
   let classifier: { accountId: string; cookieHeader: string } | undefined;
+  /** The fixture's governed Commercial Policy (Phase 1.46C), until `cleanup`. */
+  let policy: { policyId: string; governor: string; versions: number } | undefined;
 
   async function session(accountId: string): Promise<string> {
     const { token } = await createAccountSession({ accountId, createdAt: NOW, ttlSeconds: 7 * 24 * 3_600 }, { db });
@@ -93,6 +107,58 @@ export function sellerCommerceFixture(config: { db: PrismaClient; emailPrefix: s
     };
   }
 
+  /**
+   * Phase 1.46C — the ACTIVE Commercial Policy Offer authoring derives `W_ref`
+   * under, created once per cleanup cycle and named by
+   * `MONACADO_CHECKOUT_POLICY_ID`. Version "1": 7.5% + $1.00, half-up.
+   */
+  async function referencePolicy(): Promise<string> {
+    if (policy === undefined) {
+      const governor = await seedOperator("commercial-policy:govern");
+      const created = await createCommercialPolicy({ label: `${emailPrefix} reference policy`, now: NOW }, { db });
+      policy = { policyId: created.policyId, governor, versions: 0 };
+      await adoptPolicyVersion({ retainedPercentageBasisPoints: 750, retainedFixedAmountMinorUnits: 100 });
+    }
+    process.env.MONACADO_CHECKOUT_POLICY_ID = policy.policyId;
+    return policy.policyId;
+  }
+
+  /**
+   * Record and activate the next version of the fixture's policy, retiring the
+   * incumbent — a later governed policy change (§20.4, D12). Returns its label.
+   */
+  async function adoptPolicyVersion(economics: {
+    retainedPercentageBasisPoints: number;
+    retainedFixedAmountMinorUnits: number;
+  }): Promise<string> {
+    if (policy === undefined) {
+      await referencePolicy();
+      if (economics.retainedPercentageBasisPoints === 750 && economics.retainedFixedAmountMinorUnits === 100) return "1";
+    }
+    const p = policy!;
+    p.versions += 1;
+    const policyVersion = String(p.versions);
+    const at = p.versions === 1 ? NOW : tick();
+    await recordCommercialPolicyVersion(
+      {
+        policyId: p.policyId,
+        policyVersion,
+        currency: "USD",
+        ...economics,
+        roundingPolicy: "HALF_UP_TO_MINOR_UNIT",
+        effectiveFrom: at,
+        recordedByAccountId: p.governor,
+        recordedAt: at,
+      },
+      { db },
+    );
+    await activateCommercialPolicyVersion(
+      { policyId: p.policyId, policyVersion, activatedByAccountId: p.governor, activatedAt: at },
+      { db },
+    );
+    return policyVersion;
+  }
+
   /** A Seller meeting every activation gate (the Phase 1.40 fixture). */
   async function readySeller(): Promise<FixtureActor> {
     return await readyParticipant(["SELLER"]);
@@ -104,6 +170,8 @@ export function sellerCommerceFixture(config: { db: PrismaClient; emailPrefix: s
    * account (Phase 1.46B).
    */
   async function readyParticipant(roles: Array<"SELLER" | "PROMOTER">): Promise<FixtureActor> {
+    /* A ready Seller can author Offer versions, which need the policy (1.46C). */
+    if (roles.includes("SELLER")) await referencePolicy();
     const seller = await draftParticipant(roles);
     await db.marketplaceParticipant.update({ where: { id: seller.participantId }, data: { status: "ACTIVE" } });
     await db.marketplaceRoleAssignment.updateMany({
@@ -228,10 +296,15 @@ export function sellerCommerceFixture(config: { db: PrismaClient; emailPrefix: s
   /** Delete exactly what this suite created, children first. */
   async function cleanup(): Promise<void> {
     classifier = undefined;
+    const ownPolicy = policy;
+    policy = undefined;
     const accountIds = (
       await db.account.findMany({ where: { email: { startsWith: emailPrefix } }, select: { id: true } })
     ).map((a) => a.id);
-    if (accountIds.length === 0) return;
+    if (accountIds.length === 0) {
+      await deletePolicy(ownPolicy?.policyId);
+      return;
+    }
     const participantIds = (
       await db.marketplaceParticipant.findMany({ where: { accountId: { in: accountIds } }, select: { id: true } })
     ).map((p) => p.id);
@@ -258,6 +331,9 @@ export function sellerCommerceFixture(config: { db: PrismaClient; emailPrefix: s
     await db.offerAct.deleteMany({ where: { internalOfferId: { in: offerIds } } });
     await db.offerSourceRecordVersionRow.deleteMany({ where: { internalOfferId: { in: offerIds } } });
     await db.offer.deleteMany({ where: { internalOfferId: { in: offerIds } } });
+    /* After every Offer version that names it (RESTRICT), and after the suite's
+       own Orders and snapshots, which its cleanup removes before this one. */
+    await deletePolicy(ownPolicy?.policyId);
     await db.promotionAuthorizationAct.deleteMany({ where: { authorizationId: { in: cycleIds } } });
     await db.promotionAuthorization.deleteMany({ where: { id: { in: cycleIds } } });
     await db.productResaleAvailabilityAct.deleteMany({ where: { internalProductId: { in: productIds } } });
@@ -280,9 +356,18 @@ export function sellerCommerceFixture(config: { db: PrismaClient; emailPrefix: s
     await db.account.deleteMany({ where: { id: { in: accountIds } } });
   }
 
+  async function deletePolicy(policyId: string | undefined): Promise<void> {
+    if (policyId === undefined) return;
+    if (process.env.MONACADO_CHECKOUT_POLICY_ID === policyId) delete process.env.MONACADO_CHECKOUT_POLICY_ID;
+    await db.commercialPolicyVersionRow.deleteMany({ where: { policyId } });
+    await db.commercialPolicy.deleteMany({ where: { id: policyId } });
+  }
+
   return {
     tick,
     session,
+    referencePolicy,
+    adoptPolicyVersion,
     seedOperator,
     draftParticipant,
     readySeller,

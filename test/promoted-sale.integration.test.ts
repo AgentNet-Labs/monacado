@@ -4,8 +4,9 @@
  *   - STOREFRONT GO-LIVE: the owner takes a draft Storefront ACTIVE + PUBLIC
  *     through the route; a governor without commerce approval is told why; a
  *     stranger gets 404; a second go-live is 409.
- *   - THE SALE: a package-based promoted Listing, drafted, priced, and activated
- *     through the Promoter's routes, is checked out through the executable
+ *   - THE SALE: a package-based promoted Listing, drafted and activated through
+ *     the Promoter's routes, sells at the Seller-defined price (Phase 1.46C,
+ *     G1-D1) — the Promoter names no price — and is checked out through the executable
  *     checkout and completed by the Stripe webhook. The Order freezes the
  *     governed authority; the snapshot records it; the economics are the gate's;
  *     one SELLER and one PROMOTER obligation, to the right parties; the
@@ -19,6 +20,9 @@
  *   - PRIVACY: the buyer view carries no participant identity.
  *   - RISK-POLICY BOOTSTRAP and the OPERATOR CLIs: governed, idempotent, never
  *     overriding.
+ *   - PHASE 1.46C (D18, D12, §20.4): W is derived at commitment under the policy
+ *     then in force; the frozen commission C is never adjusted; C > W refuses
+ *     the commitment and owes the Seller one notice; a buyer view records none.
  */
 
 import "dotenv/config";
@@ -60,11 +64,6 @@ import {
   CorruptTransactionRecordError,
   TransactionEconomicsRefusedError,
 } from "../src/server/marketplace/transaction-accounting-errors";
-import {
-  activateCommercialPolicyVersion,
-  createCommercialPolicy,
-  recordCommercialPolicyVersion,
-} from "../src/server/marketplace/commercial-policy-service";
 import { recordCommerceApproval } from "../src/server/marketplace/participant-commerce-approval-service";
 import { beginCheckout } from "../src/server/payments/executable-checkout-service";
 import { handleStripeWebhookRequest } from "../src/server/payments/stripe-webhook-route-handler";
@@ -123,8 +122,10 @@ const STALE_CONFIRMATION = {
   calculatedSellerGrossProceedsMinorUnits: 0,
   commissionCalculationPolicyVersion: "WHOLESALE_COMMISSION_V1",
 };
-/** $40.00 wholesale, 10% → a $4.00 commission. */
-const TERMS = { wholesalePrice: "40.00", currency: "USD", commission: { method: "PERCENT_OF_WHOLESALE", percent: "10" } };
+/** P = $40.00 (Seller-defined); 10% of W_ref(4000) = 10% × 3600 → C = $3.60, frozen. */
+const TERMS = { price: "40.00", currency: "USD", commission: { method: "PERCENT_OF_WHOLESALE", percent: "10" } as Record<string, string> };
+/** A fixed $35.00 commission: within W_ref(4000) = 3600 under policy version 1. */
+const FIXED_35 = { ...TERMS, commission: { method: "FIXED_AMOUNT", amount: "35.00" } };
 
 function offerCall(
   handler: typeof handleCreateOfferRequest,
@@ -139,7 +140,7 @@ function offerCall(
   );
 }
 
-async function listed(): Promise<Listed> {
+async function listed(offerTerms: typeof TERMS = TERMS): Promise<Listed> {
   const seller = await fx.readySeller();
   /* Checkout's own Seller prerequisites — Phase 1.46 records these as
      workarounds: there is no refund-policy or support-contact UI yet. */
@@ -162,7 +163,7 @@ async function listed(): Promise<Listed> {
     { db, now: next, appOrigin: ORIGIN },
   );
   expect(set.status).toBe(200);
-  const created = await offerCall(handleCreateOfferRequest, seller, { productRef: product.productRef }, { terms: TERMS });
+  const created = await offerCall(handleCreateOfferRequest, seller, { productRef: product.productRef }, { terms: offerTerms });
   expect(created.status).toBe(201);
   const item = { seller, ...product, offerRef: created.body.offerRef as string };
   const refs = { productRef: item.productRef, offerRef: item.offerRef };
@@ -209,30 +210,15 @@ async function approvedAndAccepted(promoter: FixtureActor, item: Listed, opts: {
 // — Policies —
 
 /** The configured checkout policy: 7.5% of retail + $1.00, HALF_UP. */
+/**
+ * The ACTIVE Commercial Policy (7.5% + $1.00, half-up) named by
+ * MONACADO_CHECKOUT_POLICY_ID. Since Phase 1.46C it is the fixture's own: Offer
+ * versions now record the exact policy version their reference wholesale was
+ * derived under (RESTRICT), so the policy must outlive every Offer row, which
+ * only the fixture's cleanup orders correctly.
+ */
 async function configuredPolicy(): Promise<string> {
-  const governor = await fx.seedOperator("commercial-policy:govern");
-  const policy = await createCommercialPolicy({ label: `P146 policy ${next()}`, now: NOW }, { db });
-  seededCommercialPolicies.push(policy.policyId);
-  await recordCommercialPolicyVersion(
-    {
-      policyId: policy.policyId,
-      policyVersion: "1",
-      currency: "USD",
-      retainedPercentageBasisPoints: 750,
-      retainedFixedAmountMinorUnits: 100,
-      roundingPolicy: "HALF_UP_TO_MINOR_UNIT",
-      effectiveFrom: NOW,
-      recordedByAccountId: governor,
-      recordedAt: NOW,
-    },
-    { db },
-  );
-  await activateCommercialPolicyVersion(
-    { policyId: policy.policyId, policyVersion: "1", activatedByAccountId: governor, activatedAt: NOW },
-    { db },
-  );
-  process.env.MONACADO_CHECKOUT_POLICY_ID = policy.policyId;
-  return policy.policyId;
+  return await fx.referencePolicy();
 }
 
 const RISK_CONTROLS = {
@@ -298,8 +284,8 @@ interface Scene {
   internalListingId: string;
 }
 
-async function scene(opts: { accept?: boolean; activate?: boolean } = {}): Promise<Scene> {
-  const item = await listed();
+async function scene(opts: { accept?: boolean; activate?: boolean; terms?: typeof TERMS } = {}): Promise<Scene> {
+  const item = await listed(opts.terms);
   const promoter = await fx.readyParticipant(["PROMOTER"]);
   await approvedAndAccepted(promoter, item, { accept: opts.accept !== false });
   const policyId = await configuredPolicy();
@@ -309,7 +295,6 @@ async function scene(opts: { accept?: boolean; activate?: boolean } = {}): Promi
 
   const created = await listingCall(handleCreatePromotedListingRequest as never, promoter, { productRef: item.productRef }, {
     storefrontHandle: handle,
-    retail: { amount: "59.00", currency: "USD" },
   });
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   const listingRef = created.body.listingRef as string;
@@ -539,12 +524,12 @@ describeDb("Phase 1.46 — first complete promoted sale", () => {
           offerSourceRecordId: bound.governing.offerSourceRecordId,
           offerSourceRecordVersion: bound.governing.economicsVersion,
         },
-        quote: { quotedCommercialRetailAmountMinorUnits: 5_900 },
+        quote: { quotedCommercialRetailAmountMinorUnits: 4_000 },
       });
 
       const { begun, port } = await begin(s, placedAt);
       expect(begun.order.lifecycle).toBe("PENDING_PAYMENT");
-      expect(port.requests[0]!.amountMinorUnits).toBe(5_900);
+      expect(port.requests[0]!.amountMinorUnits).toBe(4_000);
       const orderRow = await db.order.findUniqueOrThrow({ where: { id: begun.order.orderId } });
       expect(orderRow).toMatchObject({
         transactionType: "PROMOTED",
@@ -570,29 +555,34 @@ describeDb("Phase 1.46 — first complete promoted sale", () => {
         offerSourceRecordVersion: bound.governing.economicsVersion,
       });
 
-      /* $59.00 retail; 7.5% + $1.00 → $5.43 retained (442.5 rounds HALF_UP to
-         443, plus 100); $40.00 wholesale less the $4.00 commission → $36.00 to
-         the Seller; the rest, $17.57, to the Promoter. Equal to the gate's. */
+      /* Phase 1.46C — P = $40.00, the Seller's price; 7.5% + $1.00 → $4.00
+         retained (300 + 100); W = $36.00; the frozen C = $3.60 to the Promoter;
+         W − C = $32.40 to the Seller. No spread. Equal to the gate's. */
+      expect(snapshot.promotedPricingModel).toBe("SELLER_DEFINED_PRICE");
       const { snapshot: record } = await reconstructTransactionEconomics(snapshot.id, { db });
-      expect(record.commercialRetailAmountMinorUnits).toBe(5_900);
+      expect(record.commercialRetailAmountMinorUnits).toBe(4_000);
       expect(record.economics).toMatchObject({
         transactionType: "PROMOTED",
-        monacadoRetainedAmountMinorUnits: 543,
-        sellerProceedsMinorUnits: 3_600,
-        promoterNetProceedsMinorUnits: 1_757,
-        sellerFundedCommissionMinorUnits: 400,
-        offerWholesalePriceMinorUnits: 4_000,
+        pricingModel: "SELLER_DEFINED_PRICE",
+        monacadoRetainedAmountMinorUnits: 400,
+        morWholesaleAcquisitionAmountMinorUnits: 3_600,
+        sellerProceedsMinorUnits: 3_240,
+        promoterNetProceedsMinorUnits: 360,
+        promoterRetailSpreadMinorUnits: 0,
+        sellerFundedCommissionMinorUnits: 360,
+        offerWholesalePriceMinorUnits: 3_600,
       });
       expect(record.economics).toMatchObject({
         monacadoRetainedAmountMinorUnits: bound.economics.monacadoRetainedAmountMinorUnits,
-        promoterNetProceedsMinorUnits: bound.economics.promoterNetProceedsMinorUnits,
+        promoterNetProceedsMinorUnits: bound.economics.sellerFundedCommissionMinorUnits,
+        sellerProceedsMinorUnits: bound.economics.sellerProceedsMinorUnits,
       });
 
       const obligations = await listProceedsObligations(snapshot.id, { db });
       expect(obligations.map((o) => [o.party, o.participantId, o.amountMinorUnits]).sort()).toEqual(
         [
-          ["PROMOTER", s.promoter.participantId, 1_757],
-          ["SELLER", s.item.seller.participantId, 3_600],
+          ["PROMOTER", s.promoter.participantId, 360],
+          ["SELLER", s.item.seller.participantId, 3_240],
         ].sort(),
       );
 
@@ -609,7 +599,7 @@ describeDb("Phase 1.46 — first complete promoted sale", () => {
       expect(response.body).toMatchObject({ disposition: "SALE_RECORDED" });
       const snapshot = await db.transactionEconomicSnapshot.findFirstOrThrow({ where: { orderId: begun.order.orderId } });
       expect(snapshot.promotionOfferAcceptanceId).not.toBeNull();
-      expect(snapshot.promoterNetProceedsMinorUnits).toBe(BigInt(1_757));
+      expect(snapshot.promoterNetProceedsMinorUnits).toBe(BigInt(360));
     });
   });
 
@@ -643,7 +633,7 @@ describeDb("Phase 1.46 — first complete promoted sale", () => {
         internalListingId: s.internalListingId,
         purchasable: true,
         currency: "USD",
-        buyerTotalMinorUnits: 5_900,
+        buyerTotalMinorUnits: 4_000,
         blockingReasons: [],
       });
       const json = JSON.stringify(view);
@@ -651,6 +641,62 @@ describeDb("Phase 1.46 — first complete promoted sale", () => {
         expect(json).not.toContain(secret);
       }
       expect(json).not.toMatch(/mon:(mpart|acct|pauth|pofacc|offer|srec):/);
+    });
+  });
+
+  describe("Phase 1.46C — W at commitment under the policy then in force; C frozen (D12, §20.4)", () => {
+    it("a sale after a governed policy change derives W under the new version; C is unchanged and the reference is history", async () => {
+      const s = await scene();
+      expect(await fx.adoptPolicyVersion({ retainedPercentageBasisPoints: 2_000, retainedFixedAmountMinorUnits: 100 })).toBe("2");
+      const { begun } = await begin(s);
+      expect((await webhook(succeeded(begun.order.orderId, next()))).body).toMatchObject({ disposition: "SALE_RECORDED" });
+      const snapshot = await db.transactionEconomicSnapshot.findFirstOrThrow({ where: { orderId: begun.order.orderId } });
+      /* Under version 2 (20% + $1.00): retained 900; W = 3100; C = 360 still
+         fits and is paid unchanged; the Seller bears the change: 3100 − 360. */
+      expect(snapshot).toMatchObject({
+        policyVersion: "2",
+        commercialRetailAmountMinorUnits: 4_000n,
+        monacadoRetainedAmountMinorUnits: 900n,
+        morWholesaleAcquisitionAmountMinorUnits: 3_100n,
+        sellerFundedCommissionMinorUnits: 360n,
+        promoterNetProceedsMinorUnits: 360n,
+        sellerProceedsMinorUnits: 2_740n,
+        promotedPricingModel: "SELLER_DEFINED_PRICE",
+      });
+      const version = await db.offerSourceRecordVersionRow.findFirstOrThrow({
+        where: { offer: { offerRef: s.item.offerRef }, sourceRecordVersion: snapshot.offerSourceRecordVersion! },
+      });
+      expect(version).toMatchObject({ calculatedCommissionMinorUnits: 360n, referenceWholesaleMinorUnits: 3_600n, referencePolicyVersion: "1" });
+      expect((await reconstructTransactionEconomics(snapshot.id, { db })).matches).toBe(true);
+    });
+
+    it("C > W at commitment refuses, writes no Order, owes the Seller one notice, and never adjusts C — a buyer view records nothing", async () => {
+      const s = await scene({ terms: FIXED_35 });
+      await fx.adoptPolicyVersion({ retainedPercentageBasisPoints: 2_000, retainedFixedAmountMinorUnits: 100 });
+      /* W under version 2 = 4000 − 900 = 3100 < C = 3500. */
+      const notices = () =>
+        db.notificationObligation.findMany({
+          where: { recipientParticipantId: s.item.seller.participantId, category: "OFFER_COMMERCIAL_CONFLICT" },
+        });
+
+      const view = await readListingCheckoutView({ internalListingId: s.internalListingId, policyId: s.policyId, now: next() }, { db });
+      expect(view).toMatchObject({ purchasable: false });
+      expect(await notices()).toHaveLength(0);
+
+      const before = await db.order.count();
+      const refused = await rejection(begin(s));
+      expect(refused).toBeInstanceOf(ListingNotPurchasableError);
+      expect((refused as ListingNotPurchasableError).blockingReasons).toContain("COMMISSION_EXCEEDS_WHOLESALE");
+      expect(await db.order.count()).toBe(before);
+      expect(await notices()).toHaveLength(1);
+      expect((await notices())[0]).toMatchObject({ subjectKind: "OFFER", subjectVersionRef: "1", contextCode: "COMMISSION_EXCEEDS_WHOLESALE" });
+
+      /* Every further refused commitment against the same version owes no second notice. */
+      await rejection(begin(s));
+      expect(await notices()).toHaveLength(1);
+
+      const version = await db.offerSourceRecordVersionRow.findFirstOrThrow({ where: { offer: { offerRef: s.item.offerRef } } });
+      expect(version).toMatchObject({ fixedCommissionMinorUnits: 3_500n, calculatedCommissionMinorUnits: 3_500n, referencePolicyVersion: "1" });
     });
   });
 

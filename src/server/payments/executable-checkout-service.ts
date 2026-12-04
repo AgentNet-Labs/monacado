@@ -34,6 +34,7 @@
 import "../server-only";
 import {
   prepareCheckout,
+  prepareCommittedCheckout,
   cancelOrder,
   getOrder,
   initiateOrderPayment,
@@ -163,7 +164,8 @@ export async function beginCheckout(
   const details = detailsParsed.data;
 
   /* — 1. Price, from authoritative state. Writes nothing. — */
-  const prepared = await prepareCheckout(v, policyId, deps);
+  /* Phase 1.46C — committing: a §20.4 conflict records the Seller's notice. */
+  const prepared = await prepareCommittedCheckout(v, policyId, deps);
 
   /* — 2. Risk gate, BEFORE anything is written. —
    *

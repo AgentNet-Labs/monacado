@@ -341,21 +341,19 @@ function mapData(
     };
   }
 
-  /* Phase 1.45 — a package-based promoted draft may be unpriced. Unreachable in
-     practice for the same reason as the seller-direct case above; kept as the
-     structural guarantee that no capsule is projected without a price. */
-  const promotedRetail = source.placement.retail;
-  if (promotedRetail === null) {
-    throw new ListingProjectionError("NOT_PROJECTION_ELIGIBLE", "NOT_BUYER_ACTIVE");
-  }
-  return {
-    listingType: "PROMOTED",
-    price: {
-      basePrice: promotedRetail.retailPriceMinorUnits,
-      priceCurrency: promotedRetail.retailPriceCurrency,
-    },
-    relationships,
-  };
+  /* Phase 1.46C (G1-D1; Contract §15, §18) — a promoted Listing has NO price
+     of its own. The only price it may present is the Seller-defined price of
+     the governing Offer version at an instant, which the server's promoted
+     commerce gate resolves and this pure projection is never given. The
+     placement's `retail` is legacy Promoter history and is NEVER published.
+
+     So no promoted capsule is mapped. A package-based Listing is already
+     refused above (its gate is not wired into this projection); this is the
+     structural guarantee for every promoted shape, legacy included, that no
+     public artifact can carry a Promoter price however eligibility moves. A
+     governed shape revision binding the Offer version's price is required
+     before promoted Listings publish. */
+  throw new ListingProjectionError("NOT_PROJECTION_ELIGIBLE", "NOT_BUYER_ACTIVE");
 }
 
 /**

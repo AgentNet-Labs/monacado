@@ -57,11 +57,6 @@ import {
   resolvePromotableCatalogAccess,
 } from "../src/server/marketplace/promotable-catalog-read-service";
 import { readListingCheckoutView } from "../src/server/payments/listing-checkout-view";
-import {
-  activateCommercialPolicyVersion,
-  createCommercialPolicy,
-  recordCommercialPolicyVersion,
-} from "../src/server/marketplace/commercial-policy-service";
 import { recordCommerceApproval } from "../src/server/marketplace/participant-commerce-approval-service";
 import { materializeMarketplaceSubject } from "../src/server/marketplace/participant-service";
 import { handleParticipantReadinessRequest } from "../src/server/marketplace/participant-readiness-route-handler";
@@ -208,7 +203,7 @@ const STALE_CONFIRMATION = {
   calculatedSellerGrossProceedsMinorUnits: 0,
   commissionCalculationPolicyVersion: "WHOLESALE_COMMISSION_V1",
 };
-const TERMS = { wholesalePrice: "40.00", currency: "USD", commission: { method: "PERCENT_OF_WHOLESALE", percent: "10" } };
+const TERMS = { price: "40.00", currency: "USD", commission: { method: "PERCENT_OF_WHOLESALE", percent: "10" } };
 
 function offerCall(
   handler: typeof handleCreateOfferRequest,
@@ -287,30 +282,15 @@ const listingCall = (
     { db, now: next, appOrigin: ORIGIN } as never,
   );
 
+/**
+ * The ACTIVE Commercial Policy (7.5% + $1.00, half-up) named by
+ * MONACADO_CHECKOUT_POLICY_ID. Since Phase 1.46C it is the fixture's own: Offer
+ * versions now record the exact policy version their reference wholesale was
+ * derived under (RESTRICT), so the policy must outlive every Offer row, which
+ * only the fixture's cleanup orders correctly.
+ */
 async function configuredPolicy(): Promise<string> {
-  const governor = await fx.seedOperator("commercial-policy:govern");
-  const policy = await createCommercialPolicy({ label: `P146B policy ${opaque()}`, now: NOW }, { db });
-  seededCommercialPolicies.push(policy.policyId);
-  await recordCommercialPolicyVersion(
-    {
-      policyId: policy.policyId,
-      policyVersion: "1",
-      currency: "USD",
-      retainedPercentageBasisPoints: 750,
-      retainedFixedAmountMinorUnits: 100,
-      roundingPolicy: "HALF_UP_TO_MINOR_UNIT",
-      effectiveFrom: NOW,
-      recordedByAccountId: governor,
-      recordedAt: NOW,
-    },
-    { db },
-  );
-  await activateCommercialPolicyVersion(
-    { policyId: policy.policyId, policyVersion: "1", activatedByAccountId: governor, activatedAt: NOW },
-    { db },
-  );
-  process.env.MONACADO_CHECKOUT_POLICY_ID = policy.policyId;
-  return policy.policyId;
+  return await fx.referencePolicy();
 }
 
 // — Cleanup: only this suite's rows, children first —
@@ -415,7 +395,6 @@ describeDb("Phase 1.46B — Marketplace Go-Live Eligibility", () => {
     expect((await goLive(promoter, promoterShop)).status).toBe(200);
     const created = await listingCall(handleCreatePromotedListingRequest as never, promoter, { productRef: product.productRef }, {
       storefrontHandle: promoterShop,
-      retail: { amount: "59.00", currency: "USD" },
     });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     const listingRef = created.body.listingRef as string;
@@ -580,7 +559,6 @@ describeDb("Phase 1.46B — Marketplace Go-Live Eligibility", () => {
 
       const created = await listingCall(handleCreatePromotedListingRequest as never, promoter, { productRef: product.productRef }, {
         storefrontHandle: shop,
-        retail: { amount: "59.00", currency: "USD" },
       });
       expect(created.status, JSON.stringify(created.body)).toBe(201);
       const refused = await listingCall(handleActivatePromotedListingRequest as never, promoter, { listingRef: created.body.listingRef as string }, {
@@ -626,7 +604,6 @@ describeDb("Phase 1.46B — Marketplace Go-Live Eligibility", () => {
       expect((await goLive(promoter, shop)).status).toBe(200);
       const created = await listingCall(handleCreatePromotedListingRequest as never, promoter, { productRef: product.productRef }, {
         storefrontHandle: shop,
-        retail: { amount: "59.00", currency: "USD" },
       });
       expect(created.status, JSON.stringify(created.body)).toBe(201);
 

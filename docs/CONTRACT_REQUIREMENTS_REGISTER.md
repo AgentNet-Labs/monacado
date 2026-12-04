@@ -13,7 +13,8 @@
 > (Seller shipping profiles and automatic fulfillment bundling; resolves D22,
 > narrows D6; corrected 2026-11-09 to separate physical shipments from
 > shipping-fee aggregation; finalized 2026-11-11: origin default, Product-line
-> semantics, D24 and D25 resolved).
+> semantics, D24 and D25 resolved), and the **D18 ruling** (2026-12-04:
+> percentage commissions use reference wholesale).
 >
 > **This is a requirements specification, not a contract.** It is the brief for
 > drafting and legal review. Nothing here is legal advice, and nothing here
@@ -62,7 +63,7 @@ Responsible party: Monacado (buyer) and Seller (supplier).
 | A7 | Product representations and warranties (conformity, legality, IP, safety, accurate content) | §17.1 (pillar 3) | LEGAL | — | — | Product-category rules |
 | A8 | Seller fulfillment obligations on Monacado's behalf; service standards | §20.1, §17.1 (pillar 4) | APPROVED (intent) / LEGAL | SHIP | Tracking / delivery evidence | Agreement D |
 | A9 | Shipping compensation per Agreement D: under Model A, the Seller-defined charge the Seller's governing fee policy produces for each shipping pricing group, independent of wholesale and commission; no true-up for actual label cost in either direction; no duplicate reimbursement when Monacado supplies the label | §20.1, §20.13 | APPROVED (G1-S) | CART-1 (record), SHIP (payable) | Pricing-group compensation column; ledger invariant | D6 (Model B residual) |
-| A10 | Promotional compensation: the Seller sets the commission `C` (fixed, or a percentage of a basis amount stated by the Offer version) and funds it out of the wholesale acquisition price `W`; the amount is fixed by the Offer version and never changes with wholesale terms; `C ≤ W` at commitment; Seller net `W − C`; Promotion Authorization and Promoter acceptance govern; no Promoter pricing | §15–§16.3, §17.3, §18 | APPROVED (G1-D1, G1-M) / OPEN (percentage basis) | authorization and acceptance exist; D1 economics: 1.46B | Snapshot: Offer version, authorization, acceptance; cart commitment lot | D18 |
+| A10 | Promotional compensation: the Seller sets the commission `C` (fixed, or a percentage of reference wholesale `W_ref` derived from `P` under the Commercial Policy version applicable at Offer-version authoring) and funds it out of the wholesale acquisition price `W`; the Offer version records `P`, `W_ref`, policy version, rate, rounding basis, and `C`; `C` is frozen for the version and never changes with final price, wholesale terms, or policy; `C ≤ W` at commitment, else promotion is suspended and the Seller notified, with no automatic adjustment; historical percentage versions lacking that evidence cannot become newly promotable; Seller net `W − C`; Promotion Authorization and Promoter acceptance govern; no Promoter pricing | §15–§16.3, §17.3, §18, §20.4 | APPROVED (G1-D1, G1-M, D18) | authorization and acceptance exist; D1 economics and D18 basis: 1.46C; `C > W` availability: CART-1 | Offer version: `P`, `W_ref`, policy version, rate, rounding basis, `C`; snapshot: Offer version, authorization, acceptance; cart commitment lot | — (D18 resolved 2026-12-04) |
 | A11 | Returns, defects, recalls, and supplier remedies; Monacado bears the Buyer remedy, and recovery from the Seller requires a stated contractual ground | §17.1 (pillar 3), §22, §25.1 | OPEN / LEGAL | T3c (recovery events) | Recovery journal cites the clause | D4, D8 |
 | A12 | Chargeback recovery and indemnity, if any, as separate contractual events; never automatic | §25.1 | OPEN / LEGAL | T3c | — | D4, D9 |
 | A13 | Monacado Chargeback Fee, if retained | §25.2, §26 | LEGAL | exists (assessment, TEST) | Fee policy version | D9 |
@@ -83,7 +84,7 @@ Responsible party: Monacado and Promoter.
 | --- | --- | --- | --- | --- | --- | --- |
 | B1 | Promoter is an independent marketer, not an employee, agent of the Buyer, or seller of record | §17, §18 | LEGAL | — | — | Worker-classification review |
 | B2 | Promotion requires Seller Promotion Authorization `APPROVED` and acceptance of the exact Offer package | §16–§16.3, §19 | APPROVED | exists | Snapshot: authorization and acceptance ids | — |
-| B3 | Compensation is exactly the Seller-authorized commission `C`, on the basis explicitly agreed in the Offer, never on Monacado's retail price; no retail spread | §17.3, §18 | APPROVED (G1-D1, G1-M) | 1.46B (today's code still computes a spread) | Snapshot identity Seller + Promoter + Monacado = `F` | D18 |
+| B3 | Compensation is exactly the Seller-authorized commission `C` frozen on the Offer version — fixed, or a percentage of reference wholesale `W_ref` at authoring — never on Monacado's retail price; no retail spread | §17.3, §18 | APPROVED (G1-D1, G1-M, D18) | 1.46C (today's code still computes a spread) | Snapshot identity Seller + Promoter + Monacado = `F` | — (D18 resolved 2026-12-04) |
 | B4 | Monacado final-price adjustments never change Promoter compensation | §15, §17.3 | APPROVED | 1.46B+ | Snapshot Seller-defined vs final | D3 |
 | B4a | **The Promoter has no pricing authority**: it may not set, change, or propose a binding price, create an unauthorized discount, alter wholesale or commission, create a spread, or override Monacado's price; it may present and market the Product | §15 | APPROVED (G1-D1) | D1 implementation (remove Promoter price fields and route) | No writable Promoter price field | — |
 | B5 | Commission payment terms, holds, reserves, restrictions — by reference to Agreement E | §31.3–§31.5 | APPROVED (structure) | T2b, T3a | — | D5 |

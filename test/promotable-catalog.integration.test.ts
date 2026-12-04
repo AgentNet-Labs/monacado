@@ -67,7 +67,7 @@ const next = (): string => new Date(BASE + (minute += 10) * 60_000).toISOString(
 const plus = (from: string, minutes: number): string => new Date(Date.parse(from) + minutes * 60_000).toISOString();
 
 type Commission = { method: "PERCENT_OF_WHOLESALE"; percent: string } | { method: "FIXED_AMOUNT"; amount: string };
-const terms = (wholesalePrice: string, commission: Commission) => ({ wholesalePrice, currency: "USD", commission });
+const terms = (price: string, commission: Commission) => ({ price, currency: "USD", commission });
 const pct = (percent: string): Commission => ({ method: "PERCENT_OF_WHOLESALE", percent });
 const fixed = (amount: string): Commission => ({ method: "FIXED_AMOUNT", amount });
 
@@ -200,18 +200,19 @@ describeDb("Phase 1.43 — Promotable Catalog", () => {
         sellerMName: await mNameOf(seller),
         summary: "14 oz artisan ceramic mug",
         deliveryMode: "PHYSICAL",
+        /* D18 — 10% of W_ref (4000 − 400 = 3600) = 360, frozen (Phase 1.46C). */
         terms: {
-          wholesalePriceMinorUnits: 4000,
+          sellerPriceMinorUnits: 4000,
           currency: "USD",
           commission: { method: "PERCENT_OF_WHOLESALE", commissionBasisPoints: 1000 },
-          calculatedCommissionMinorUnits: 400,
+          calculatedCommissionMinorUnits: 360,
         },
         termsInForce: "STANDING",
         standardTerms: {
-          wholesalePriceMinorUnits: 4000,
+          sellerPriceMinorUnits: 4000,
           currency: "USD",
           commission: { method: "PERCENT_OF_WHOLESALE", commissionBasisPoints: 1000 },
-          calculatedCommissionMinorUnits: 400,
+          calculatedCommissionMinorUnits: 360,
         },
         promotion: null,
         authorization: "NONE",
@@ -324,7 +325,7 @@ describeDb("Phase 1.43 — Promotable Catalog", () => {
     const digital = await listed(s2, { name: "Pattern", deliveryMode: "DIGITAL" }, terms("25.00", pct("40"))); // $10.00
     expect(refsOf((await page(promoter, { delivery: "DIGITAL" })).cards)).toEqual([digital.productRef]);
     expect(refsOf((await page(promoter, { delivery: "physical", sort: "NAME" })).cards)).toEqual([cheap.productRef, dear.productRef]);
-    expect(refsOf((await page(promoter, { wholesaleMin: "20", wholesaleMax: "90.00", sort: "NAME" })).cards)).toEqual([
+    expect(refsOf((await page(promoter, { priceMin: "20", priceMax: "90.00", sort: "NAME" })).cards)).toEqual([
       dear.productRef,
       digital.productRef,
     ]);
@@ -338,19 +339,21 @@ describeDb("Phase 1.43 — Promotable Catalog", () => {
   it("every sort, with productRef breaking ties; NEWEST is the Offer's activation", async () => {
     const s1 = await fx.readySeller();
     const s2 = await fx.readySeller();
-    const a = await listed(s1, { name: "Bowl" }, terms("30.00", pct("10"))); // $3.00
+    /* D18 — a percentage is of W_ref: 10% × 2675 = 267.5 → $2.68 (half-up);
+       25% × W_ref(1200) = 25% × 1010 = 252.5 → $2.53. */
+    const a = await listed(s1, { name: "Bowl" }, terms("30.00", pct("10"))); // $2.68
     const b = await listed(s2, { name: "apple tray" }, terms("30.00", fixed("6.00"))); // $6.00
-    const c = await listed(s1, { name: "Éclair dish" }, terms("12.00", pct("25"))); // $3.00
+    const c = await listed(s1, { name: "Éclair dish" }, terms("12.00", pct("25"))); // $2.53
     const [m1, m2] = [await mNameOf(s1), await mNameOf(s2)];
     const tie = (x: Listed, y: Listed) => [x.productRef, y.productRef].sort();
     const sorted = async (sort: string) => refsOf((await page(promoter, { sort })).cards);
     expect(await sorted("NEWEST")).toEqual([c.productRef, b.productRef, a.productRef]);
     expect(await sorted("NAME")).toEqual([b.productRef, a.productRef, c.productRef]);
     expect(await sorted("SELLER")).toEqual(m1 < m2 ? [...tie(a, c), b.productRef] : [b.productRef, ...tie(a, c)]);
-    expect(await sorted("WHOLESALE_LOW")).toEqual([c.productRef, ...tie(a, b)]);
-    expect(await sorted("WHOLESALE_HIGH")).toEqual([...tie(a, b), c.productRef]);
-    expect(await sorted("COMMISSION_HIGH")).toEqual([b.productRef, ...tie(a, c)]);
-    expect(await sorted("COMMISSION_LOW")).toEqual([...tie(a, c), b.productRef]);
+    expect(await sorted("PRICE_LOW")).toEqual([c.productRef, ...tie(a, b)]);
+    expect(await sorted("PRICE_HIGH")).toEqual([...tie(a, b), c.productRef]);
+    expect(await sorted("COMMISSION_HIGH")).toEqual([b.productRef, a.productRef, c.productRef]);
+    expect(await sorted("COMMISSION_LOW")).toEqual([c.productRef, a.productRef, b.productRef]);
   });
 
   it("24 per page; the cursor continues the same order and covers every entry exactly once", async () => {
@@ -359,7 +362,7 @@ describeDb("Phase 1.43 — Promotable Catalog", () => {
     for (let i = 0; i < 30; i += 1) {
       all.push((await listed(sellers[i % 2]!, { name: `Item ${String(i).padStart(2, "0")}` }, terms(`${10 + (i % 4)}.00`, pct("10")))).productRef);
     }
-    for (const sort of ["NEWEST", "NAME", "WHOLESALE_LOW", "COMMISSION_HIGH", "SELLER"]) {
+    for (const sort of ["NEWEST", "NAME", "PRICE_LOW", "COMMISSION_HIGH", "SELLER"]) {
       const at = next();
       const first = await page(promoter, { sort }, at);
       expect(first.cards, sort).toHaveLength(24);
@@ -377,7 +380,7 @@ describeDb("Phase 1.43 — Promotable Catalog", () => {
       expect(other.cursorIgnored, sort).toBe(true);
       expect(other.cards, sort).toHaveLength(24);
     }
-  });
+  }, 30_000); // 30 Products through the real paths; failed the 5 s default before 1.46C too.
 
   it("long non-ASCII names under NAME: the cursor stays readable and pages cover every entry exactly once", async () => {
     const seller = await fx.readySeller();
@@ -405,7 +408,7 @@ describeDb("Phase 1.43 — Promotable Catalog", () => {
     const item = await listed(seller, {}, terms("50.00", pct("20")));
     const at = next();
     const window = { effectiveFrom: plus(at, 60), effectiveUntil: plus(at, 120) };
-    const body = { expectedVersion: "1", wholesalePrice: "40.00", ...window };
+    const body = { expectedVersion: "1", price: "40.00", ...window };
     const asked = await offerCall(handleSchedulePromotionRequest, seller, item, body, at);
     expect(asked.status).toBe(409);
     expect((await offerCall(handleSchedulePromotionRequest, seller, item, { ...body, confirmation: asked.body.disclosure }, at)).status).toBe(201);
@@ -414,14 +417,14 @@ describeDb("Phase 1.43 — Promotable Catalog", () => {
     const [upcomingCard] = (await page(promoter, {}, before)).cards;
     expect(upcomingCard).toMatchObject({
       termsInForce: "STANDING",
-      terms: { wholesalePriceMinorUnits: 5000, calculatedCommissionMinorUnits: 1000 },
-      standardTerms: { wholesalePriceMinorUnits: 5000, calculatedCommissionMinorUnits: 1000 },
-      promotion: { wholesalePriceMinorUnits: 4000, calculatedCommissionMinorUnits: 800, ...window, inForce: false },
+      terms: { sellerPriceMinorUnits: 5000, calculatedCommissionMinorUnits: 905 },
+      standardTerms: { sellerPriceMinorUnits: 5000, calculatedCommissionMinorUnits: 905 },
+      promotion: { sellerPriceMinorUnits: 4000, calculatedCommissionMinorUnits: 720, ...window, inForce: false },
     });
     const upcoming = await readPromotableCatalogDetail(db, await viewerOf(promoter), item.productRef, before);
     expect(upcoming).toMatchObject({
-      standardTerms: { wholesalePriceMinorUnits: 5000 },
-      promotion: { wholesalePriceMinorUnits: 4000, ...window, inForce: false },
+      standardTerms: { sellerPriceMinorUnits: 5000 },
+      promotion: { sellerPriceMinorUnits: 4000, ...window, inForce: false },
       termsAcceptance: null, // no APPROVED authorization: nothing to accept
     });
 
@@ -429,20 +432,20 @@ describeDb("Phase 1.43 — Promotable Catalog", () => {
     const [runningCard] = (await page(promoter, {}, during)).cards;
     expect(runningCard).toMatchObject({
       termsInForce: "SCHEDULED_PROMOTION",
-      terms: { wholesalePriceMinorUnits: 4000, calculatedCommissionMinorUnits: 800 },
-      standardTerms: { wholesalePriceMinorUnits: 5000, calculatedCommissionMinorUnits: 1000 },
-      promotion: { wholesalePriceMinorUnits: 4000, ...window, inForce: true },
+      terms: { sellerPriceMinorUnits: 4000, calculatedCommissionMinorUnits: 720 },
+      standardTerms: { sellerPriceMinorUnits: 5000, calculatedCommissionMinorUnits: 905 },
+      promotion: { sellerPriceMinorUnits: 4000, ...window, inForce: true },
     });
     expect(await readPromotableCatalogDetail(db, await viewerOf(promoter), item.productRef, during)).toMatchObject({
-      standardTerms: { wholesalePriceMinorUnits: 5000, calculatedCommissionMinorUnits: 1000 },
-      promotion: { wholesalePriceMinorUnits: 4000, inForce: true },
+      standardTerms: { sellerPriceMinorUnits: 5000, calculatedCommissionMinorUnits: 905 },
+      promotion: { sellerPriceMinorUnits: 4000, inForce: true },
     });
     // After the window the promotion is gone from both, and the standard terms are in force.
     const after = plus(at, 150);
     expect((await page(promoter, {}, after)).cards[0]).toMatchObject({ termsInForce: "STANDING", promotion: null });
     // Sorting and filtering read the terms in force at the instant.
-    expect((await page(promoter, { wholesaleMax: "45" }, during)).cards).toHaveLength(1);
-    expect((await page(promoter, { wholesaleMax: "45" }, before)).cards).toHaveLength(0);
+    expect((await page(promoter, { priceMax: "45" }, during)).cards).toHaveLength(1);
+    expect((await page(promoter, { priceMax: "45" }, before)).cards).toHaveLength(0);
   });
 
   it("Request to Promote goes through the unchanged 1.41 route, and the card follows the relationship", async () => {

@@ -7,8 +7,14 @@
 
 > **G1-M (2026-11-05).** The Offer version states the commission basis, and
 > its commission amount is fixed by that version alone — a wholesale change
-> never alters it (Contract §18, §20.4). Which basis a percentage applies to is
-> open (D18); until ruled only fixed commissions are computed.
+> never alters it (Contract §18, §20.4). **D18 resolved (2026-12-04):** a
+> percentage applies to the reference wholesale `W_ref`, derived from the
+> Seller's price `P` under the Commercial Policy version in force at
+> version authoring; the version records `P`, `W_ref`, the policy version, rate,
+> rounding basis, and the frozen `C`. Implemented locally by Phase 1.46C
+> ([brief](PHASE_1_46C_SELLER_PRICE_AND_COMMISSION_BASIS.md)); the body's
+> Seller-entered wholesale (§7) is superseded — legacy `PAID` versions remain
+> readable but are not newly promotable.
 
 > **Authority status (Documentation Governance 2B).** Remains **governing
 > detail** for Offer authority and terms

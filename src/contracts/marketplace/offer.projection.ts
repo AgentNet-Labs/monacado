@@ -195,6 +195,15 @@ export const OFFER_PROJECTION_ERROR_CODES = [
   "UNSUPPORTED_CAPSULE_VERSION",
   /** A mapping version other than the one this mapper implements. */
   "UNSUPPORTED_MAPPING_VERSION",
+  /**
+   * Phase 1.46C — a Seller-defined-price version. The 1.x Offer Capsule
+   * Projection Shape publishes a wholesale price; a Seller-priced version has
+   * none to publish, and its reference wholesale is Monacado's economics with
+   * the Seller, never a public claim. Refused until a governed shape revision
+   * defines what a Seller-priced Offer publishes (this mapper is not wired
+   * into publication).
+   */
+  "UNSUPPORTED_PRICE_MODEL",
 ] as const;
 export type OfferProjectionErrorCode = (typeof OFFER_PROJECTION_ERROR_CODES)[number];
 
@@ -274,6 +283,7 @@ function buildProvenance(
 /** Source wholesale price → public wholesale price. Nothing is reinterpreted. */
 function mapPrice(source: OfferSourceVersion): PublicOfferPrice {
   const price = source.terms.price;
+  if (price.type === "SELLER_DEFINED") throw new OfferProjectionError("UNSUPPORTED_PRICE_MODEL");
   return price.type === "FREE"
     ? { priceType: "FREE" }
     : {
@@ -372,6 +382,9 @@ export function projectOfferCapsule(input: {
   const eligibility = evaluateOfferProjectionEligibility({ lifecycle: context.offerLifecycle });
   if (!eligibility.eligible) {
     throw new OfferProjectionError("NOT_PROJECTION_ELIGIBLE", eligibility.reason);
+  }
+  if (source.terms.price.type === "SELLER_DEFINED") {
+    throw new OfferProjectionError("UNSUPPORTED_PRICE_MODEL");
   }
 
   const commission = mapCommission(source);

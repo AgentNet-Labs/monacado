@@ -70,7 +70,13 @@ import {
   type OfferVersionConfirmation,
 } from "../../contracts/marketplace/offer-record";
 import {
+  ReferencePricingError,
+  deriveOfferReferencePricing,
+} from "../../contracts/marketplace/offer-pricing";
+import { CommercialPolicyId } from "../../contracts/marketplace/commercial-policy";
+import {
   OFFER_CONFIRMATION_REASON_CODES,
+  OfferEconomicsError,
   OfferPromotionWindow,
   RecordedOfferLifecycleState,
   calculateOfferEconomics,
@@ -85,6 +91,7 @@ import {
   deriveOfferLifecycleState,
   derivePromotionStatus,
   evaluateOfferActivationReadiness,
+  hasCompliantOfferPricing,
   isPendingPromotionStatus,
   materialChangesBetween,
   type CreatorEconomicsConfirmation,
@@ -93,6 +100,7 @@ import {
   type OfferCommercialTerms,
   type OfferLifecycleState,
   type OfferPromotionStatus,
+  type OfferReferencePricing,
   type OfferSourceRecord,
   type OfferSourceVersion,
   type OfferTermsKind,
@@ -118,6 +126,7 @@ import {
   OfferConfirmationRequiredError,
   OfferError,
   OfferConflictError,
+  OfferCommercialPolicyUnavailableError,
   OfferNotAuthorizedError,
   OfferNotFoundError,
   OfferNotReadyError,
@@ -131,9 +140,15 @@ import {
 import {
   offerRowToSourceRecord,
   promotionWindowToColumns,
+  referencePricingToColumns,
   termsToColumns,
   versionRowToSourceVersion,
 } from "./offer-mapper";
+import {
+  CommercialPolicyNotFoundError,
+  NoActiveCommercialPolicyError,
+} from "./commercial-policy-errors";
+import { getEffectiveWholesaleAcquisitionPolicy } from "./commercial-policy-service";
 
 type Db = ReturnType<typeof getPrisma>;
 type Tx = Db | Prisma.TransactionClient;
@@ -141,6 +156,13 @@ type Tx = Db | Prisma.TransactionClient;
 export interface OfferServiceDeps {
   db?: Db;
   ids?: OfferIdProvider;
+  /**
+   * Phase 1.46C (D18) — the Commercial Policy identity a new version's
+   * reference wholesale is derived under. Defaults to the configured identity
+   * checkout prices under (`MONACADO_CHECKOUT_POLICY_ID`); its VERSION is always
+   * the one in force at the act. Never a request parameter.
+   */
+  commercialPolicyId?: string;
 }
 
 export interface OfferSnapshot {
@@ -186,19 +208,74 @@ function requireAllowedOrDisclose(
   decision: OfferAuthorityDecision,
   version: string,
   terms: OfferCommercialTerms,
+  referencePricing: OfferReferencePricing | null,
 ): void {
   if (decision.decision === "ALLOW") return;
   const reasons = [...decision.reasonCodes];
   if (reasons.every((r) => (OFFER_CONFIRMATION_REASON_CODES as readonly string[]).includes(r))) {
-    const economics = calculateOfferEconomics(terms);
+    const economics = calculateOfferEconomics(terms, referencePricing);
     throw new OfferConfirmationRequiredError(decision.capability, reasons, {
       version,
       calculatedCommissionMinorUnits: economics.calculatedCommissionMinorUnits,
       calculatedSellerGrossProceedsMinorUnits: economics.calculatedCreatorGrossProceedsMinorUnits,
       commissionCalculationPolicyVersion: economics.commissionCalculationPolicyVersion,
+      referenceWholesaleMinorUnits: referencePricing?.referenceWholesaleMinorUnits ?? null,
+      referencePolicyVersion: referencePricing?.commercialPolicyVersion ?? null,
     });
   }
   throw new OfferNotAuthorizedError(decision.capability, reasons);
+}
+
+/**
+ * Phase 1.46C (G1-D1, D18) — price a new Offer version at the act's instant.
+ *
+ * Resolves the Commercial Policy version IN FORCE now (the platform default:
+ * no Seller-specific wholesale agreement exists), derives `W_ref` from the
+ * Seller's `P` under it, and checks that the commission — computed on `W_ref`,
+ * half-up, by the one calculator — does not exceed it. The result is recorded
+ * on the version and never recomputed: a later policy change touches no
+ * existing version (D18-3). At commitment `W` is derived again under the terms
+ * then in force (§20.4, D12); nothing here governs that.
+ *
+ * Refusals: no policy in force → `OfferCommercialPolicyUnavailableError` (a
+ * platform condition, never a fallback rate); `P` too small to cover Monacado's
+ * retention → `InvalidOfferInputError([<prefix>.price])`; the commission above
+ * `W_ref` → `InvalidOfferInputError([<prefix>.commission])`.
+ */
+async function priceOfferVersionIn(
+  tx: Tx,
+  terms: OfferCommercialTerms,
+  pathPrefix: string,
+  deps: OfferServiceDeps,
+): Promise<OfferReferencePricing> {
+  const configured = CommercialPolicyId.safeParse(deps.commercialPolicyId ?? process.env.MONACADO_CHECKOUT_POLICY_ID ?? "");
+  if (!configured.success) throw new OfferCommercialPolicyUnavailableError();
+  let policy;
+  try {
+    policy = await getEffectiveWholesaleAcquisitionPolicy(configured.data, { db: tx as Db });
+  } catch (error) {
+    if (error instanceof NoActiveCommercialPolicyError || error instanceof CommercialPolicyNotFoundError) {
+      throw new OfferCommercialPolicyUnavailableError(error);
+    }
+    throw error;
+  }
+  let referencePricing: OfferReferencePricing;
+  try {
+    referencePricing = deriveOfferReferencePricing({ terms, policy });
+  } catch (error) {
+    if (error instanceof ReferencePricingError) {
+      if (error.code === "POLICY_CURRENCY_MISMATCH") throw new OfferCommercialPolicyUnavailableError(error);
+      throw new InvalidOfferInputError([`${pathPrefix}.price`]);
+    }
+    throw error;
+  }
+  try {
+    calculateOfferEconomics(terms, referencePricing);
+  } catch (error) {
+    if (error instanceof OfferEconomicsError) throw new InvalidOfferInputError([`${pathPrefix}.commission`]);
+    throw error;
+  }
+  return referencePricing;
 }
 
 /** Errors that pass through unwrapped; anything else is a persistence failure. */
@@ -484,13 +561,16 @@ async function insertVersion(
     supersedes: string | null;
     termsKind: OfferTermsKind;
     terms: OfferCommercialTerms;
+    /** Phase 1.46C — always present: every NEW version is Seller-priced. */
+    referencePricing: OfferReferencePricing;
     window: OfferPromotionWindow | null;
     basisStandingVersion: string | null;
     actingAccountId: string;
     recordedAt: Date;
   },
 ): Promise<void> {
-  const economics = calculateOfferEconomics(version.terms);
+  /* `C` frozen here, on W_ref, and stored; never recomputed on read (D18-2). */
+  const economics = calculateOfferEconomics(version.terms, version.referencePricing);
   await tx.offerSourceRecordVersionRow.create({
     data: {
       offerSourceRecordId: offer.offerSourceRecordId,
@@ -505,6 +585,7 @@ async function insertVersion(
       termsKind: version.termsKind,
       basisStandingVersion: version.basisStandingVersion,
       ...termsToColumns(version.terms),
+      ...referencePricingToColumns(version.referencePricing),
       ...promotionWindowToColumns(version.window),
       calculatedCommissionMinorUnits: BigInt(economics.calculatedCommissionMinorUnits),
       calculatedCreatorGrossProceedsMinorUnits: BigInt(economics.calculatedCreatorGrossProceedsMinorUnits),
@@ -589,6 +670,7 @@ async function assertReadyToGoLive(
   tx: Prisma.TransactionClient,
   internalProductId: string,
   sellerParticipantId: string,
+  standingVersion: OfferSourceVersion,
 ): Promise<void> {
   const [product, readiness, standing] = await Promise.all([
     readProductLifecycleIn(tx, internalProductId),
@@ -611,6 +693,10 @@ async function assertReadyToGoLive(
             sellerRoleStatus: readiness.participant.sellerRoleStatus,
             commerceApproval: readiness.participant.commerceApproval,
           },
+    /* Phase 1.46C (D18-5) — a legacy standing version, with no Seller-defined
+       price and no recorded commission basis, cannot go live. The Seller
+       revises it; the history is never reinterpreted to make it pass. */
+    standingPricingCompliant: hasCompliantOfferPricing(standingVersion),
   });
   if (!verdict.ready) throw new OfferNotReadyError(verdict.blockers);
   await assertOfferMayBecomeCommerciallyLive(tx, sellerParticipantId);
@@ -760,6 +846,7 @@ export async function createOfferAs(
       await tx.offer.update({ where: { internalOfferId: gate.endedHolderId }, data: { nonTerminalForProductId: null } });
     }
 
+    const referencePricing = await priceOfferVersionIn(tx, terms, "terms", deps);
     const internalOfferId = ids.nextInternalOfferId();
     const offer = await tx.offer.create({
       data: {
@@ -778,6 +865,7 @@ export async function createOfferAs(
       supersedes: null,
       termsKind: "STANDING",
       terms,
+      referencePricing,
       window: null,
       basisStandingVersion: null,
       actingAccountId: actor.accountId,
@@ -817,6 +905,7 @@ export async function reviseOfferTermsAs(
     if (changed.length === 0) throw new NoMaterialOfferChangeError();
 
     const label = nextLabel(state);
+    const referencePricing = await priceOfferVersionIn(tx, terms, "terms", deps);
     requireAllowedOrDisclose(
       canChangeOfferTerms({
         ...(await authorityFacts(tx, actor.accountId, state)),
@@ -825,11 +914,13 @@ export async function reviseOfferTermsAs(
           offerSourceRecordId: state.offer.offerSourceRecordId,
           sourceRecordVersion: label,
           terms,
+          referencePricing,
           confirmation: bindConfirmation(state.offer, data.confirmation),
         },
       }),
       label,
       terms,
+      referencePricing,
     );
 
     await insertVersion(tx, state.offer, {
@@ -837,6 +928,7 @@ export async function reviseOfferTermsAs(
       supersedes: String(state.versionCount),
       termsKind: "STANDING",
       terms,
+      referencePricing,
       window: null,
       basisStandingVersion: null,
       actingAccountId: actor.accountId,
@@ -874,13 +966,15 @@ export async function activateOfferAs(
           offerSourceRecordId: state.offer.offerSourceRecordId,
           sourceRecordVersion: state.standing.sourceRecordVersion,
           terms: state.standing.terms,
+          referencePricing: state.standing.referencePricing,
           confirmation: bindConfirmation(state.offer, data.confirmation),
         },
       }),
       state.standing.sourceRecordVersion,
       state.standing.terms,
+      state.standing.referencePricing,
     );
-    await assertReadyToGoLive(tx, state.offer.internalProductId, sellerParticipantId);
+    await assertReadyToGoLive(tx, state.offer.internalProductId, sellerParticipantId, state.standing);
     await appendAct(tx, ids, state, {
       act: "ACTIVATE",
       from: lifecycle,
@@ -936,7 +1030,7 @@ export async function resumeOfferAs(
     if (data.expectedVersion !== state.offer.currentSourceRecordVersion) throw new OfferVersionStaleError();
     const lifecycle = lifecycleAt(state, data.now);
     requireAllowed(canResumeOffer({ ...(await authorityFacts(tx, actor.accountId, state)), lifecycle }));
-    await assertReadyToGoLive(tx, state.offer.internalProductId, sellerParticipantId);
+    await assertReadyToGoLive(tx, state.offer.internalProductId, sellerParticipantId, state.standing);
     await appendAct(tx, ids, state, {
       act: "RESUME",
       from: lifecycle,
@@ -982,6 +1076,7 @@ async function mintPromotion(
   ctx: { tx: Prisma.TransactionClient; product: { productRef: string }; state: OfferStateRead },
   actor: { accountId: string },
   data: SchedulePromotionInput,
+  deps: OfferServiceDeps,
 ): Promise<OfferActResult> {
   const { tx, state } = ctx;
   if (data.expectedVersion !== state.offer.currentSourceRecordVersion) throw new OfferVersionStaleError();
@@ -992,11 +1087,18 @@ async function mintPromotion(
   if (Date.parse(window.data.effectiveFrom) < Date.parse(data.now)) {
     throw new InvalidOfferInputError(["effectiveFrom"]);
   }
-  const wholesale = usdMinorUnits(data.wholesalePrice);
-  if (wholesale === null) throw new InvalidOfferInputError(["wholesalePrice"]);
-  const terms = parseTerms(promotionTermsFrom(state.standing.terms, wholesale), "promotion");
+  const price = usdMinorUnits(data.price);
+  if (price === null) throw new InvalidOfferInputError(["price"]);
+  /* Phase 1.46C (D18-5) — a promotion is built on Seller-priced standing terms
+     only; a legacy standing version must first be revised by the Seller. */
+  const candidate = promotionTermsFrom(state.standing.terms, price);
+  if (candidate === null) throw new OfferNotReadyError(["OFFER_PRICING_PROVENANCE_MISSING"]);
+  const terms = parseTerms(candidate, "promotion");
 
   const label = nextLabel(state);
+  /* A promotion carries its OWN W_ref and frozen C, derived from its own P
+     under the policy in force when the Seller schedules it. */
+  const referencePricing = await priceOfferVersionIn(tx, terms, "promotion", deps);
   requireAllowedOrDisclose(
     canSchedulePromotion({
       ...(await authorityFacts(tx, actor.accountId, state)),
@@ -1005,11 +1107,13 @@ async function mintPromotion(
         offerSourceRecordId: state.offer.offerSourceRecordId,
         sourceRecordVersion: label,
         terms,
+        referencePricing,
         confirmation: bindConfirmation(state.offer, data.confirmation),
       },
     }),
     label,
     terms,
+    referencePricing,
   );
 
   await insertVersion(tx, state.offer, {
@@ -1017,6 +1121,7 @@ async function mintPromotion(
     supersedes: String(state.versionCount),
     termsKind: "SCHEDULED_PROMOTION",
     terms,
+    referencePricing,
     window: window.data,
     basisStandingVersion: state.standing.sourceRecordVersion,
     actingAccountId: actor.accountId,
@@ -1040,7 +1145,7 @@ export async function schedulePromotionAs(
   return await withOwnedOffer(db, "schedulePromotion", actor, data, async (ctx) => {
     const status = promotionStatusAt(ctx.state, data.now);
     if (status !== null && isPendingPromotionStatus(status)) throw new OfferPromotionPendingError();
-    return await mintPromotion(ctx, actor, data);
+    return await mintPromotion(ctx, actor, data, deps);
   });
 }
 
@@ -1059,7 +1164,7 @@ export async function replacePromotionAs(
     if (data.expectedPromotionVersion !== ctx.state.offer.currentPromotionVersion) throw new OfferVersionStaleError();
     if (promotionStatusAt(ctx.state, data.now) !== "SCHEDULED") throw new OfferPromotionNotReplaceableError();
     const { expectedPromotionVersion: _expected, ...schedule } = data;
-    return await mintPromotion(ctx, actor, schedule);
+    return await mintPromotion(ctx, actor, schedule, deps);
   });
 }
 

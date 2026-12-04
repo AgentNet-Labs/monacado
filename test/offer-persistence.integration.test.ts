@@ -99,8 +99,8 @@ const next = (): string => new Date(BASE + (minute += 1) * 60_000).toISOString()
 const plus = (from: string, hours: number): string => new Date(Date.parse(from) + hours * 3_600_000).toISOString();
 
 /** $50.00 wholesale, 20% commission: $10.00 to the Promoter, $40.00 to the Seller. */
-const TERMS = { wholesalePrice: "50.00", currency: "USD", commission: { method: "PERCENT_OF_WHOLESALE", percent: "20" } };
-const REPRICED = { ...TERMS, wholesalePrice: "60.00" };
+const TERMS = { price: "50.00", currency: "USD", commission: { method: "PERCENT_OF_WHOLESALE", percent: "20" } };
+const REPRICED = { ...TERMS, price: "60.00" };
 
 const as = (actor: { accountId: string }) => ({ accountId: actor.accountId });
 
@@ -176,13 +176,13 @@ async function stateOf(internalOfferId: string) {
 }
 
 /** Schedule a promotion through the two-step confirmation. */
-async function schedule(o: Ready, window: { from: string; until: string }, wholesalePrice = "40.00", now = next()) {
+async function schedule(o: Ready, window: { from: string; until: string }, price = "40.00", now = next()) {
   const offer = await db.offer.findUniqueOrThrow({ where: { internalOfferId: o.internalOfferId } });
   const body = {
     productRef: o.product.productRef,
     offerRef: o.offerRef,
     expectedVersion: offer.currentSourceRecordVersion,
-    wholesalePrice,
+    price,
     effectiveFrom: window.from,
     effectiveUntil: window.until,
     now,
@@ -215,11 +215,24 @@ describeDb("Offer persistence and Seller acts (Phase 1.42)", () => {
       termsKind: "STANDING",
       promotionWindow: null,
       basisStandingVersion: null,
+      /* Phase 1.46C — the Seller's PRICE, never a wholesale amount (G1-D1). */
       terms: {
-        price: { type: "PAID", wholesalePriceMinorUnits: 5000, wholesalePriceCurrency: "USD" },
+        price: { type: "SELLER_DEFINED", sellerPriceMinorUnits: 5000, sellerPriceCurrency: "USD" },
         promotion: { type: "PROMOTABLE", commission: { method: "PERCENT_OF_WHOLESALE", commissionBasisPoints: 2000 } },
       },
-      economics: { calculatedCommissionMinorUnits: 1000, calculatedCreatorGrossProceedsMinorUnits: 4000 },
+      /* D18 — W_ref = 5000 − (round(375) + 100) = 4525 under the ACTIVE policy
+         version "1"; C = 20% × 4525 = 905, frozen; Seller 4525 − 905 = 3620. */
+      referencePricing: {
+        referenceWholesaleMinorUnits: 4525,
+        commercialPolicyId: process.env.MONACADO_CHECKOUT_POLICY_ID,
+        commercialPolicyVersion: "1",
+        roundingBasis: "HALF_UP_TO_MINOR_UNIT",
+      },
+      economics: {
+        calculatedCommissionMinorUnits: 905,
+        calculatedCreatorGrossProceedsMinorUnits: 3620,
+        commissionCalculationPolicyVersion: "REFERENCE_WHOLESALE_COMMISSION_V1",
+      },
       authorizedBySellerParticipantId: o.seller.participantId,
       authorizedByActorId: o.seller.accountId,
     });
@@ -249,8 +262,8 @@ describeDb("Offer persistence and Seller acts (Phase 1.42)", () => {
     const seller = await fx.readySeller();
     const product = await fx.draftProduct(seller);
     for (const [terms, field] of [
-      [{ ...TERMS, wholesalePrice: "0" }, "terms.wholesalePrice"],
-      [{ ...TERMS, wholesalePrice: "19.999" }, "terms.wholesalePrice"],
+      [{ ...TERMS, price: "0" }, "terms.price"],
+      [{ ...TERMS, price: "19.999" }, "terms.price"],
       [{ ...TERMS, commission: { method: "PERCENT_OF_WHOLESALE", percent: "100.5" } }, "terms"],
       [{ ...TERMS, commission: { method: "FIXED_AMOUNT", amount: "60.00" } }, "terms"],
     ] as const) {
@@ -287,7 +300,8 @@ describeDb("Offer persistence and Seller acts (Phase 1.42)", () => {
     expect(result).toMatchObject({ state: "DRAFT", standingVersion: "2", promotionVersion: null });
     const v2 = await getCurrentSourceVersion(o.internalOfferId, { db });
     expect(v2).toMatchObject({ sourceRecordVersion: "2", supersedesSourceRecordVersion: "1", termsKind: "STANDING" });
-    expect(v2.economics.calculatedCommissionMinorUnits).toBe(1200);
+    /* P = $60.00: W_ref = 6000 − (450 + 100) = 5450; C = 20% = 1090. */
+    expect(v2.economics.calculatedCommissionMinorUnits).toBe(1090);
     expect(await getSourceVersion(o.internalOfferId, "1", { db })).toEqual(before);
     expect((await listSourceVersions(o.internalOfferId, { db })).map((v) => v.sourceRecordVersion)).toEqual(["1", "2"]);
   });
@@ -308,11 +322,14 @@ describeDb("Offer persistence and Seller acts (Phase 1.42)", () => {
     const o = await activeOffer();
     const body = { productRef: o.product.productRef, offerRef: o.offerRef, expectedVersion: "1", terms: REPRICED };
     const disclosure = await disclosureOf(() => reviseOfferTermsAs(as(o.seller), { ...body, now: next() }, { db }));
+    /* D18 — the disclosure names the reference wholesale and its policy version. */
     expect(disclosure).toEqual({
       version: "2",
-      calculatedCommissionMinorUnits: 1200,
-      calculatedSellerGrossProceedsMinorUnits: 4800,
-      commissionCalculationPolicyVersion: expect.any(String),
+      calculatedCommissionMinorUnits: 1090,
+      calculatedSellerGrossProceedsMinorUnits: 4360,
+      commissionCalculationPolicyVersion: "REFERENCE_WHOLESALE_COMMISSION_V1",
+      referenceWholesaleMinorUnits: 5450,
+      referencePolicyVersion: "1",
     });
     /* A confirmation of the CURRENT version does not authorize the next one. */
     await expect(
@@ -502,8 +519,10 @@ describeDb("Offer persistence and Seller acts (Phase 1.42)", () => {
       basisStandingVersion: "1",
       supersedesSourceRecordVersion: "1",
       promotionWindow: { effectiveFrom: from, effectiveUntil: until },
-      terms: { price: { wholesalePriceMinorUnits: 4000 } },
-      economics: { calculatedCommissionMinorUnits: 800, calculatedCreatorGrossProceedsMinorUnits: 3200 },
+      terms: { price: { type: "SELLER_DEFINED", sellerPriceMinorUnits: 4000 } },
+      /* W_ref(4000) = 3600; C = 20% = 720, frozen on the promotion version. */
+      referencePricing: { referenceWholesaleMinorUnits: 3600, commercialPolicyVersion: "1" },
+      economics: { calculatedCommissionMinorUnits: 720, calculatedCreatorGrossProceedsMinorUnits: 2880 },
     });
     expect((await getCurrentSourceVersion(o.internalOfferId, { db })).sourceRecordVersion).toBe("1");
 
@@ -548,7 +567,7 @@ describeDb("Offer persistence and Seller acts (Phase 1.42)", () => {
         productRef: d.product.productRef,
         offerRef: d.offerRef,
         expectedVersion: "1",
-        wholesalePrice: "40.00",
+        price: "40.00",
         effectiveFrom: plus(now, 1),
         effectiveUntil: plus(now, 2),
         now,
@@ -568,7 +587,7 @@ describeDb("Offer persistence and Seller acts (Phase 1.42)", () => {
       offerRef: o.offerRef,
       expectedVersion: "1",
       expectedPromotionVersion: "2",
-      wholesalePrice: "45.00",
+      price: "45.00",
       effectiveFrom: plus(now, 1.5),
       effectiveUntil: plus(now, 3),
     };
@@ -659,7 +678,16 @@ describeDb("Offer persistence and Seller acts (Phase 1.42)", () => {
       effective: "NONE",
       nextVersion: "2",
       blockers: [],
-      standing: { version: "1", calculatedCommissionMinorUnits: 1000, calculatedSellerGrossProceedsMinorUnits: 4000 },
+      standing: {
+        version: "1",
+        pricingModel: "SELLER_DEFINED",
+        priceMinorUnits: 5000,
+        referenceWholesaleMinorUnits: 4525,
+        referencePolicyVersion: "1",
+        legacyWholesaleMinorUnits: null,
+        calculatedCommissionMinorUnits: 905,
+        calculatedSellerGrossProceedsMinorUnits: 3620,
+      },
       actions: { activate: true, revise: true, withdraw: true, pause: false, schedulePromotion: false },
     });
     expect(JSON.stringify(draft)).not.toContain(o.internalOfferId);
@@ -804,7 +832,7 @@ describeDb("Offer persistence and Seller acts (Phase 1.42)", () => {
     await expect(
       schedulePromotionAs(
         as(o.seller),
-        { ...sel, expectedVersion: "1", wholesalePrice: "40.00", effectiveFrom: plus(at, 1), effectiveUntil: plus(at, 2), now: at },
+        { ...sel, expectedVersion: "1", price: "40.00", effectiveFrom: plus(at, 1), effectiveUntil: plus(at, 2), now: at },
         { db },
       ),
     ).rejects.toBeInstanceOf(OfferNotAuthorizedError);
@@ -839,11 +867,15 @@ describeDb("Offer persistence and Seller acts (Phase 1.42)", () => {
     await expect(getOffer(o.internalOfferId, { db })).rejects.toBeInstanceOf(CorruptOfferRecordError);
   });
 
-  it("26. a persisted version and a derived lifecycle feed the Offer projection; a DRAFT is refused", async () => {
+  it("26. a persisted SELLER_DEFINED version is never projected: the Offer capsule shape has no Seller price yet (1.46C)", async () => {
+    /* The Offer capsule's shape publishes a WHOLESALE price. Mapping P or W_ref
+       into it would publish the wrong fact, so a Seller-defined version is
+       refused until a governed shape revision (Phase 1.46C, fix-later). */
     const o = await activeOffer();
     const persisted = await getCurrentSourceVersion(o.internalOfferId, { db });
+    expect(persisted.terms.price.type).toBe("SELLER_DEFINED");
     const at = next();
-    const context = (offerLifecycle: string) => ({
+    const context = {
       offerBinding: { offerNode: `an:node:${"1".repeat(26)}`, internalOfferId: persisted.internalOfferId },
       productBinding: { productNode: `an:node:${"2".repeat(26)}`, internalProductId: persisted.internalProductId },
       authorityBinding: { authorityNode: `an:node:${"3".repeat(26)}`, sellerParticipantId: persisted.sellerParticipantId },
@@ -857,18 +889,13 @@ describeDb("Offer persistence and Seller acts (Phase 1.42)", () => {
       generatedAt: at,
       nodePolicy: { ref: "mon:policy:node/offer", version: "1" },
       capsulePolicy: { ref: "mon:policy:capsule/offer", version: "1" },
-      offerLifecycle,
-    });
-    const lifecycle = lifecycleAt(await stateOf(o.internalOfferId), at);
-    const capsule = projectOfferCapsule({ sourceVersion: persisted, context: context(lifecycle) as never });
-    expect(capsule.data.commercialState).toBe("AVAILABLE");
-    const serialized = canonicalJsonString(capsule);
-    for (const internal of [o.internalOfferId, o.seller.participantId, o.seller.accountId]) {
-      expect(serialized).not.toContain(internal);
-    }
-    expect(() => projectOfferCapsule({ sourceVersion: persisted, context: context("DRAFT") as never })).toThrow(
-      /NOT_PROJECTION_ELIGIBLE/,
-    );
+      offerLifecycle: lifecycleAt(await stateOf(o.internalOfferId), at),
+    };
+    expect(() => projectOfferCapsule({ sourceVersion: persisted, context: context as never })).toThrow(/UNSUPPORTED_PRICE_MODEL/);
+    /* The persisted row maps back to the contract shape unchanged. */
+    const row = await db.offerSourceRecordVersionRow.findFirstOrThrow({ where: { internalOfferId: o.internalOfferId } });
+    expect(OfferSourceVersion.parse(versionRowToSourceVersion(row))).toEqual(persisted);
+    expect(canonicalJsonString(persisted)).not.toContain("wholesalePriceMinorUnits");
   });
 
   it("27. no Offer act publishes anything", async () => {

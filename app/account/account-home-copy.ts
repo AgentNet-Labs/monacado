@@ -503,6 +503,8 @@ export const OFFER_ACTIVATION_BLOCKER_LABELS: Readonly<Record<OfferActivationBlo
   SELLER_ROLE_NOT_ACTIVE: "Your seller role is not active yet.",
   COMMERCE_APPROVAL_MISSING: "Monacado has not approved your account for selling yet.",
   OFFER_PUBLISH_RESTRICTED: "Offers are restricted on your account.",
+  OFFER_PRICING_PROVENANCE_MISSING:
+    "These terms were set before Monacado's Seller pricing. Revise them with your price to go live.",
 };
 
 /** One line naming the first thing in the way. */
@@ -511,7 +513,7 @@ export function formatOfferBlocker(blockers: readonly OfferActivationBlocker[]):
   return first === undefined ? null : `Can't go live yet: ${OFFER_ACTIVATION_BLOCKER_LABELS[first]}`;
 }
 
-/** "10% of wholesale" / "$2.00 per sale" — the method in words. */
+/** "10% of reference wholesale" / "$2.00 per sale" — the method in words (D18). */
 export function formatOfferCommission(
   commission:
     | { method: "PERCENT_OF_WHOLESALE"; commissionBasisPoints: number }
@@ -519,26 +521,44 @@ export function formatOfferCommission(
   currency: string,
 ): string {
   return commission.method === "PERCENT_OF_WHOLESALE"
-    ? `${commission.commissionBasisPoints / 100}% of wholesale`
+    ? `${commission.commissionBasisPoints / 100}% of reference wholesale`
     : `${formatRetailPrice(commission.fixedCommissionMinorUnits, currency)} per sale`;
 }
 
 /**
- * The economics line a Seller confirms: wholesale, commission, and what they
- * receive per sale before separately disclosed fees, with the policy version.
+ * The economics line a Seller confirms (Phase 1.46C, G1-D1, D18): the price
+ * they set, the reference wholesale Monacado derived from it under the named
+ * Commercial Policy version, the commission frozen on that basis, and what they
+ * receive per promoted sale at that reference. At each sale the wholesale is
+ * derived again under the policy then in force; the commission never changes.
+ *
+ * A legacy version is shown as recorded and labelled as such — its wholesale
+ * is never presented as a price.
  */
 export function formatOfferEconomics(terms: {
-  wholesalePriceMinorUnits: number;
+  pricingModel: "SELLER_DEFINED" | "LEGACY_WHOLESALE";
+  priceMinorUnits: number | null;
+  referenceWholesaleMinorUnits: number | null;
+  referencePolicyVersion: string | null;
+  legacyWholesaleMinorUnits: number | null;
   currency: string;
   calculatedCommissionMinorUnits: number;
   calculatedSellerGrossProceedsMinorUnits: number;
   commissionCalculationPolicyVersion: string;
 }): string {
+  const money = (amount: number) => formatRetailPrice(amount, terms.currency);
+  if (terms.pricingModel === "LEGACY_WHOLESALE") {
+    return [
+      `Legacy terms: wholesale ${money(terms.legacyWholesaleMinorUnits ?? 0)}`,
+      `promoter commission ${money(terms.calculatedCommissionMinorUnits)}`,
+      "revise with your price to go live",
+    ].join(" · ");
+  }
   return [
-    `Wholesale ${formatRetailPrice(terms.wholesalePriceMinorUnits, terms.currency)}`,
-    `promoter commission ${formatRetailPrice(terms.calculatedCommissionMinorUnits, terms.currency)}`,
-    `you receive ${formatRetailPrice(terms.calculatedSellerGrossProceedsMinorUnits, terms.currency)} per sale before fees`,
-    `policy ${terms.commissionCalculationPolicyVersion}`,
+    `Price ${money(terms.priceMinorUnits ?? 0)}`,
+    `reference wholesale ${money(terms.referenceWholesaleMinorUnits ?? 0)} (commercial policy ${terms.referencePolicyVersion ?? "—"})`,
+    `promoter commission ${money(terms.calculatedCommissionMinorUnits)}, fixed for this version`,
+    `you receive ${money(terms.calculatedSellerGrossProceedsMinorUnits)} per promoted sale at the reference wholesale`,
   ].join(" · ");
 }
 

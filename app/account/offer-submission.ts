@@ -68,6 +68,9 @@ export interface OfferDisclosure {
   calculatedCommissionMinorUnits: number;
   calculatedSellerGrossProceedsMinorUnits: number;
   commissionCalculationPolicyVersion: string;
+  /** Phase 1.46C (D18) — shown, never echoed: the server re-derives it. */
+  referenceWholesaleMinorUnits?: number | null;
+  referencePolicyVersion?: string | null;
 }
 
 export type OfferOutcome =
@@ -137,19 +140,23 @@ export function confirmationFrom(disclosure: OfferDisclosure): Record<string, un
   };
 }
 
-/** Terms as typed. Blank fields are caught here; everything else on the server. */
+/**
+ * Terms as typed. Blank fields are caught here; everything else on the server.
+ * Phase 1.46C (G1-D1): the Seller states their PRICE; Monacado derives the
+ * wholesale. There is no wholesale field to send.
+ */
 export interface OfferTermsFields {
-  wholesalePrice: string;
+  price: string;
   commissionMethod: "PERCENT_OF_WHOLESALE" | "FIXED_AMOUNT";
   commissionValue: string;
 }
 
 export function termsBody(fields: OfferTermsFields): Record<string, unknown> | null {
-  const wholesalePrice = fields.wholesalePrice.trim();
+  const price = fields.price.trim();
   const value = fields.commissionValue.trim();
-  if (wholesalePrice === "" || value === "") return null;
+  if (price === "" || value === "") return null;
   return {
-    wholesalePrice,
+    price,
     currency: "USD",
     commission:
       fields.commissionMethod === "PERCENT_OF_WHOLESALE"

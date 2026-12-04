@@ -32,6 +32,7 @@ import {
 import { StorefrontNotAuthorizedError } from "../src/server/marketplace/storefront-errors";
 import { ProductCreatorParticipantRequiredError } from "../src/server/product/errors";
 import { syntheticProductSourceRecord } from "../src/contracts/fixtures/synthetic-source-record";
+import { deleteReferencePolicy, seedReferencePolicy } from "./support/reference-policy-fixture";
 
 const RUN = process.env.RUN_DB_TESTS === "1";
 const db = getPrisma();
@@ -53,6 +54,8 @@ function productRecord(n: number) {
 }
 
 let seq = 0;
+/** Phase 1.46C — the policy an Offer version's reference wholesale is derived under. */
+let referencePolicyId: string | undefined;
 
 async function cleanup(): Promise<void> {
   const accounts = await db.account.findMany({
@@ -95,6 +98,9 @@ async function cleanupProducts(): Promise<void> {
     where: { internalProductId: { startsWith: PRODUCT_PREFIX } },
   });
   await db.product.deleteMany({ where: { internalProductId: { startsWith: PRODUCT_PREFIX } } });
+  /* After the Offer versions that name it (RESTRICT). */
+  await deleteReferencePolicy(db, referencePolicyId);
+  referencePolicyId = undefined;
 }
 
 /** A real account, a real participant, and a real session. */
@@ -368,12 +374,18 @@ describe.skipIf(!RUN)("Phase 1.18 — the application authority boundary (dispos
     expect(row.authorityCreatorId).toBe(created.authority.creatorId);
 
     /* Phase 1.42 — the gated Seller act, named by the Product's reference: the
-       authority it decides on is the one minted above, never a caller's claim. */
+       authority it decides on is the one minted above, never a caller's claim.
+       Phase 1.46C — the Offer's reference wholesale needs a policy in force. */
+    referencePolicyId = await seedReferencePolicy(db, {
+      governorAccountId: (await signIn()).accountId,
+      now: NOW,
+      label: `${EMAIL_PREFIX} reference policy`,
+    });
     const offer = await createOwnOfferAs(
       resolution.actor,
       {
         productRef,
-        terms: { wholesalePrice: "50.00", currency: "USD", commission: { method: "PERCENT_OF_WHOLESALE", percent: "10" } },
+        terms: { price: "50.00", currency: "USD", commission: { method: "PERCENT_OF_WHOLESALE", percent: "10" } },
         now: NOW,
       },
       { db },

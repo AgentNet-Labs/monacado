@@ -2,7 +2,7 @@
  * One Promotable Catalog card (Phase 1.43).
  *
  * Product name (linking to its detail page), the Seller's mName, a one-line
- * description, and the standard terms — wholesale and the Offer's actual
+ * description, and the standard terms — the Seller's price and the Offer's actual
  * commission — always (Phase 1.44). A scheduled or running promotion appears
  * on its own line beside them, with its window, marked "in force now" while it
  * runs. No retail price, no internal id, no Seller personal identity — the card
