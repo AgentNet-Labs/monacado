@@ -23,7 +23,6 @@ import {
   MARKETPLACE_PARTICIPANT_ID_RE,
   MARKETPLACE_ROLE_ASSIGNMENT_ID_RE,
   PARTICIPANT_ACTIVATION_ID_RE,
-  PARTICIPANT_PAYMENT_ACCOUNT_ID_RE,
   PARTICIPANT_PROFILE_ID_RE,
   PARTICIPANT_RESTRICTION_ID_RE,
   NOTIFICATION_OBLIGATION_ID_RE,
@@ -52,12 +51,6 @@ export interface ParticipantIdProvider {
   nextProfileId(): string;
   nextActivationId(): string;
   /**
-   * Phase 0M.8. Names Monacado's own payment-account row, never the provider's
-   * account — the provider's identifier is a field on that row, so a Monacado id
-   * and an external reference can never be mistaken for each other.
-   */
-  nextPaymentAccountId(): string;
-  /**
    * Phase 0M.R1. Names one governed restriction — the evidence behind a
    * RESTRICTED status, never the participant and never the scope.
    */
@@ -74,7 +67,6 @@ export const cryptoParticipantIdProvider: ParticipantIdProvider = {
   nextRoleAssignmentId: () => `mon:mrole:${randomOpaqueBody()}`,
   nextProfileId: () => `mon:mprof:${randomOpaqueBody()}`,
   nextActivationId: () => `mon:mact:${randomOpaqueBody()}`,
-  nextPaymentAccountId: () => `mon:mpay:${randomOpaqueBody()}`,
   nextRestrictionId: () => `mon:prst:${randomOpaqueBody()}`,
   nextObligationId: () => `mon:nobl:${randomOpaqueBody()}`,
 };
@@ -85,7 +77,6 @@ export const PARTICIPANT_ID_PATTERNS = {
   roleAssignment: MARKETPLACE_ROLE_ASSIGNMENT_ID_RE,
   profile: PARTICIPANT_PROFILE_ID_RE,
   activation: PARTICIPANT_ACTIVATION_ID_RE,
-  paymentAccount: PARTICIPANT_PAYMENT_ACCOUNT_ID_RE,
   restriction: PARTICIPANT_RESTRICTION_ID_RE,
   obligation: NOTIFICATION_OBLIGATION_ID_RE,
 } as const;

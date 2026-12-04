@@ -17,7 +17,6 @@ import {
   MarketplaceRole,
   MarketplaceSubject,
   ParticipantStatus,
-  PaymentReadinessStatus,
   RoleAssignmentStatus,
 } from "../src/contracts/marketplace/participant";
 import {
@@ -59,6 +58,7 @@ import {
   deriveOfferLifecycleState,
   effectiveOfferTerms,
   evaluateOfferActivationReadiness,
+  OFFER_ACTIVATION_BLOCKERS,
   isNeverProjectionEligible,
   isProjectionEligibleOfferField,
   isTerminalOfferLifecycleState,
@@ -135,7 +135,6 @@ function subject(spec: {
   account?: "ACTIVE" | "DISABLED" | null;
   status?: ParticipantStatus;
   roles?: readonly RoleSpec[];
-  paymentReadiness?: PaymentReadinessStatus;
   participantId?: string;
   internalCapabilities?: readonly string[];
   noParticipant?: boolean;
@@ -147,7 +146,6 @@ function subject(spec: {
         accountId: ACCOUNT_ID,
         status: spec.status ?? "ACTIVE",
         roles: (spec.roles ?? [["SELLER", "ACTIVE"]]).map(([role, status]) => ({ role, status })),
-        paymentReadiness: spec.paymentReadiness ?? "ENABLED",
       });
   return MarketplaceSubject.parse({
     account:
@@ -157,14 +155,13 @@ function subject(spec: {
   });
 }
 
-/** A seller cleared for everything: admitted, active role, payable. */
+/** A seller cleared for everything: admitted, active role. (No payment axis — Phase 1.46B.) */
 const TRADING_SELLER = subject({});
 
 /** A bare seller: drafting-eligible only. */
 const BARE_SELLER = subject({
   status: "DRAFT",
   roles: [["SELLER", "DRAFT"]],
-  paymentReadiness: "NOT_STARTED",
 });
 
 /** A confirmation that exactly matches the supplied terms and version. */
@@ -778,7 +775,6 @@ describe("19. a matching Seller may draft and activate when all gates pass", () 
         suspended: false,
         offerPublishRestricted: true,
         sellerRoleStatus: "DRAFT",
-        paymentReadiness: "NOT_STARTED",
         commerceApproval: "NOT_REQUESTED",
       },
     });
@@ -790,7 +786,6 @@ describe("19. a matching Seller may draft and activate when all gates pass", () 
       "LAST_NAME_MISSING",
       "PARTICIPANT_NOT_ACTIVE",
       "SELLER_ROLE_NOT_ACTIVE",
-      "PAYMENT_NOT_READY",
       "COMMERCE_APPROVAL_MISSING",
       "OFFER_PUBLISH_RESTRICTED",
     ]);
@@ -806,17 +801,16 @@ describe("19. a matching Seller may draft and activate when all gates pass", () 
           suspended: false,
           offerPublishRestricted: false,
           sellerRoleStatus: "ACTIVE",
-          paymentReadiness: "ENABLED",
           commerceApproval: "APPROVED",
         },
       }),
     ).toEqual({ ready: true, blockers: [] });
   });
 
-  it("standing an Offer down never requires payment readiness", () => {
-    /* A seller whose payment capability was just restricted must still be able to
-       take their Offer down. */
-    const restricted = subject({ paymentReadiness: "RESTRICTED" });
+  it("standing an Offer down never requires the commerce gates", () => {
+    /* A seller whose standing was just restricted must still be able to take
+       their Offer down. */
+    const restricted = subject({ status: "RESTRICTED" });
     expectAllow(canPauseOffer(lifecycleRequest({ subject: restricted, lifecycle: "ACTIVE" })));
     expectAllow(canEndPromotion(lifecycleRequest({ subject: restricted, lifecycle: "ACTIVE" })));
     expectAllow(canWithdrawOffer(lifecycleRequest({ subject: restricted, lifecycle: "ACTIVE" })));
@@ -827,11 +821,11 @@ describe("19. a matching Seller may draft and activate when all gates pass", () 
     expectDeny(
       canChangeOfferTerms(
         lifecycleRequest({
-          subject: subject({ paymentReadiness: "NOT_STARTED" }),
+          subject: subject({ status: "RESTRICTED" }),
           lifecycle: "ACTIVE",
         }),
       ),
-      "PAYMENT_NOT_ENABLED",
+      "PARTICIPANT_NOT_ACTIVATED",
     );
     /* …but a draft's terms may be edited under drafting gates alone. */
     expectAllow(
@@ -839,24 +833,24 @@ describe("19. a matching Seller may draft and activate when all gates pass", () 
     );
   });
 
-  it("editing a DRAFT requires neither participant ACTIVE nor payment ENABLED", () => {
+  it("editing a DRAFT does not require participant ACTIVE", () => {
     /* Exactly the gates that created the draft, and nothing more. */
     for (const status of ["DRAFT", "PROFILE_INCOMPLETE", "PROFILE_COMPLETE", "UNDER_REVIEW"] as const) {
-      for (const readiness of ["NOT_STARTED", "DETAILS_REQUIRED", "PENDING_PROVIDER"] as const) {
-        expectAllow(
-          canChangeOfferTerms(
-            lifecycleRequest({
-              subject: subject({
-                status,
-                roles: [["SELLER", "DRAFT"]],
-                paymentReadiness: readiness,
-              }),
-              lifecycle: "DRAFT",
-            }),
-          ),
-        );
-      }
+      expectAllow(
+        canChangeOfferTerms(
+          lifecycleRequest({
+            subject: subject({ status, roles: [["SELLER", "DRAFT"]] }),
+            lifecycle: "DRAFT",
+          }),
+        ),
+      );
     }
+  });
+
+  it("Phase 1.46B — a live Offer's commerce gate has no payment axis (Contract §31.7)", () => {
+    expectAllow(canChangeOfferTerms(lifecycleRequest({ subject: TRADING_SELLER, lifecycle: "ACTIVE" })));
+    expectAllow(canSchedulePromotion(lifecycleRequest({ subject: TRADING_SELLER, lifecycle: "ACTIVE" })));
+    expect(OFFER_ACTIVATION_BLOCKERS as readonly string[]).not.toContain("PAYMENT_NOT_READY");
   });
 
   it("no unauthorized subject may edit a DRAFT either", () => {
@@ -881,11 +875,11 @@ describe("19. a matching Seller may draft and activate when all gates pass", () 
     expectDeny(
       canChangeOfferTerms(
         lifecycleRequest({
-          subject: subject({ paymentReadiness: "RESTRICTED" }),
+          subject: subject({ status: "RESTRICTED" }),
           lifecycle: "PAUSED",
         }),
       ),
-      "PAYMENT_RESTRICTED",
+      "PARTICIPANT_NOT_ACTIVATED",
     );
     expectDeny(
       canChangeOfferTerms(lifecycleRequest({ lifecycle: "PAUSED", economicsContext: undefined })),

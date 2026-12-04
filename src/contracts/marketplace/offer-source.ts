@@ -1425,8 +1425,12 @@ function draftingProblem(subject: MarketplaceSubject): CapabilityReasonCode | un
 }
 
 /**
- * The commerce gate: admitted to the marketplace **and** payable, with an active
- * SELLER role. Both axes, exactly as Phase 0M.1 requires for anything that sells.
+ * The commerce gate: admitted to the marketplace with an active SELLER role.
+ *
+ * Provider payment readiness is not an axis (Phase 1.46B): Contract §31.7 /
+ * G1-14 retired it, and Monacado's commerce approval — the governed decision
+ * that replaces it — is a readiness blocker
+ * (`evaluateOfferActivationReadiness`), read from its own record.
  */
 function commerceProblem(subject: MarketplaceSubject): CapabilityReasonCode | undefined {
   if (subject.account === null) return "ACCOUNT_REQUIRED";
@@ -1437,8 +1441,6 @@ function commerceProblem(subject: MarketplaceSubject): CapabilityReasonCode | un
   const seller = findRoleAssignment(participant, "SELLER");
   if (seller === undefined) return "ROLE_NOT_HELD";
   if (seller.status !== "ACTIVE") return "ROLE_NOT_ACTIVE";
-  if (participant.paymentReadiness === "RESTRICTED") return "PAYMENT_RESTRICTED";
-  if (participant.paymentReadiness !== "ENABLED") return "PAYMENT_NOT_ENABLED";
   return undefined;
 }
 
@@ -1515,8 +1517,8 @@ function evaluateLifecycleAct(
  * version being activated.
  *
  * Commerce READINESS — Product ACTIVE, verified email, declared names,
- * participant and SELLER role ACTIVE, no suspension, commerce approval, payment
- * ENABLED, no `offer:publish` restriction — is decided separately by
+ * participant and SELLER role ACTIVE, no suspension, commerce approval, no
+ * `offer:publish` restriction — is decided separately by
  * `evaluateOfferActivationReadiness`, which reports every blocker rather than the
  * first. Neither resale availability, Promotion Authorization, a Storefront, a
  * Listing, nor any Promoter fact is a condition.
@@ -1538,8 +1540,8 @@ export function canResumeOffer(request: OfferLifecycleActionRequest): OfferAutho
 /**
  * Pausing and withdrawing **stand down** a commercial commitment.
  *
- * They deliberately do not require payment readiness or Product authority: a
- * seller whose payment capability was just restricted must still be able to take
+ * They deliberately do not require the commerce gates or Product authority: a
+ * seller whose commerce standing was just withdrawn must still be able to take
  * their Offer down. Requiring an intact commerce gate to *stop* selling would
  * trap the exact seller who most needs to stop.
  */
@@ -1628,7 +1630,6 @@ export const OFFER_ACTIVATION_BLOCKERS = [
   "PARTICIPANT_SUSPENDED",
   "PARTICIPANT_NOT_ACTIVE",
   "SELLER_ROLE_NOT_ACTIVE",
-  "PAYMENT_NOT_READY",
   "COMMERCE_APPROVAL_MISSING",
   "OFFER_PUBLISH_RESTRICTED",
 ] as const;
@@ -1646,7 +1647,6 @@ export interface OfferActivationReadinessFacts {
     /** An ACTIVE `offer:publish` restriction exists. */
     offerPublishRestricted: boolean;
     sellerRoleStatus: string | null;
-    paymentReadiness: string;
     commerceApproval: string;
   } | null;
 }
@@ -1674,7 +1674,6 @@ export function evaluateOfferActivationReadiness(
     if (participant.suspended) blockers.push("PARTICIPANT_SUSPENDED");
     if (participant.status !== "ACTIVE") blockers.push("PARTICIPANT_NOT_ACTIVE");
     if (participant.sellerRoleStatus !== "ACTIVE") blockers.push("SELLER_ROLE_NOT_ACTIVE");
-    if (participant.paymentReadiness !== "ENABLED") blockers.push("PAYMENT_NOT_READY");
     if (participant.commerceApproval !== "APPROVED") blockers.push("COMMERCE_APPROVAL_MISSING");
     if (participant.offerPublishRestricted) blockers.push("OFFER_PUBLISH_RESTRICTED");
   }

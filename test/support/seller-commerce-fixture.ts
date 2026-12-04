@@ -3,10 +3,12 @@
  *
  * Offer activation and resumption require an ACTIVE Product and full Seller
  * readiness — verified email, declared names, participant and SELLER role
- * ACTIVE, payment ENABLED, commerce APPROVED. The Offer suites must prove the
- * acts against exactly that, so this builds it the way Phase 1.40/1.41 suites
- * do: the draft, revision, tax-classification, and activation route handlers,
- * the payment-account and commerce-approval services. Participant and role
+ * ACTIVE, commerce APPROVED. The Offer suites must prove the acts against
+ * exactly that, so this builds it the way Phase 1.40/1.41 suites do: the draft,
+ * revision, tax-classification, and activation route handlers and the
+ * commerce-approval service. Phase 1.46B removed the payment-account step:
+ * no participant holds a provider payment account (Contract §31.7), so every
+ * suite built on this fixture proves its flow without one. Participant and role
  * status are set directly, as those suites do — no service activates them yet.
  *
  * Synthetic data only, scoped by an email prefix; `cleanup` deletes exactly
@@ -20,10 +22,6 @@ import { createAccountSession } from "../../src/server/account/account-session-s
 import { grantAccountEntitlement } from "./entitlement-fixture";
 import { SESSION_COOKIE_NAME } from "../../src/server/account/session-cookie";
 import { createDraftParticipant } from "../../src/server/marketplace/participant-service";
-import {
-  recordObservedProviderState,
-  registerParticipantPaymentAccount,
-} from "../../src/server/marketplace/payment-account-service";
 import { recordCommerceApproval } from "../../src/server/marketplace/participant-commerce-approval-service";
 import { handleCreateDraftProductRequest } from "../../src/server/product/product-draft-route-handler";
 import { handleReviseProductRequest } from "../../src/server/product/product-revision-route-handler";
@@ -102,7 +100,8 @@ export function sellerCommerceFixture(config: { db: PrismaClient; emailPrefix: s
 
   /**
    * A participant meeting every readiness gate for `roles` — every role ACTIVE,
-   * payment ENABLED, commerce APPROVED (Phase 1.45 uses it for a ready Promoter).
+   * commerce APPROVED (Phase 1.45 uses it for a ready Promoter). No payment
+   * account (Phase 1.46B).
    */
   async function readyParticipant(roles: Array<"SELLER" | "PROMOTER">): Promise<FixtureActor> {
     const seller = await draftParticipant(roles);
@@ -111,24 +110,6 @@ export function sellerCommerceFixture(config: { db: PrismaClient; emailPrefix: s
       where: { participantId: seller.participantId, role: { in: roles } },
       data: { status: "ACTIVE", activatedAt: new Date(NOW) },
     });
-    const providerAccountRef = `acct_${emailPrefix}_${seq}`;
-    await registerParticipantPaymentAccount(
-      { participantId: seller.participantId, provider: "STRIPE", providerAccountRef, now: NOW },
-      { db },
-    );
-    for (const readiness of ["PENDING_PROVIDER", "ENABLED"]) {
-      await recordObservedProviderState(
-        {
-          participantId: seller.participantId,
-          provider: "STRIPE",
-          providerAccountRef,
-          readiness,
-          outstandingRequirements: [],
-          observedAt: tick(),
-        },
-        { db },
-      );
-    }
     await recordCommerceApproval(
       {
         participantId: seller.participantId,
@@ -179,6 +160,34 @@ export function sellerCommerceFixture(config: { db: PrismaClient; emailPrefix: s
     seller: FixtureActor,
     content: { name?: string; description?: string; deliveryMode?: "PHYSICAL" | "DIGITAL" } = {},
   ): Promise<FixtureProduct> {
+    const product = await completeProduct(seller, content);
+    const activated = await activateProduct(seller, product.productRef);
+    expect(activated.status).toBe(200);
+    return product;
+  }
+
+  /** The Seller's activation act, through the real route — the response is the caller's to judge. */
+  async function activateProduct(seller: FixtureActor, productRef: string) {
+    return await handleActivateProductRequest(
+      {
+        productRef,
+        contentType: "application/json",
+        originHeader: ORIGIN,
+        cookieHeader: seller.cookieHeader,
+        rawBody: JSON.stringify({ expectedRevision: await currentToken(productRef) }),
+      },
+      { db, now: tick, appOrigin: ORIGIN },
+    );
+  }
+
+  /**
+   * A complete, Monacado-classified Product that has NOT been activated
+   * (Phase 1.46B) — what a negative case needs to reach the activation gate.
+   */
+  async function completeProduct(
+    seller: FixtureActor,
+    content: { name?: string; description?: string; deliveryMode?: "PHYSICAL" | "DIGITAL" } = {},
+  ): Promise<FixtureProduct> {
     const product = await draftProduct(seller);
     const digital = content.deliveryMode === "DIGITAL";
     const body = {
@@ -213,17 +222,6 @@ export function sellerCommerceFixture(config: { db: PrismaClient; emailPrefix: s
       { db, now: tick, appOrigin: ORIGIN },
     );
     expect(classified.status).toBe(200);
-    const activated = await handleActivateProductRequest(
-      {
-        productRef: product.productRef,
-        contentType: "application/json",
-        originHeader: ORIGIN,
-        cookieHeader: seller.cookieHeader,
-        rawBody: JSON.stringify({ expectedRevision: await currentToken(product.productRef) }),
-      },
-      { db, now: tick, appOrigin: ORIGIN },
-    );
-    expect(activated.status).toBe(200);
     return product;
   }
 
@@ -282,5 +280,17 @@ export function sellerCommerceFixture(config: { db: PrismaClient; emailPrefix: s
     await db.account.deleteMany({ where: { id: { in: accountIds } } });
   }
 
-  return { tick, session, seedOperator, draftParticipant, readySeller, readyParticipant, draftProduct, activeProduct, cleanup };
+  return {
+    tick,
+    session,
+    seedOperator,
+    draftParticipant,
+    readySeller,
+    readyParticipant,
+    draftProduct,
+    completeProduct,
+    activateProduct,
+    activeProduct,
+    cleanup,
+  };
 }

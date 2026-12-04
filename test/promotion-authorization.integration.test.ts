@@ -31,10 +31,6 @@ import { grantAccountEntitlement } from "./support/entitlement-fixture";
 import { SESSION_COOKIE_NAME } from "../src/server/account/session-cookie";
 import { readAccountHome } from "../src/server/account/account-home";
 import { createDraftParticipant } from "../src/server/marketplace/participant-service";
-import {
-  recordObservedProviderState,
-  registerParticipantPaymentAccount,
-} from "../src/server/marketplace/payment-account-service";
 import { recordCommerceApproval } from "../src/server/marketplace/participant-commerce-approval-service";
 import { reinstateProduct, suspendProduct } from "../src/server/marketplace/product-suspension-service";
 import { handleCreateDraftProductRequest } from "../src/server/product/product-draft-route-handler";
@@ -186,14 +182,7 @@ async function signedInOperator(capabilities: string[]) {
   return { accountId, cookieHeader: await session(accountId) };
 }
 
-async function observePayment(participantId: string, providerAccountRef: string, readiness: string) {
-  await recordObservedProviderState(
-    { participantId, provider: "STRIPE", providerAccountRef, readiness, outstandingRequirements: [], observedAt: tick() },
-    { db },
-  );
-}
-
-/** A Seller meeting every activation gate (the Phase 1.40 fixture). */
+/** A Seller meeting every activation gate (the Phase 1.40 fixture; no payment account since Phase 1.46B). */
 async function readySeller(): Promise<Actor> {
   const seller = await draftParticipant(["SELLER"], { name: "Maker" });
   await db.marketplaceParticipant.update({ where: { id: seller.participantId }, data: { status: "ACTIVE" } });
@@ -201,13 +190,6 @@ async function readySeller(): Promise<Actor> {
     where: { participantId: seller.participantId, role: "SELLER" },
     data: { status: "ACTIVE", activatedAt: new Date(NOW) },
   });
-  const providerAccountRef = `acct_p141_${seq}`;
-  await registerParticipantPaymentAccount(
-    { participantId: seller.participantId, provider: "STRIPE", providerAccountRef, now: NOW },
-    { db },
-  );
-  await observePayment(seller.participantId, providerAccountRef, "PENDING_PROVIDER");
-  await observePayment(seller.participantId, providerAccountRef, "ENABLED");
   await recordCommerceApproval(
     {
       participantId: seller.participantId,

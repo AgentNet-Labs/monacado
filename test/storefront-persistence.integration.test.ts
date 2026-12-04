@@ -19,10 +19,6 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { disconnectPrisma, getPrisma } from "../src/server/db/client";
 import { createAccount } from "../src/server/account/account-service";
 import { createDraftParticipant } from "../src/server/marketplace/participant-service";
-import {
-  registerParticipantPaymentAccount,
-  recordObservedProviderState,
-} from "../src/server/marketplace/payment-account-service";
 import { recordCommerceApproval } from "../src/server/marketplace/participant-commerce-approval-service";
 import { imposeParticipantRestriction } from "../src/server/marketplace/participant-restriction-service";
 import { grantAccountEntitlement } from "./support/entitlement-fixture";
@@ -97,9 +93,9 @@ async function cleanup(): Promise<void> {
      globally must wipe this too, or it is blocked by any decision another suite
      legitimately recorded. */
   await db.notificationObligation.deleteMany({});
-  /* Phase 1.15, Ruling 2 — going live now requires the owner to be payable and
-     approved, so this suite creates payment-account and commerce-approval rows.
-     Both RESTRICT to the participant and must come off first. */
+  /* Phase 1.15, Ruling 2 — going live requires the owner to be approved, so this
+     suite creates commerce-approval rows. Legacy payment-account rows (none are
+     created since Phase 1.46B) RESTRICT to the participant too; both come off first. */
   await db.participantCommerceApproval.deleteMany({});
   await db.participantPaymentAccount.deleteMany({});
   await db.participantReconsideration.deleteMany({});
@@ -260,14 +256,15 @@ async function suspend(participantId: string): Promise<void> {
  * Make a Storefront owner eligible to GO LIVE (Phase 1.15, Ruling 2).
  *
  * Taking a Storefront live is reserved to the active `SUPER_OWNER` and gated on
- * the owner being admitted, payable, and approved — the authority the source
+ * the owner being admitted and approved — the authority the source
  * model always specified (§7) and that production code only began honouring in
  * Phase 1.15. Before then every lifecycle move ran through the presentation-edit
  * decision, which asks for none of this, so these fixtures never had to supply
  * it.
  *
  * Governance authority is arranged by the callers that need it; this supplies
- * the commercial half.
+ * the commercial half. Phase 1.46B removed "payable": go-live needs no payment
+ * account (Contract §31.7), so none is created.
  */
 async function makeOwnerGoLiveEligible(ownerParticipantId: string): Promise<void> {
   await db.marketplaceParticipant.update({
@@ -284,19 +281,6 @@ async function makeOwnerGoLiveEligible(ownerParticipantId: string): Promise<void
     where: { participantId: ownerParticipantId },
     data: { status: "ACTIVE" },
   });
-
-  const ref = `acct_${pad26(`M3CPAY${(seq += 1)}`)}`;
-  await registerParticipantPaymentAccount(
-    { participantId: ownerParticipantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-    { db },
-  );
-  const base = { participantId: ownerParticipantId, provider: "STRIPE" as const, providerAccountRef: ref };
-  for (const readiness of ["DETAILS_REQUIRED", "PENDING_PROVIDER", "ENABLED"] as const) {
-    await recordObservedProviderState(
-      { ...base, readiness, outstandingRequirements: [], observedAt: NOW },
-      { db },
-    );
-  }
 
   const approverAccount = await createAccount(
     {

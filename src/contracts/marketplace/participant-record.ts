@@ -280,6 +280,14 @@ export const ParticipantActivationRecord = z.strictObject({
   decidedAt: z.iso.datetime().nullable(),
   decidedByActorId: ActorId.nullable(),
   decisionReasonCode: z.string().min(1).max(64).nullable(),
+  /**
+   * Phase 1.46B — a governed REOPEN of a `REJECTED` decision. All three are
+   * `null` until an operator reopens; the decision fields above are never
+   * changed by a reopening.
+   */
+  reopenedAt: z.iso.datetime().nullable(),
+  reopenedByActorId: ActorId.nullable(),
+  reopenReasonCode: z.string().min(1).max(48).nullable(),
 });
 export type ParticipantActivationRecord = z.infer<typeof ParticipantActivationRecord>;
 
@@ -440,17 +448,15 @@ const PRIVATE_PARTICIPANT_KEY_FRAGMENTS: readonly string[] = [
  * Keys that contain a listed fragment but are approved, bounded, non-private
  * fields of an existing 0M.1 contract.
  *
- * Exactly one member, and it is named rather than accommodated by weakening the
- * fragment list: `paymentReadiness` is a closed enum on
- * `MarketplaceParticipantView` (`NOT_STARTED` … `DISABLED`) that carries no
- * provider identifier, no requirement detail, and no payout configuration.
- * Dropping the `payment` fragment to let it through would also let
- * `paymentMethodToken` through; an explicit exception keeps the scan strict.
+ * **Empty since Phase 1.46B.** Its one member, `paymentReadiness`, was the
+ * closed provider-readiness enum on `MarketplaceParticipantView`; Contract
+ * §31.7 retired the field, so the exception was withdrawn and the scan is
+ * strict again for every key containing `payment`.
  *
  * Adding a member here is a privacy decision. It is not a place to silence a
  * finding.
  */
-const APPROVED_NON_PRIVATE_KEYS: ReadonlySet<string> = new Set(["paymentreadiness"]);
+const APPROVED_NON_PRIVATE_KEYS: ReadonlySet<string> = new Set<string>();
 
 export interface ParticipantPrivacyFinding {
   /** Dotted path to the offending key. */

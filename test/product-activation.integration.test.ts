@@ -28,10 +28,6 @@ import { grantAccountEntitlement } from "./support/entitlement-fixture";
 import { SESSION_COOKIE_NAME } from "../src/server/account/session-cookie";
 import { readAccountHome } from "../src/server/account/account-home";
 import { createDraftParticipant } from "../src/server/marketplace/participant-service";
-import {
-  recordObservedProviderState,
-  registerParticipantPaymentAccount,
-} from "../src/server/marketplace/payment-account-service";
 import { recordCommerceApproval } from "../src/server/marketplace/participant-commerce-approval-service";
 import {
   imposeParticipantRestriction,
@@ -118,8 +114,8 @@ async function seedOperator(capability: string): Promise<string> {
  * A Seller who meets every activation gate, built from real rows: a verified
  * address and a declared name; an ACTIVE participant with an ACTIVE SELLER role
  * (made ACTIVE by direct update, as other suites do, with its activation
- * instant); a payment account walked to ENABLED through the provider-observation
- * boundary; and a current APPROVED commerce decision.
+ * instant); and a current APPROVED commerce decision. No payment account —
+ * Phase 1.46B retired provider readiness (Contract §31.7).
  */
 async function readySeller() {
   seq += 1;
@@ -143,10 +139,6 @@ async function readySeller() {
     where: { participantId, role: "SELLER" },
     data: { status: "ACTIVE", activatedAt: new Date(NOW) },
   });
-  const providerAccountRef = `acct_p139_${seq}`;
-  await registerParticipantPaymentAccount({ participantId, provider: "STRIPE", providerAccountRef, now: NOW }, { db });
-  await observePayment(participantId, providerAccountRef, "PENDING_PROVIDER");
-  await observePayment(participantId, providerAccountRef, "ENABLED");
   await recordCommerceApproval(
     {
       participantId,
@@ -161,16 +153,39 @@ async function readySeller() {
     { accountId, createdAt: NOW, ttlSeconds: 7 * 24 * 3_600 },
     { db },
   );
-  return { accountId, participantId, providerAccountRef, cookieHeader: `${SESSION_COOKIE_NAME}=${token}` };
+  return { accountId, participantId, cookieHeader: `${SESSION_COOKIE_NAME}=${token}` };
 }
 
 type Seller = Awaited<ReturnType<typeof readySeller>>;
 
-async function observePayment(participantId: string, providerAccountRef: string, readiness: string) {
-  await recordObservedProviderState(
-    { participantId, provider: "STRIPE", providerAccountRef, readiness, outstandingRequirements: [], observedAt: tick() },
+/** Record a commerce decision on the Seller — the governed gate that replaced provider readiness. */
+async function decideCommerce(participantId: string, decision: "APPROVED" | "NOT_APPROVED") {
+  await recordCommerceApproval(
+    {
+      participantId,
+      decision,
+      reasonCode: decision === "APPROVED" ? "REQUIREMENTS_MET" : "REQUIREMENTS_OUTSTANDING",
+      actingAccountId: await seedOperator("participant:commerce-approve"),
+      decidedAt: tick(),
+    },
     { db },
   );
+}
+
+/** A Stripe-era payment row, written directly: nothing in the application creates one any more. */
+async function insertLegacyPaymentAccount(participantId: string, readiness: string, enabledSince: Date | null) {
+  seq += 1;
+  return await db.participantPaymentAccount.create({
+    data: {
+      id: `mon:mpay:P139LEGACY${String(seq).padStart(6, "0")}`,
+      participantId,
+      provider: "STRIPE",
+      providerAccountRef: `acct_p139legacy_${seq}`,
+      readiness,
+      readinessObservedAt: new Date(NOW),
+      readinessEnabledSince: enabledSince,
+    },
+  });
 }
 
 const COMPLETE_BODY = {
@@ -453,11 +468,6 @@ describeDb("1.39 — Product lifecycle and explicit Product activation", () => {
         ["SELLER_ROLE_NOT_ACTIVE"],
       ],
       [
-        "PAYMENT_NOT_READY",
-        async (s) => observePayment(s.participantId, s.providerAccountRef, "RESTRICTED"),
-        ["PAYMENT_NOT_READY"],
-      ],
-      [
         "COMMERCE_APPROVAL_MISSING",
         async (s) => {
           await recordCommerceApproval(
@@ -554,15 +564,15 @@ describeDb("1.39 — Product lifecycle and explicit Product activation", () => {
       expect((await shown(seller, productRef)).lifecycle).toBe("ACTIVE");
     });
 
-    it("payment readiness lost → COMPLETE; regained → still COMPLETE until the Seller activates again", async () => {
+    it("commerce approval withdrawn → COMPLETE; re-approved → still COMPLETE until the Seller activates again", async () => {
       const seller = await readySeller();
       const { productRef, internalProductId } = await completeProduct(seller);
       expect((await activate(seller, productRef)).status).toBe(200);
 
-      await observePayment(seller.participantId, seller.providerAccountRef, "RESTRICTED");
-      expect(await shown(seller, productRef)).toEqual({ lifecycle: "COMPLETE", blockers: ["PAYMENT_NOT_READY"] });
+      await decideCommerce(seller.participantId, "NOT_APPROVED");
+      expect(await shown(seller, productRef)).toEqual({ lifecycle: "COMPLETE", blockers: ["COMMERCE_APPROVAL_MISSING"] });
 
-      await observePayment(seller.participantId, seller.providerAccountRef, "ENABLED");
+      await decideCommerce(seller.participantId, "APPROVED");
       expect(await shown(seller, productRef)).toEqual({ lifecycle: "COMPLETE", blockers: [] });
 
       expect((await activate(seller, productRef)).status).toBe(200);
@@ -572,13 +582,42 @@ describeDb("1.39 — Product lifecycle and explicit Product activation", () => {
       expect(rows[0]!.supersededAt).not.toBeNull();
     });
 
-    it("re-observing ENABLED without a lapse leaves the Product ACTIVE", async () => {
+    it("Phase 1.46B — a new activation records no payment instant and needs no payment account", async () => {
       const seller = await readySeller();
-      const { productRef } = await completeProduct(seller);
+      const { productRef, internalProductId } = await completeProduct(seller);
+      expect(await db.participantPaymentAccount.count({ where: { participantId: seller.participantId } })).toBe(0);
       expect((await activate(seller, productRef)).status).toBe(200);
-
-      await observePayment(seller.participantId, seller.providerAccountRef, "ENABLED");
+      const row = await db.productActivation.findFirstOrThrow({ where: { internalProductId } });
+      expect(row.basisPaymentEnabledSince).toBeNull();
       expect((await shown(seller, productRef)).lifecycle).toBe("ACTIVE");
+
+      /* A Stripe-era row appearing later is never consulted by a new-basis activation. */
+      await insertLegacyPaymentAccount(seller.participantId, "RESTRICTED", null);
+      expect((await shown(seller, productRef)).lifecycle).toBe("ACTIVE");
+    });
+
+    it("Phase 1.46B — a Stripe-era activation stays readable, holds while its instant holds, and stays lapsed once lapsed", async () => {
+      const seller = await readySeller();
+      const { productRef, internalProductId } = await completeProduct(seller);
+      expect((await activate(seller, productRef)).status).toBe(200);
+      /* Recreate what a pre-1.46B activation looked like: a basis that pinned the
+         provider's ENABLED instant, and the legacy row that instant came from. */
+      const enabledSince = new Date("2026-08-01T00:00:00.000Z");
+      const legacy = await insertLegacyPaymentAccount(seller.participantId, "ENABLED", enabledSince);
+      await db.productActivation.updateMany({ where: { internalProductId }, data: { basisPaymentEnabledSince: enabledSince } });
+      expect((await shown(seller, productRef)).lifecycle).toBe("ACTIVE");
+
+      /* The recorded instant no longer holds → a lapse, which the retirement never heals. */
+      await db.participantPaymentAccount.update({ where: { id: legacy.id }, data: { readiness: "RESTRICTED", readinessEnabledSince: null } });
+      expect(await shown(seller, productRef)).toEqual({ lifecycle: "COMPLETE", blockers: [] });
+      await db.participantPaymentAccount.update({ where: { id: legacy.id }, data: { readiness: "ENABLED", readinessEnabledSince: new Date(NOW) } });
+      expect((await shown(seller, productRef)).lifecycle).toBe("COMPLETE");
+
+      /* A fresh explicit activation supersedes it with a payment-free basis. */
+      expect((await activate(seller, productRef)).status).toBe(200);
+      expect((await shown(seller, productRef)).lifecycle).toBe("ACTIVE");
+      const current = await db.productActivation.findFirstOrThrow({ where: { internalProductId, currentForProductId: { not: null } } });
+      expect(current.basisPaymentEnabledSince).toBeNull();
     });
 
     it("a product:activate restriction imposed then lifted → COMPLETE, not ACTIVE", async () => {
@@ -682,8 +721,8 @@ describeDb("1.39 — Product lifecycle and explicit Product activation", () => {
         { internalProductId, reasonCode: "COMMERCE_INTEGRITY_REVIEW", actingAccountId: SUSPENDER, suspendedAt: tick() },
         { db },
       );
-      await observePayment(seller.participantId, seller.providerAccountRef, "RESTRICTED");
-      await observePayment(seller.participantId, seller.providerAccountRef, "ENABLED");
+      await decideCommerce(seller.participantId, "NOT_APPROVED");
+      await decideCommerce(seller.participantId, "APPROVED");
 
       const lifted = await reinstateProduct(
         { suspensionId: suspended.suspensionId, reasonCode: "REMEDIATION_COMPLETED", actingAccountId: SUSPENDER, reinstatedAt: tick() },

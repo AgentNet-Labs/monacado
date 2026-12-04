@@ -105,6 +105,8 @@ export type WithdrawPromotedListingInput = z.infer<typeof WithdrawPromotedListin
 /**
  * Why the Promoter itself may not sell (Contract §5, §16.3(5)). The same
  * vocabulary as Offer activation's Seller readiness, with the PROMOTER role.
+ * Provider payment readiness is not a blocker (Contract §31.7, Phase 1.46B):
+ * the Promoter's commerce approval is the governed gate.
  */
 export const PROMOTER_READINESS_BLOCKERS = [
   "EMAIL_UNVERIFIED",
@@ -114,7 +116,6 @@ export const PROMOTER_READINESS_BLOCKERS = [
   "PARTICIPANT_SUSPENDED",
   "PARTICIPANT_NOT_ACTIVE",
   "PROMOTER_ROLE_NOT_ACTIVE",
-  "PAYMENT_NOT_READY",
   "COMMERCE_APPROVAL_MISSING",
   "PARTICIPANT_RESTRICTED",
 ] as const;
@@ -128,7 +129,6 @@ export interface PromoterReadinessFacts {
     /** A governed restriction withholds this purpose (see the server reader). */
     restricted: boolean;
     promoterRoleStatus: string | null;
-    paymentReadiness: string;
     commerceApproval: string;
   } | null;
 }
@@ -149,7 +149,6 @@ export function evaluatePromoterReadiness(facts: PromoterReadinessFacts): Promot
   if (p.suspended) blockers.push("PARTICIPANT_SUSPENDED");
   if (p.status !== "ACTIVE") blockers.push("PARTICIPANT_NOT_ACTIVE");
   if (p.promoterRoleStatus !== "ACTIVE") blockers.push("PROMOTER_ROLE_NOT_ACTIVE");
-  if (p.paymentReadiness !== "ENABLED") blockers.push("PAYMENT_NOT_READY");
   if (p.commerceApproval !== "APPROVED") blockers.push("COMMERCE_APPROVAL_MISSING");
   if (p.restricted) blockers.push("PARTICIPANT_RESTRICTED");
   return blockers;

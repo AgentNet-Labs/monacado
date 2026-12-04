@@ -45,7 +45,6 @@ import { getPrisma } from "../db/client";
 import { getActiveRiskPolicyVersionIn } from "./risk-policy-service";
 import { RiskEvaluationFailureError } from "./risk-errors";
 import { resolveCommerceApproval } from "../marketplace/participant-commerce-approval-service";
-import { readReadinessIn } from "../marketplace/payment-account-service";
 import { commerceBlockingScopesForRole } from "../../contracts/marketplace/restriction-enforcement";
 import type { MarketplaceRole } from "../../contracts/marketplace/participant";
 
@@ -183,12 +182,13 @@ export async function evaluateTransactionRisk(
       if (approval !== "APPROVED") reasons.push("SELLER_NOT_COMMERCE_APPROVED");
     }
 
-    if (policy.requireSellerPaymentReadiness) {
-      /* 0M.8's persisted readiness. Booking proceeds for a seller who can never
-         be paid creates a liability with no route to settlement. */
-      const readiness = await readReadinessIn(db, subject.sellerParticipantId);
-      if (readiness !== "ENABLED") reasons.push("SELLER_PAYMENT_NOT_READY");
-    }
+    /* `requireSellerPaymentReadiness` is RETIRED (Phase 1.46B) and never
+       evaluated. It required the seller's Stripe Connect account to be
+       ENABLED; Contract §31.7 / G1-14 retired those accounts, and §5 / §31.4
+       answer the concern it guarded — a seller who cannot yet be paid accrues
+       payables that are HELD, never erased, and payout has its own
+       eligibility. The column stays on every policy version for history; the
+       commerce-approval control above is the governed go-live check. */
 
     return RiskDecision.parse({
       decision: reasons.length === 0 ? "ALLOW" : "DENY",

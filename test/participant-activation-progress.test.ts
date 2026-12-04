@@ -12,8 +12,10 @@ import {
 } from "../src/contracts/marketplace/activation-progress";
 import {
   ACTIVATION_DECISION_REASON_CODES,
+  ACTIVATION_REOPEN_REASON_CODES,
   REASON_CODES_BY_DECISION,
   RETIRED_ACTIVATION_DECISION_REASON_CODES,
+  ReopenParticipantActivationInput,
 } from "../src/contracts/marketplace/activation-review";
 import {
   ACTIVATION_DECISION_REASON_LABELS,
@@ -23,10 +25,14 @@ import {
 } from "../app/account/account-home-copy";
 import {
   OPERATOR_DECISION_REASONS,
+  OPERATOR_REOPEN_REASONS,
   activationDecisionEndpoint,
+  activationReopenEndpoint,
   submitActivationDecision,
+  submitActivationReopen,
 } from "../app/operator/activations/activation-decision-submission";
 import * as decisionRoute from "../app/api/internal/participants/[participantId]/activation-decision/route";
+import * as reopenRoute from "../app/api/internal/participants/[participantId]/activation-reopen/route";
 
 const READY: ActivationProgressInput = {
   participantStatus: "PROFILE_COMPLETE",
@@ -44,7 +50,6 @@ describe("activation progress — what the participant is shown", () => {
       ["accountEmailVerified", "ACCOUNT_EMAIL_UNVERIFIED"],
       ["checklistComplete", "CHECKLIST_INCOMPLETE"],
       ["policyAccepted", "POLICY_NOT_ACCEPTED"],
-      ["supportContactVerified", "SUPPORT_EMAIL_UNVERIFIED"],
     ] as const) {
       expect(deriveActivationProgress({ ...READY, [field]: false })).toEqual({
         stage: "SETUP",
@@ -52,6 +57,34 @@ describe("activation progress — what the participant is shown", () => {
         canSubmit: false,
       });
     }
+  });
+
+  it("Phase 1.46B ruling — submission may precede support-email verification, which stays outstanding for approval", () => {
+    expect(deriveActivationProgress({ ...READY, supportContactVerified: false })).toEqual({
+      stage: "READY_TO_SUBMIT",
+      outstanding: ["SUPPORT_EMAIL_UNVERIFIED"],
+      canSubmit: true,
+    });
+    /* …but only that item: alongside any other, submission waits. */
+    expect(
+      deriveActivationProgress({ ...READY, supportContactVerified: false, policyAccepted: false }),
+    ).toEqual({ stage: "SETUP", outstanding: ["POLICY_NOT_ACCEPTED", "SUPPORT_EMAIL_UNVERIFIED"], canSubmit: false });
+    /* Under review, the item is still shown — approval refuses without it. */
+    expect(
+      deriveActivationProgress({ ...READY, participantStatus: "UNDER_REVIEW", supportContactVerified: false }).outstanding,
+    ).toEqual(["SUPPORT_EMAIL_UNVERIFIED"]);
+  });
+
+  it("Phase 1.46B ruling — a REOPENED rejection is shown as its own corrective stage", () => {
+    const reopened = { ...READY, latestDecision: "REJECTED" as const };
+    expect(deriveActivationProgress({ ...reopened, participantStatus: "PROFILE_INCOMPLETE", checklistComplete: false })).toMatchObject({
+      stage: "REOPENED",
+      canSubmit: false,
+    });
+    /* Once corrected, a fresh submission is offered. */
+    expect(deriveActivationProgress(reopened)).toMatchObject({ stage: "READY_TO_SUBMIT", canSubmit: true });
+    /* While still UNDER_REVIEW (not yet reopened) a rejection reads NOT_APPROVED. */
+    expect(deriveActivationProgress({ ...reopened, participantStatus: "UNDER_REVIEW" }).stage).toBe("NOT_APPROVED");
   });
 
   it("lists every outstanding item, in step order", () => {
@@ -166,5 +199,57 @@ describe("operator decision — browser half and route surface", () => {
     expect(source).toMatch(/ActivationReviewerNotAuthorizedError\) notFound\(\)/);
     const code = source.replace(/\/\*[\s\S]*?\*\//g, "");
     expect(code).not.toMatch(/getPrisma|email|supportContact/i);
+  });
+});
+
+describe("Phase 1.46B — operator REOPEN: contract, browser half, and route surface", () => {
+  it("offers exactly the reopen vocabulary, and the contract refuses anything else", () => {
+    expect(OPERATOR_REOPEN_REASONS.map((r) => r.code)).toEqual([...ACTIVATION_REOPEN_REASON_CODES]);
+    const base = {
+      participantId: "mon:mpart:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+      reasonCode: "CORRECTABLE_DEFICIENCY",
+      reviewerAccountId: "mon:acct:01HZZZZZZZZZZZZZZZZZZZZZZZ",
+      reopenedAt: "2030-01-01T00:00:00.000Z",
+    };
+    expect(ReopenParticipantActivationInput.safeParse(base).success).toBe(true);
+    for (const bad of [
+      { ...base, reasonCode: "PROVIDER_DECLINED" },
+      { ...base, reasonCode: "NOT_ELIGIBLE_UNDER_POLICY" },
+      { ...base, participantStatus: "ACTIVE" },
+      { ...base, reopenedAt: "yesterday" },
+    ]) {
+      expect(ReopenParticipantActivationInput.safeParse(bad).success).toBe(false);
+    }
+  });
+
+  it("sends one JSON POST naming only the reason", async () => {
+    const seen: Array<{ url: string; init: RequestInit }> = [];
+    const outcome = await submitActivationReopen("mon:mpart:ABC", "CORRECTABLE_DEFICIENCY", {
+      fetchImpl: (async (url: string, init: RequestInit) => {
+        seen.push({ url, init });
+        return new Response(JSON.stringify({ participantStatus: "PROFILE_INCOMPLETE" }), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    expect(outcome).toEqual({ outcome: "decided" });
+    expect(seen[0]!.url).toBe(activationReopenEndpoint("mon:mpart:ABC"));
+    expect(seen[0]!.url).toBe("/api/internal/participants/mon%3Ampart%3AABC/activation-reopen");
+    expect(JSON.parse(String(seen[0]!.init.body))).toEqual({ reasonCode: "CORRECTABLE_DEFICIENCY" });
+  });
+
+  it("turns a reopen refusal into one bounded sentence", async () => {
+    const respond = (status: number, body: unknown) =>
+      (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+    expect(
+      await submitActivationReopen("mon:mpart:ABC", "CORRECTABLE_DEFICIENCY", { fetchImpl: respond(409, { error: "ACTIVATION_ALREADY_REOPENED" }) }),
+    ).toEqual({ outcome: "failed", message: "Someone already reopened this application. Refresh the page." });
+    expect(
+      await submitActivationReopen("mon:mpart:ABC", "CORRECTABLE_DEFICIENCY", { fetchImpl: respond(409, { error: "ACTIVATION_NOT_REOPENABLE" }) }),
+    ).toEqual({ outcome: "failed", message: "There's no rejected application to reopen. Refresh the page." });
+  });
+
+  it("the reopen route exports POST only, and the page lists through the entitlement-checked service", () => {
+    expect(Object.keys(reopenRoute).filter((k) => /^[A-Z]+$/.test(k))).toEqual(["POST"]);
+    const source = readFileSync("app/operator/activations/page.tsx", "utf8");
+    expect(source).toMatch(/listReopenableActivations\(\{ reviewerAccountId: session\.accountId \}\)/);
   });
 });

@@ -98,6 +98,7 @@ import {
   ACTIVATION_STAGE_LABELS,
   ACTIVATION_STAGE_GUIDANCE,
   ACTIVATION_OUTSTANDING_HEADING,
+  SUPPORT_EMAIL_APPROVAL_NOTE,
   ACTIVATION_OUTSTANDING_LABELS,
   formatLatestDecision,
 } from "./account-home-copy";
@@ -244,6 +245,9 @@ export default async function AccountPage() {
             <h3>4. Review</h3>
             {home.readiness.latestActivation !== null ? (
               <p className="auth-hint">{formatLatestDecision(home.readiness.latestActivation)}</p>
+            ) : null}
+            {home.readiness.canSubmit && home.readiness.progress.outstanding.includes("SUPPORT_EMAIL_UNVERIFIED") ? (
+              <p className="auth-hint">{SUPPORT_EMAIL_APPROVAL_NOTE}</p>
             ) : null}
             {home.readiness.canSubmit ? <SubmitForReviewButton /> : null}
           </section>

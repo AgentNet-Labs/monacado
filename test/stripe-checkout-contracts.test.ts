@@ -12,7 +12,7 @@
  * second large absence matrix — `0M.8` and `0M.9` already own theirs.
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import Stripe from "stripe";
 import {
@@ -51,12 +51,6 @@ import {
   StripeEventNotAttributableError,
   StripeWebhookVerificationError,
 } from "../src/server/payments/stripe-buyer-payment-adapter";
-import {
-  createStripeConnectReadinessPort,
-  toReadinessStatus,
-  toRequirementCode,
-  toRequirementCodes,
-} from "../src/server/payments/stripe-connect-account-adapter";
 import {
   BeginCheckoutRequest,
   NEVER_ON_BEGIN_CHECKOUT_REQUEST,
@@ -268,7 +262,6 @@ describe("1.0 · the payment SDK boundary", () => {
        thing MONACADO_MOR_BUSINESS_MODEL forbids delegating. */
     for (const file of [
       "../src/server/payments/stripe-buyer-payment-adapter.ts",
-      "../src/server/payments/stripe-connect-account-adapter.ts",
       "../src/server/payments/executable-checkout-service.ts",
     ]) {
       const source = readFileSync(new URL(file, import.meta.url), "utf8");
@@ -733,84 +726,10 @@ describe("1.0 · failure translation is bounded and never provider text", () => 
 
 // — 9 —
 
-describe("1.0 · the Connect readiness adapter speaks 0M.8's vocabulary", () => {
-  it("categorises Stripe requirement strings, and discards them", () => {
-    expect(toRequirementCode("individual.verification.document")).toBe(
-      "DOCUMENT_VERIFICATION_REQUIRED",
-    );
-    expect(toRequirementCode("individual.dob.day")).toBe("IDENTITY_DETAILS_REQUIRED");
-    expect(toRequirementCode("external_account")).toBe("PAYOUT_DETAILS_REQUIRED");
-    expect(toRequirementCode("tos_acceptance.date")).toBe("PROVIDER_TERMS_ACCEPTANCE_REQUIRED");
-    expect(toRequirementCode("business_profile.url")).toBe("BUSINESS_DETAILS_REQUIRED");
-    expect(toRequirementCode("relationship.representative")).toBe(
-      "REPRESENTATIVE_DETAILS_REQUIRED",
-    );
-    expect(toRequirementCode("something.stripe.invented")).toBe(
-      "ADDITIONAL_VERIFICATION_REQUIRED",
-    );
-  });
-
-  it("deduplicates and canonically orders the categories", () => {
-    const codes = toRequirementCodes([
-      "individual.dob.day",
-      "individual.first_name",
-      "external_account",
-      null,
-      "  ",
-    ]);
-    expect(codes).toEqual(["IDENTITY_DETAILS_REQUIRED", "PAYOUT_DETAILS_REQUIRED"]);
-  });
-
-  it("decides readiness in the order that matters", () => {
-    expect(toReadinessStatus({})).toBe("NOT_STARTED");
-    expect(
-      toReadinessStatus({ requirements: { disabled_reason: "rejected.fraud" } }),
-    ).toBe("DISABLED");
-    expect(
-      toReadinessStatus({
-        charges_enabled: true,
-        payouts_enabled: true,
-        requirements: { currently_due: ["external_account"] },
-      }),
-    ).toBe("DETAILS_REQUIRED");
-    expect(
-      toReadinessStatus({ requirements: { pending_verification: ["individual.verification"] } }),
-    ).toBe("PENDING_PROVIDER");
-    expect(toReadinessStatus({ charges_enabled: true, payouts_enabled: true })).toBe("ENABLED");
-    expect(
-      toReadinessStatus({ charges_enabled: true, payouts_enabled: false, details_submitted: true }),
-    ).toBe("RESTRICTED");
-  });
-
-  it("returns an observation carrying nothing Stripe-shaped", async () => {
-    const { client } = stripeDouble({
-      retrieveAccount: async (id) => ({
-        id,
-        charges_enabled: false,
-        payouts_enabled: false,
-        details_submitted: true,
-        requirements: {
-          currently_due: ["individual.verification.document"],
-          past_due: [],
-          pending_verification: ["company.verification.document"],
-          disabled_reason: "requirements.past_due",
-        },
-      }),
-    });
-    const observation = await createStripeConnectReadinessPort({
-      runtime: runtime(client),
-    }).fetchReadiness("acct_1TestConnectAccount");
-
-    expect(observation).toEqual({
-      provider: "STRIPE",
-      providerAccountRef: "acct_1TestConnectAccount",
-      readiness: "DETAILS_REQUIRED",
-      outstandingRequirements: ["DOCUMENT_VERIFICATION_REQUIRED"],
-    });
-    const serialised = JSON.stringify(observation);
-    for (const leak of ["charges_enabled", "currently_due", "disabled_reason", "individual."]) {
-      expect(serialised, leak).not.toContain(leak);
-    }
+describe("1.46B · the Stripe Connect readiness adapter is retired", () => {
+  it("no longer exists — Sellers and Promoters hold no Stripe account (Contract §31.7)", () => {
+    expect(existsSync(new URL("../src/server/payments/stripe-connect-account-adapter.ts", import.meta.url))).toBe(false);
+    expect(existsSync(new URL("../src/server/marketplace/payment-account-service.ts", import.meta.url))).toBe(false);
   });
 });
 

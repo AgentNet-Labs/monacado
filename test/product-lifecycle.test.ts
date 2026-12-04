@@ -37,7 +37,6 @@ const READY: ProductActivationReadinessFacts = {
     suspended: false,
     productActivationRestricted: false,
     sellerRoleStatus: "ACTIVE",
-    paymentReadiness: "ENABLED",
     commerceApproval: "APPROVED",
   },
   tax: { classification: "DIGITAL_GOOD", deliveryMode: "DIGITAL" },
@@ -58,6 +57,12 @@ const ACTIVATION = {
   basis: activationBasisFrom(NOW)!,
   laterVersionsHeld: true,
   suspensionsRecordingThisActivation: 0,
+};
+
+/** A Stripe-era activation: its basis recorded the provider's ENABLED instant. */
+const LEGACY_ACTIVATION = {
+  ...ACTIVATION,
+  basis: { ...ACTIVATION.basis, paymentEnabledSince: NOW.paymentEnabledSince },
 };
 
 function facts(over: Partial<ProductLifecycleFacts> = {}): ProductLifecycleFacts {
@@ -101,7 +106,6 @@ describe("lifecycle derivation (Contract §9.1)", () => {
 
   it("losing Seller readiness takes ACTIVE to COMPLETE", () => {
     for (const lost of [
-      withParticipant({ paymentReadiness: "RESTRICTED" }),
       withParticipant({ commerceApproval: "NOT_APPROVED" }),
       withParticipant({ status: "RESTRICTED", productActivationRestricted: true }),
       withParticipant({ suspended: true, status: "SUSPENDED" }),
@@ -114,7 +118,6 @@ describe("lifecycle derivation (Contract §9.1)", () => {
 
   it("restoring readiness never re-activates: every lapse-revealing value is compared", () => {
     const lapses: Partial<ProductActivationBasisNow>[] = [
-      { paymentEnabledSince: "2026-11-01T00:00:00.000Z" },
       { emailVerifiedAt: "2026-11-01T00:00:00.000Z" },
       { sellerRoleActivatedAt: "2026-11-01T00:00:00.000Z" },
       { restrictionCount: 1 },
@@ -171,7 +174,7 @@ describe("lifecycle derivation (Contract §9.1)", () => {
     it("readiness failing now → COMPLETE", () => {
       const r = deriveProductLifecycle(
         facts({
-          readiness: withParticipant({ paymentReadiness: "DISABLED" }),
+          readiness: withParticipant({ commerceApproval: "NOT_APPROVED" }),
           basisNow: afterLift,
           activation: { ...ACTIVATION, suspensionsRecordingThisActivation: 1 },
         }),
@@ -182,7 +185,7 @@ describe("lifecycle derivation (Contract §9.1)", () => {
     it("readiness that lapsed while suspended, even if restored, → COMPLETE", () => {
       const r = deriveProductLifecycle(
         facts({
-          basisNow: { ...afterLift, paymentEnabledSince: "2026-12-01T00:00:00.000Z" },
+          basisNow: { ...afterLift, emailVerifiedAt: "2026-12-01T00:00:00.000Z" },
           activation: { ...ACTIVATION, suspensionsRecordingThisActivation: 1 },
         }),
       );
@@ -206,8 +209,6 @@ describe("the activation-readiness evaluator (Contract §9.2)", () => {
     ["inactive participant", withParticipant({ status: "UNDER_REVIEW" }), "PARTICIPANT_NOT_ACTIVE"],
     ["inactive SELLER role", withParticipant({ sellerRoleStatus: "PENDING_ACTIVATION" }), "SELLER_ROLE_NOT_ACTIVE"],
     ["undated SELLER role", withParticipant({ sellerRoleStatus: "ACTIVE_UNDATED" }), "SELLER_ROLE_NOT_ACTIVE"],
-    ["payment not ready", withParticipant({ paymentReadiness: "PENDING_PROVIDER" }), "PAYMENT_NOT_READY"],
-    ["undated payment readiness", withParticipant({ paymentReadiness: "ENABLED_UNDATED" }), "PAYMENT_NOT_READY"],
     ["no commerce approval", withParticipant({ commerceApproval: "NOT_APPROVED" }), "COMMERCE_APPROVAL_MISSING"],
     ["participant suspended", withParticipant({ suspended: true }), "PARTICIPANT_SUSPENDED"],
     ["product:activate restriction", withParticipant({ productActivationRestricted: true }), "PRODUCT_ACTIVATION_RESTRICTED"],
@@ -252,10 +253,40 @@ describe("the activation-readiness evaluator (Contract §9.2)", () => {
 
 describe("activation basis", () => {
   it("refuses to pin a basis with a missing instant", () => {
-    for (const hole of ["participantId", "emailVerifiedAt", "sellerRoleActivatedAt", "paymentEnabledSince"] as const) {
+    for (const hole of ["participantId", "emailVerifiedAt", "sellerRoleActivatedAt"] as const) {
       expect(activationBasisFrom({ ...NOW, [hole]: null })).toBeNull();
     }
     expect(activationBasisFrom(NOW)).toEqual(ACTIVATION.basis);
+  });
+
+  /* Phase 1.46B — Contract §31.7 retired provider payment readiness. */
+  it("a new basis records no payment instant, and needs none", () => {
+    expect(ACTIVATION.basis.paymentEnabledSince).toBeNull();
+    expect(activationBasisFrom({ ...NOW, paymentEnabledSince: null })).toEqual(ACTIVATION.basis);
+  });
+
+  it("a new activation's continuity never reads a payment instant", () => {
+    for (const paymentEnabledSince of [null, "2026-11-01T00:00:00.000Z"]) {
+      expect(deriveProductLifecycle(facts({ basisNow: { ...NOW, paymentEnabledSince } })).lifecycle).toBe("ACTIVE");
+    }
+  });
+
+  it("a Stripe-era activation stays ACTIVE while its recorded instant still holds", () => {
+    expect(deriveProductLifecycle(facts({ activation: LEGACY_ACTIVATION })).lifecycle).toBe("ACTIVE");
+  });
+
+  it("a Stripe-era lapse is never healed by the retirement: a changed or missing instant stays a lapse (§9.2)", () => {
+    for (const paymentEnabledSince of [null, "2026-11-01T00:00:00.000Z"]) {
+      const r = deriveProductLifecycle(
+        facts({ activation: LEGACY_ACTIVATION, basisNow: { ...NOW, paymentEnabledSince } }),
+      );
+      expect(r.readiness.ready).toBe(true);
+      expect(r.lifecycle).toBe("COMPLETE");
+    }
+  });
+
+  it("readiness has no payment blocker", () => {
+    expect(PRODUCT_ACTIVATION_BLOCKERS as readonly string[]).not.toContain("PAYMENT_NOT_READY");
   });
 });
 

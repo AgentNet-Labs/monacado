@@ -84,7 +84,6 @@ const ids: ParticipantIdProvider = {
   nextRoleAssignmentId: () => `mon:mrole:${nextSuffix()}`,
   nextProfileId: () => `mon:mprof:${nextSuffix()}`,
   nextActivationId: () => `mon:mact:${nextSuffix()}`,
-  nextPaymentAccountId: () => `mon:mpay:${nextSuffix()}`,
   nextRestrictionId: () => `mon:prst:${nextSuffix()}`,
   nextObligationId: () => `mon:nobl:${nextSuffix()}`,
 };

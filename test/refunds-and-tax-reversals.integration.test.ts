@@ -192,7 +192,6 @@ const notificationIds = {
   nextRoleAssignmentId: () => `mon:mrole:${pad26(`${TAG}NR${next()}`)}`,
   nextProfileId: () => `mon:mprof:${pad26(`${TAG}NF${next()}`)}`,
   nextActivationId: () => `mon:mact:${pad26(`${TAG}NA${next()}`)}`,
-  nextPaymentAccountId: () => `mon:mpay:${pad26(`${TAG}NY${next()}`)}`,
   nextRestrictionId: () => `mon:prst:${pad26(`${TAG}NS${next()}`)}`,
   nextObligationId: () => `mon:nobl:${pad26(`${TAG}N0BL${next()}`)}`,
 } satisfies ParticipantIdProvider;

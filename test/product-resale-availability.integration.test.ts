@@ -29,10 +29,6 @@ import { grantAccountEntitlement } from "./support/entitlement-fixture";
 import { SESSION_COOKIE_NAME } from "../src/server/account/session-cookie";
 import { readAccountHome } from "../src/server/account/account-home";
 import { createDraftParticipant } from "../src/server/marketplace/participant-service";
-import {
-  recordObservedProviderState,
-  registerParticipantPaymentAccount,
-} from "../src/server/marketplace/payment-account-service";
 import { recordCommerceApproval } from "../src/server/marketplace/participant-commerce-approval-service";
 import {
   reinstateProduct,
@@ -110,8 +106,8 @@ async function seedOperator(capability: string): Promise<string> {
  * A Seller who meets every activation gate, built from real rows: a verified
  * address and a declared name; an ACTIVE participant with an ACTIVE SELLER role
  * (made ACTIVE by direct update, as other suites do, with its activation
- * instant); a payment account walked to ENABLED through the provider-observation
- * boundary; and a current APPROVED commerce decision.
+ * instant); and a current APPROVED commerce decision. No payment account —
+ * Phase 1.46B retired provider readiness (Contract §31.7).
  */
 async function readySeller() {
   seq += 1;
@@ -135,10 +131,6 @@ async function readySeller() {
     where: { participantId, role: "SELLER" },
     data: { status: "ACTIVE", activatedAt: new Date(NOW) },
   });
-  const providerAccountRef = `acct_p140_${seq}`;
-  await registerParticipantPaymentAccount({ participantId, provider: "STRIPE", providerAccountRef, now: NOW }, { db });
-  await observePayment(participantId, providerAccountRef, "PENDING_PROVIDER");
-  await observePayment(participantId, providerAccountRef, "ENABLED");
   await recordCommerceApproval(
     {
       participantId,
@@ -153,14 +145,21 @@ async function readySeller() {
     { accountId, createdAt: NOW, ttlSeconds: 7 * 24 * 3_600 },
     { db },
   );
-  return { accountId, participantId, providerAccountRef, cookieHeader: `${SESSION_COOKIE_NAME}=${token}` };
+  return { accountId, participantId, cookieHeader: `${SESSION_COOKIE_NAME}=${token}` };
 }
 
 type Seller = Awaited<ReturnType<typeof readySeller>>;
 
-async function observePayment(participantId: string, providerAccountRef: string, readiness: string) {
-  await recordObservedProviderState(
-    { participantId, provider: "STRIPE", providerAccountRef, readiness, outstandingRequirements: [], observedAt: tick() },
+/** Record a commerce decision — the governed gate that replaced provider readiness (Phase 1.46B). */
+async function decideCommerce(participantId: string, decision: "APPROVED" | "NOT_APPROVED") {
+  await recordCommerceApproval(
+    {
+      participantId,
+      decision,
+      reasonCode: decision === "APPROVED" ? "REQUIREMENTS_MET" : "REQUIREMENTS_OUTSTANDING",
+      actingAccountId: await seedOperator("participant:commerce-approve"),
+      decidedAt: tick(),
+    },
     { db },
   );
 }
@@ -482,7 +481,7 @@ describeDb("1.40 — Seller-controlled Product resale availability", () => {
       expect((await to(seller, productRef, "AVAILABLE")).status).toBe(200);
       const before = await acts(internalProductId);
 
-      await observePayment(seller.participantId, seller.providerAccountRef, "RESTRICTED");
+      await decideCommerce(seller.participantId, "NOT_APPROVED");
       expect(await shownResale(seller, productRef)).toEqual({
         lifecycle: "COMPLETE",
         resaleAvailability: "AVAILABLE",
@@ -493,7 +492,7 @@ describeDb("1.40 — Seller-controlled Product resale availability", () => {
         ineffectiveBecause: "LIFECYCLE_NOT_ACTIVE",
       });
 
-      await observePayment(seller.participantId, seller.providerAccountRef, "ENABLED");
+      await decideCommerce(seller.participantId, "APPROVED");
       /* Restored readiness never re-activates — and resale stays ineffective. */
       expect((await shownResale(seller, productRef)).resaleEffective).toBe(false);
 
@@ -591,7 +590,7 @@ describeDb("1.40 — Seller-controlled Product resale availability", () => {
       const seller = await readySeller();
       const { productRef, internalProductId } = await activeProduct(seller);
       expect((await to(seller, productRef, "AVAILABLE")).status).toBe(200);
-      await observePayment(seller.participantId, seller.providerAccountRef, "RESTRICTED");
+      await decideCommerce(seller.participantId, "NOT_APPROVED");
 
       expect(await to(seller, productRef, "PAUSED")).toMatchObject({
         status: 200,

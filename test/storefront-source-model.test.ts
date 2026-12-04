@@ -15,7 +15,6 @@ import {
   MarketplaceRole,
   MarketplaceSubject,
   ParticipantStatus,
-  PaymentReadinessStatus,
   RoleAssignmentStatus,
 } from "../src/contracts/marketplace/participant";
 import {
@@ -136,14 +135,13 @@ function storefrontVersion(overrides: Record<string, unknown> = {}) {
 const SUPER_OWNER_ACCOUNT_ID = `mon:acct:${body(11)}`;
 const ADMIN_ACCOUNT_ID = `mon:acct:${body(12)}`;
 
-/** A qualifying owner: admitted, active Seller role, payable, underwritten. */
+/** A qualifying owner: admitted, active Seller role. (No payment axis — Phase 1.46B.) */
 function ownerFacts(overrides: Record<string, unknown> = {}): StorefrontOwnerFacts {
   return StorefrontOwnerFacts.parse({
     ownerParticipantId: OWNER_PARTICIPANT_ID,
     ownerKind: "INDIVIDUAL",
     participantStatus: "ACTIVE",
     roles: [{ role: "SELLER", status: "ACTIVE" }],
-    paymentReadiness: "ENABLED",
     ...overrides,
   });
 }
@@ -641,13 +639,12 @@ describe("8. presentation may be edited by ADMIN and SUPER_OWNER", () => {
     expectAllow(canEditStorefrontPresentation(actionRequest({})));
   });
 
-  it("editing never requires payment readiness or underwriting", () => {
+  it("editing never requires admission or underwriting", () => {
     for (const lifecycle of ["DRAFT", "ACTIVE", "SUSPENDED"] as const) {
       expectAllow(
         canEditStorefrontPresentation(
           actionRequest({
             owner: {
-              paymentReadiness: "RESTRICTED",
               participantStatus: "PROFILE_INCOMPLETE",
             },
             goLiveApproval: "NOT_APPROVED",
@@ -754,8 +751,8 @@ describe("9. only the active SUPER_OWNER may activate, resume, or withdraw visib
     expectAllow(canCloseStorefrontRecord(actionRequest({ lifecycle: "DRAFT" })));
   });
 
-  it("standing down never requires payment readiness or underwriting", () => {
-    const stalled = { paymentReadiness: "DISABLED" as const };
+  it("standing down never requires admission or underwriting", () => {
+    const stalled = { participantStatus: "RESTRICTED" as const };
     expectAllow(canSuspendStorefrontRecord(actionRequest({ owner: stalled, lifecycle: "ACTIVE" })));
     expectAllow(canCloseStorefrontRecord(actionRequest({ owner: stalled, lifecycle: "ACTIVE" })));
   });
@@ -969,7 +966,6 @@ describe("10. exactly one active SUPER_OWNER is required before going live", () 
   it("no commercial-readiness gate is reintroduced for valid safety-reducing actions", () => {
     const unready = {
       participantStatus: "SUSPENDED" as const,
-      paymentReadiness: "DISABLED" as const,
       roles: [{ role: "SELLER", status: "REVOKED" }],
     };
     for (const cardinality of ["EXACTLY_ONE", "MULTIPLE"] as const) {
@@ -1024,14 +1020,13 @@ describe("10. exactly one active SUPER_OWNER is required before going live", () 
     );
   });
 
-  it("draft creation requires neither participant ACTIVE, payment, nor underwriting", () => {
+  it("draft creation requires neither participant ACTIVE nor underwriting", () => {
     for (const participantStatus of ["DRAFT", "PROFILE_INCOMPLETE", "UNDER_REVIEW"] as const) {
       expectAllow(
         canCreateStorefrontRecord(
           createRequest({
             owner: {
               participantStatus,
-              paymentReadiness: "NOT_STARTED",
               roles: [{ role: "SELLER", status: "DRAFT" }],
             },
           }),
@@ -1040,24 +1035,27 @@ describe("10. exactly one active SUPER_OWNER is required before going live", () 
     }
   });
 
-  it("activation requires the owner admitted and payable", () => {
+  it("activation requires the owner admitted with a Storefront-capable role ACTIVE, and commerce approval", () => {
     expectDeny(
       canActivateStorefrontRecord(
         actionRequest({ owner: { participantStatus: "PROFILE_COMPLETE" }, lifecycle: "DRAFT" }),
       ),
       "PARTICIPANT_NOT_ACTIVATED",
     );
-    for (const [paymentReadiness, code] of [
-      ["NOT_STARTED", "PAYMENT_NOT_ENABLED"],
-      ["RESTRICTED", "PAYMENT_RESTRICTED"],
-    ] as const) {
-      expectDeny(
-        canActivateStorefrontRecord(
-          actionRequest({ owner: { paymentReadiness }, lifecycle: "DRAFT" }),
-        ),
-        code,
-      );
-    }
+    expectDeny(
+      canActivateStorefrontRecord(
+        actionRequest({ owner: { roles: [{ role: "SELLER", status: "PENDING_ACTIVATION" }] }, lifecycle: "DRAFT" }),
+      ),
+      "ROLE_NOT_ACTIVE",
+    );
+    /* Phase 1.46B (Contract §11, §31.7): provider payment readiness is not a
+       condition — an admitted owner with commerce approval goes live with no
+       payment field at all; without Monacado's approval it does not. */
+    expectAllow(canActivateStorefrontRecord(actionRequest({ lifecycle: "DRAFT" })));
+    expect(StorefrontOwnerFacts.safeParse({ ...ownerFacts(), paymentReadiness: "ENABLED" }).success).toBe(false);
+    expect(
+      canActivateStorefrontRecord(actionRequest({ lifecycle: "DRAFT", goLiveApproval: "NOT_APPROVED" })).decision,
+    ).toBe("DENY");
   });
 });
 
@@ -1287,7 +1285,7 @@ describe("13b. go-live approval, live/paused control, and promotion economics", 
   it("NOT_APPROVED still permits reduced exposure", () => {
     /* Taking a shop down must never be blocked by the conditions that make taking
        it down necessary. */
-    for (const owner of [{}, { paymentReadiness: "DISABLED" as const }]) {
+    for (const owner of [{}, { participantStatus: "RESTRICTED" as const }]) {
       expectAllow(
         canReduceStorefrontExposure(
           visibilityRequest({
@@ -1479,7 +1477,6 @@ describe("13d. approval gates operational access, and reduction is never gated o
           activeSuperOwnerCardinality: "MULTIPLE",
           owner: {
             participantStatus: "SUSPENDED",
-            paymentReadiness: "DISABLED",
             roles: [{ role: "SELLER", status: "REVOKED" }],
           },
         }),

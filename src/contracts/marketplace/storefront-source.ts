@@ -48,7 +48,6 @@ import {
   MarketplaceParticipantId,
   MarketplaceRoleAssignmentView,
   ParticipantStatus,
-  PaymentReadinessStatus,
   permitsDrafting,
 } from "./participant";
 
@@ -243,8 +242,9 @@ export function isSuperOwnerExclusive(authority: string): boolean {
 
 /**
  * Monacado's **resolved internal determination** that a Storefront satisfies every
- * go-live requirement — payment-provider approval, required profile information
- * received and reviewed, owner and Account neither suspended nor revoked, and the
+ * go-live requirement — Monacado underwriting and commerce approval (Contract
+ * §5, G1-14; provider payment approval is no longer one, §31.7), required
+ * profile information received and reviewed, owner and Account neither suspended nor revoked, and the
  * remaining launch checks.
  *
  * It is **supplied to decisions and derived by nothing here.** It is not a
@@ -844,7 +844,6 @@ export const StorefrontOwnerFacts = z.strictObject({
   participantStatus: ParticipantStatus,
   /** The owner's marketplace role assignments. */
   roles: z.array(MarketplaceRoleAssignmentView).max(3),
-  paymentReadiness: PaymentReadinessStatus,
 });
 export type StorefrontOwnerFacts = z.infer<typeof StorefrontOwnerFacts>;
 
@@ -954,13 +953,19 @@ function ownerRoleProblem(
   return usable ? undefined : "ROLE_NOT_ACTIVE";
 }
 
-/** The owner must be admitted to the marketplace and payable. */
+/**
+ * The owner must be admitted to the marketplace with a Storefront-capable role
+ * ACTIVE.
+ *
+ * Provider payment readiness is not a condition (Phase 1.46B; Contract §11,
+ * §31.7, G1-14). Monacado's own commerce approval — `goLiveApproval`, resolved
+ * from the participant's governed decision — is the go-live gate, checked by
+ * the lifecycle action itself.
+ */
 function ownerCommerceProblem(owner: StorefrontOwnerFacts): StorefrontReasonCode | undefined {
   if (owner.participantStatus !== "ACTIVE") return "PARTICIPANT_NOT_ACTIVATED";
   const roleProblem = ownerRoleProblem(owner, true);
   if (roleProblem) return roleProblem;
-  if (owner.paymentReadiness === "RESTRICTED") return "PAYMENT_RESTRICTED";
-  if (owner.paymentReadiness !== "ENABLED") return "PAYMENT_NOT_ENABLED";
   return undefined;
 }
 
@@ -1122,8 +1127,9 @@ function evaluateLifecycleAction(
  * Taking a Storefront live.
  *
  * Requires the active `SUPER_OWNER`, an appointed active `SUPER_OWNER` for the
- * Storefront, the owner admitted and payable, **and explicit underwriting
- * approval**. An `ADMIN` is refused.
+ * Storefront, the owner admitted with a Storefront-capable role ACTIVE, **and
+ * explicit Monacado commerce approval**. Provider payment readiness is not a
+ * condition (Phase 1.46B, Contract §31.7). An `ADMIN` is refused.
  */
 export function canActivateStorefrontRecord(
   request: StorefrontRecordActionRequest,
@@ -1143,9 +1149,9 @@ export function canResumeStorefrontRecord(
 }
 
 /**
- * Suspending and closing **stand a Storefront down**, and never require payment
- * readiness or underwriting: an owner who cannot be paid must still be able to
- * stop trading.
+ * Suspending and closing **stand a Storefront down**, and never require the
+ * commerce gates: an owner whose commerce approval was withdrawn must still be
+ * able to stop trading.
  */
 export function canSuspendStorefrontRecord(
   request: StorefrontRecordActionRequest,

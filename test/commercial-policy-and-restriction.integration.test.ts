@@ -33,11 +33,6 @@ import {
   materializeMarketplaceSubject,
 } from "../src/server/marketplace/participant-service";
 import {
-  registerParticipantPaymentAccount,
-  recordObservedProviderState,
-  getParticipantPaymentAccount,
-} from "../src/server/marketplace/payment-account-service";
-import {
   decideParticipantActivation,
   submitParticipantForActivation,
 } from "../src/server/marketplace/activation-service";
@@ -131,7 +126,6 @@ const participantIds: ParticipantIdProvider = {
   nextRoleAssignmentId: () => `mon:mrole:${nextSuffix()}`,
   nextProfileId: () => `mon:mprof:${nextSuffix()}`,
   nextActivationId: () => `mon:mact:${nextSuffix()}`,
-  nextPaymentAccountId: () => `mon:mpay:${nextSuffix()}`,
   nextRestrictionId: () => `mon:prst:${nextSuffix()}`,
   nextObligationId: () => `mon:nobl:${nextSuffix()}`,
 };
@@ -236,29 +230,10 @@ async function completeProfile(participantId: string): Promise<void> {
   await advanceParticipantStatus(participantId, "PROFILE_COMPLETE", deps());
 }
 
-/** A fully admitted (ACTIVE) participant with an ENABLED provider account. */
+/** A fully admitted (ACTIVE) participant. No provider account (Phase 1.46B, Contract §31.7). */
 async function seedActivatedParticipant() {
   const { accountId, participantId } = await seedParticipant(["SELLER"]);
   await completeProfile(participantId);
-
-  const ref = `acct_${TAG.toLowerCase()}_${(seq += 1)}`;
-  await registerParticipantPaymentAccount(
-    { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-    deps(),
-  );
-  const base = { participantId, provider: "STRIPE" as const, providerAccountRef: ref };
-  await recordObservedProviderState(
-    { ...base, readiness: "DETAILS_REQUIRED", outstandingRequirements: [], observedAt: NOW },
-    deps(),
-  );
-  await recordObservedProviderState(
-    { ...base, readiness: "PENDING_PROVIDER", outstandingRequirements: [], observedAt: NOW },
-    deps(),
-  );
-  await recordObservedProviderState(
-    { ...base, readiness: "ENABLED", outstandingRequirements: [], observedAt: NOW },
-    deps(),
-  );
 
   /* Phase 1.3 added two activation prerequisites — accepted policy and a verified
      support contact. Satisfied here so the 0M.R1 assertions keep testing
@@ -279,7 +254,7 @@ async function seedActivatedParticipant() {
     },
     deps(),
   );
-  return { accountId, participantId, ref };
+  return { accountId, participantId };
 }
 
 /** A policy with one ACTIVE version carrying today's standard economics. */
@@ -910,15 +885,18 @@ describeDb("Phase 0M.R1 — versioned commercial policy and activation risk reco
     });
 
     it("restriction denies payout capability through the existing decision", async () => {
+      /* Phase 1.46B: payout fails closed for everyone until §31.4 payout
+         eligibility exists — so before the restriction the refusal is that, and
+         after it the participant's own standing is what is reported first. */
       const { accountId, participantId } = await seedActivatedParticipant();
-      expect(canReceivePayout(await materializeMarketplaceSubject(accountId, deps())).decision).toBe(
-        "ALLOW",
-      );
+      expect(canReceivePayout(await materializeMarketplaceSubject(accountId, deps())).reasonCodes).toEqual([
+        "PAYOUT_NOT_AVAILABLE",
+      ]);
 
       await restrict(participantId);
       const after = await materializeMarketplaceSubject(accountId, deps());
       expect(after.participant?.status).toBe("RESTRICTED");
-      expect(canReceivePayout(after).decision).toBe("DENY");
+      expect(canReceivePayout(after)).toMatchObject({ decision: "DENY", reasonCodes: ["PARTICIPANT_NOT_ACTIVATED"] });
     });
   });
 
@@ -1308,53 +1286,38 @@ describeDb("Phase 0M.R1 — versioned commercial policy and activation risk reco
 
   // — 10. Provider separation —
 
-  describe("10. provider state and restriction are separate authorities", () => {
-    it("provider DISABLED creates no restriction", async () => {
-      const { participantId, ref } = await seedActivatedParticipant();
-      await recordObservedProviderState(
-        {
+  describe("10. a Stripe-era payment row and restriction are separate authorities (Phase 1.46B)", () => {
+    /** Nothing in the application writes a payment account any more; a legacy row is written directly. */
+    async function insertLegacyPaymentAccount(participantId: string, readiness: string) {
+      seq += 1;
+      return await db.participantPaymentAccount.create({
+        data: {
+          id: `mon:mpay:${TAG}LEGACY${String(seq).padStart(6, "0")}`,
           participantId,
           provider: "STRIPE",
-          providerAccountRef: ref,
-          readiness: "DISABLED",
-          outstandingRequirements: [],
-          observedAt: LATER,
+          providerAccountRef: `acct_${TAG.toLowerCase()}_legacy_${seq}`,
+          readiness,
+          readinessObservedAt: new Date(NOW),
+          readinessEnabledSince: readiness === "ENABLED" ? new Date(NOW) : null,
         },
-        deps(),
-      );
+      });
+    }
 
+    it("a legacy DISABLED row creates no restriction and changes no standing", async () => {
+      const { participantId } = await seedActivatedParticipant();
+      await insertLegacyPaymentAccount(participantId, "DISABLED");
       expect(await db.participantRestriction.count({ where: { participantId } })).toBe(0);
       expect(await hasActiveRestrictions(participantId, deps())).toBe(false);
       const row = await db.marketplaceParticipant.findUnique({ where: { id: participantId } });
       expect(row?.status).toBe("ACTIVE");
     });
 
-    it("provider DETAILS_REQUIRED creates no restriction", async () => {
-      const { participantId, ref } = await seedActivatedParticipant();
-      await recordObservedProviderState(
-        {
-          participantId,
-          provider: "STRIPE",
-          providerAccountRef: ref,
-          readiness: "DETAILS_REQUIRED",
-          outstandingRequirements: ["IDENTITY_DETAILS_REQUIRED"],
-          observedAt: LATER,
-        },
-        deps(),
-      );
-      expect(await db.participantRestriction.count({ where: { participantId } })).toBe(0);
-    });
-
-    /** ...and the converse: a restriction never touches provider state. */
-    it("imposing and lifting a restriction mutates no provider readiness", async () => {
-      const { participantId, ref } = await seedActivatedParticipant();
-      const before = await getParticipantPaymentAccount(participantId, "STRIPE", deps());
+    it("imposing and lifting a restriction leaves a legacy row untouched", async () => {
+      const { participantId } = await seedActivatedParticipant();
+      const before = await insertLegacyPaymentAccount(participantId, "ENABLED");
 
       const only = await restrict(participantId);
-      const during = await getParticipantPaymentAccount(participantId, "STRIPE", deps());
-      expect(during.readiness).toBe(before.readiness);
-      expect(during.readinessObservedAt).toBe(before.readinessObservedAt);
-      expect(during.updatedAt).toBe(before.updatedAt);
+      expect(await db.participantPaymentAccount.findUniqueOrThrow({ where: { id: before.id } })).toEqual(before);
 
       await liftParticipantRestriction(
         {
@@ -1365,10 +1328,7 @@ describeDb("Phase 0M.R1 — versioned commercial policy and activation risk reco
         },
         deps(),
       );
-      const after = await getParticipantPaymentAccount(participantId, "STRIPE", deps());
-      expect(after.readiness).toBe(before.readiness);
-      expect(after.providerAccountRef).toBe(ref);
-      expect(after.updatedAt).toBe(before.updatedAt);
+      expect(await db.participantPaymentAccount.findUniqueOrThrow({ where: { id: before.id } })).toEqual(before);
     });
   });
 
@@ -1928,18 +1888,6 @@ describeDb("Phase 0M.R1 — versioned commercial policy and activation risk reco
          changes is where the participant comes to rest. */
       const { accountId, participantId } = await seedParticipant(["SELLER"]);
       await completeProfile(participantId);
-      const ref = `acct_${TAG.toLowerCase()}_${(seq += 1)}`;
-      await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-        deps(),
-      );
-      const base = { participantId, provider: "STRIPE" as const, providerAccountRef: ref };
-      for (const readiness of ["DETAILS_REQUIRED", "PENDING_PROVIDER", "ENABLED"] as const) {
-        await recordObservedProviderState(
-          { ...base, readiness, outstandingRequirements: [], observedAt: NOW },
-          deps(),
-        );
-      }
       await satisfyActivationPolicyPrerequisites(db, {
         participantId,
         accountId,
@@ -2033,18 +1981,6 @@ describeDb("Phase 0M.R1 — versioned commercial policy and activation risk reco
          authority that restores admission. */
       const { accountId, participantId } = await seedParticipant(["SELLER"]);
       await completeProfile(participantId);
-      const ref = `acct_${TAG.toLowerCase()}_${(seq += 1)}`;
-      await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-        deps(),
-      );
-      const base = { participantId, provider: "STRIPE" as const, providerAccountRef: ref };
-      for (const readiness of ["DETAILS_REQUIRED", "PENDING_PROVIDER", "ENABLED"] as const) {
-        await recordObservedProviderState(
-          { ...base, readiness, outstandingRequirements: [], observedAt: NOW },
-          deps(),
-        );
-      }
       await satisfyActivationPolicyPrerequisites(db, {
         participantId,
         accountId,

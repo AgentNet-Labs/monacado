@@ -93,7 +93,11 @@ export const RiskPolicyVersionRecord = z.strictObject({
 
   /** Whether a seller must hold a current `APPROVED` commerce decision. */
   requireSellerCommerceApproval: z.boolean(),
-  /** Whether a seller's provider account must be `ENABLED` to sell. */
+  /**
+   * RETIRED (Phase 1.46B): recorded on every version for history and never
+   * evaluated. It required a seller's provider (Stripe Connect) account to be
+   * `ENABLED` to sell; Contract §31.7 retired those accounts.
+   */
   requireSellerPaymentReadiness: z.boolean(),
 
   effectiveFrom: z.iso.datetime(),
@@ -130,7 +134,10 @@ export const RISK_DENIAL_REASON_CODES = [
   "PROMOTER_RESTRICTED",
   /** Monacado has not cleared the seller to transact. */
   "SELLER_NOT_COMMERCE_APPROVED",
-  /** The seller's payment account is not ready to receive proceeds. */
+  /**
+   * RETIRED (Phase 1.46B) — never emitted. The seller's provider payment
+   * account was not ready. Kept so a historical decision still parses.
+   */
   "SELLER_PAYMENT_NOT_READY",
   /** No active risk policy exists. Fails closed — never a default limit. */
   "RISK_POLICY_NOT_CONFIGURED",

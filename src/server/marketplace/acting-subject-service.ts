@@ -47,7 +47,6 @@ import type {
   MarketplaceRoleAssignment as RoleAssignmentRow,
 } from "@prisma/client";
 import { toMarketplaceSubject } from "./participant-mapper";
-import { readReadinessIn } from "./payment-account-service";
 
 type Db = ReturnType<typeof getPrisma>;
 type Tx = Db | Prisma.TransactionClient;
@@ -140,14 +139,10 @@ export async function resolveActingSubject(
     });
   }
 
-  const paymentReadiness =
-    rows.participant === null ? undefined : await readReadinessIn(tx, rows.participant.id);
-
   return toMarketplaceSubject({
     account: rows.account,
     participant: rows.participant,
     roles: rows.roles,
     internalCapabilities: rows.internalCapabilities,
-    ...(paymentReadiness !== undefined ? { paymentReadiness } : {}),
   });
 }

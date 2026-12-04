@@ -195,12 +195,11 @@ export const PRODUCT_ACTIVATION_BLOCKER_LABELS: Readonly<Record<ProductActivatio
   PRODUCT_ACTIVATION_RESTRICTED: "Product activation is restricted on your account.",
   PARTICIPANT_NOT_ACTIVE: "Your account has not been approved to sell yet.",
   SELLER_ROLE_NOT_ACTIVE: "Your seller role is not active yet.",
-  PAYMENT_NOT_READY: "Finish payment setup first.",
   COMMERCE_APPROVAL_MISSING: "Monacado has not approved your account for selling yet.",
   TAX_CLASSIFICATION_NOT_READY: "Monacado has not classified this product for tax yet.",
 };
 
-/** One line naming the first thing in the way, e.g. "Can't activate yet: Finish payment setup first." */
+/** One line naming the first thing in the way, e.g. "Can't activate yet: Verify your email address first." */
 export function formatActivationBlocker(blockers: readonly ProductActivationBlocker[]): string | null {
   const first = blockers[0];
   return first === undefined ? null : `Can't activate yet: ${PRODUCT_ACTIVATION_BLOCKER_LABELS[first]}`;
@@ -502,7 +501,6 @@ export const OFFER_ACTIVATION_BLOCKER_LABELS: Readonly<Record<OfferActivationBlo
   PARTICIPANT_SUSPENDED: "Your account is suspended.",
   PARTICIPANT_NOT_ACTIVE: "Your account has not been approved to sell yet.",
   SELLER_ROLE_NOT_ACTIVE: "Your seller role is not active yet.",
-  PAYMENT_NOT_READY: "Finish payment setup first.",
   COMMERCE_APPROVAL_MISSING: "Monacado has not approved your account for selling yet.",
   OFFER_PUBLISH_RESTRICTED: "Offers are restricted on your account.",
 };
@@ -588,6 +586,7 @@ export const ACTIVATION_STAGE_LABELS: Readonly<Record<ActivationStage, string>> 
   SUBMITTED: "Submitted — awaiting Monacado's review",
   MORE_INFORMATION_REQUIRED: "More information needed",
   NOT_APPROVED: "Not approved",
+  REOPENED: "Reopened — correct and resubmit",
   APPROVED: "Approved",
   RESTRICTED: "Approved, with restrictions",
   SUSPENDED: "Suspended",
@@ -598,13 +597,15 @@ export const ACTIVATION_STAGE_LABELS: Readonly<Record<ActivationStage, string>> 
 export const ACTIVATION_STAGE_GUIDANCE: Readonly<Record<ActivationStage, string>> = {
   SETUP:
     "Finish the items listed below. You can draft storefronts and products privately meanwhile; nothing is public until you are approved.",
-  READY_TO_SUBMIT: "Everything Monacado checks is in place. Submit for review when you're ready.",
+  READY_TO_SUBMIT: "You can submit for review now.",
   SUBMITTED:
     "Monacado is reviewing your setup. Your checklist is locked while it's under review; you can keep drafting privately.",
   MORE_INFORMATION_REQUIRED:
     "Monacado needs more information before it can approve you. Update your checklist below, save it, then submit for review again.",
   NOT_APPROVED:
-    "Monacado did not approve this submission. It can't be changed or resubmitted from this page.",
+    "Monacado did not approve this submission. You can't resubmit on your own; if Monacado reopens your application, you'll be able to correct it and submit again.",
+  REOPENED:
+    "Monacado reopened your application. The earlier decision stays on record. Update your checklist below, save it, then submit for review again — a new decision is needed.",
   APPROVED:
     "Your Seller and Promoter roles are active. Taking a storefront, product, or offer live is a separate step shown beside each one.",
   RESTRICTED: "You're approved, but Monacado has restricted some actions on your account.",
@@ -619,7 +620,14 @@ export const ACTIVATION_OUTSTANDING_LABELS: Readonly<Record<ActivationOutstandin
   POLICY_NOT_ACCEPTED: "Read and accept the Marketplace Policy (step 2).",
   SUPPORT_EMAIL_UNVERIFIED: "Verify your support email (step 3).",
 };
-export const ACTIVATION_OUTSTANDING_HEADING = "Still needed before review:";
+export const ACTIVATION_OUTSTANDING_HEADING = "Still needed before Monacado can approve you:";
+
+/**
+ * Shown beside "Submit for review" while only the support email is outstanding
+ * (Phase 1.46B ruling: submission may precede it; approval may not).
+ */
+export const SUPPORT_EMAIL_APPROVAL_NOTE =
+  "You can submit before your support email is verified, but Monacado can't approve you until it is.";
 
 /** Why Monacado decided as it did — the decision's closed reason code, in words. */
 export const ACTIVATION_DECISION_REASON_LABELS: Readonly<Record<string, string>> = {

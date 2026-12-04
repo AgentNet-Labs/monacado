@@ -143,7 +143,11 @@ model ProductActivation {
   // — Readiness basis: the value of each lapse-revealing fact at activation. —
   basisEmailVerifiedAt            DateTime @db.DateTime(3)
   basisSellerRoleActivatedAt      DateTime @db.DateTime(3)
-  basisPaymentEnabledSince        DateTime @db.DateTime(3)
+  /// Phase 1.46B: NULL on every activation granted after Contract §31.7 /
+  /// G1-14 retired provider payment readiness. A Stripe-era activation keeps
+  /// the instant it recorded, and its continuity is still compared against it
+  /// (a lapse already recorded is never silently healed — §9.2).
+  basisPaymentEnabledSince        DateTime? @db.DateTime(3)
   /// Append-only histories, counted: any NEW row is a lapse (restrictions and
   /// suspensions of the participant, non-approval commerce decisions).
   basisRestrictionCount           Int
@@ -1718,6 +1722,16 @@ model ParticipantActivation {
   /// permitting any number of decided ones. MySQL has no partial indexes; this
   /// is the same technique `RegistrarReceipt.acceptedForPublicationId` uses.
   undecidedForParticipantId String? @unique @db.VarChar(191)
+
+  /// Phase 1.46B — a governed operator REOPEN of a REJECTED decision. NULL
+  /// until reopened; set at most once (a conditional claim on `reopenedAt IS
+  /// NULL`). The decision columns above are never touched by a reopening, so
+  /// the rejection and its actor, reason, and instant stay exactly as decided.
+  /// Who reopened, as the `mon:acct:` id `activation:review` was evaluated
+  /// against; a bounded reason code; and the server's instant.
+  reopenedAt        DateTime? @db.DateTime(3)
+  reopenedByActorId String?   @db.VarChar(191)
+  reopenReasonCode  String?   @db.VarChar(48)
 
   createdAt DateTime @default(now()) @db.DateTime(3)
 

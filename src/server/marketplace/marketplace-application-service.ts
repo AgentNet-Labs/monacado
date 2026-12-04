@@ -206,7 +206,8 @@ export const endOwnOfferPromotionAs = offerActAs(endPromotionAs);
  * Mutate a Storefront's source version — including activation and go-live.
  *
  * The strictest authority path in the marketplace: an active SUPER_OWNER, an
- * admitted and payable owner, and Monacado's own go-live approval.
+ * admitted owner, and Monacado's own go-live (commerce) approval — no provider
+ * payment readiness (Phase 1.46B, Contract §31.7).
  */
 export async function submitStorefrontSourceVersion(
   actor: ActingAccount,

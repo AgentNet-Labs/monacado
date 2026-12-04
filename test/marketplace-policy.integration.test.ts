@@ -31,10 +31,6 @@ import {
   updateParticipantProfile,
 } from "../src/server/marketplace/participant-service";
 import {
-  registerParticipantPaymentAccount,
-  recordObservedProviderState,
-} from "../src/server/marketplace/payment-account-service";
-import {
   decideParticipantActivation,
   submitParticipantForActivation,
 } from "../src/server/marketplace/activation-service";
@@ -139,7 +135,6 @@ function suiteParticipantIds(): ParticipantIdProvider {
     nextRoleAssignmentId: () => `mon:mrole:${nextSuffix()}`,
     nextProfileId: () => `mon:mprof:${nextSuffix()}`,
     nextActivationId: () => `mon:mact:${nextSuffix()}`,
-    nextPaymentAccountId: () => `mon:mpay:${nextSuffix()}`,
     nextRestrictionId: () => `mon:prst:${nextSuffix()}`,
     nextObligationId: () => `mon:nobl:${nextSuffix()}`,
   };
@@ -237,33 +232,6 @@ async function completeProfile(participantId: string): Promise<void> {
   );
   await advanceParticipantStatus(participantId, "PROFILE_INCOMPLETE", deps());
   await advanceParticipantStatus(participantId, "PROFILE_COMPLETE", deps());
-}
-
-async function enableProvider(participantId: string): Promise<void> {
-  seq += 1;
-  const ref = `acct_p13t_${seq}`;
-  await registerParticipantPaymentAccount(
-    { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-    deps(),
-  );
-  const base = { participantId, provider: "STRIPE" as const, providerAccountRef: ref };
-  await recordObservedProviderState(
-    {
-      ...base,
-      readiness: "DETAILS_REQUIRED",
-      outstandingRequirements: ["IDENTITY_DETAILS_REQUIRED"],
-      observedAt: NOW,
-    },
-    deps(),
-  );
-  await recordObservedProviderState(
-    { ...base, readiness: "PENDING_PROVIDER", outstandingRequirements: [], observedAt: LATER },
-    deps(),
-  );
-  await recordObservedProviderState(
-    { ...base, readiness: "ENABLED", outstandingRequirements: [], observedAt: LATEST },
-    deps(),
-  );
 }
 
 /** Register a primary contact and carry its token through to VERIFIED. */
@@ -838,7 +806,6 @@ describeDb("Phase 1.3 — marketplace policy, acceptance, and support contacts",
     async function seedSubmitted(roles: ("SELLER" | "PROMOTER")[]) {
       const { accountId, email, participantId } = await seedParticipant(roles);
       await completeProfile(participantId);
-      await enableProvider(participantId);
       await submitParticipantForActivation({ participantId, submittedAt: NOW }, deps());
       return { accountId, email, participantId };
     }

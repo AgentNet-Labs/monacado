@@ -146,7 +146,6 @@ async function blockersFor(
             suspended: readiness.participant.suspended,
             offerPublishRestricted: standing.activeScopes.includes("offer:publish"),
             sellerRoleStatus: readiness.participant.sellerRoleStatus,
-            paymentReadiness: readiness.participant.paymentReadiness,
             commerceApproval: readiness.participant.commerceApproval,
           },
   }).blockers;

@@ -295,7 +295,6 @@ describeDb("1.32 — SELLER-only private draft Product", () => {
       "LAST_NAME_MISSING",
       "PARTICIPANT_NOT_ACTIVE",
       "SELLER_ROLE_NOT_ACTIVE",
-      "PAYMENT_NOT_READY",
       "COMMERCE_APPROVAL_MISSING",
       "TAX_CLASSIFICATION_NOT_READY",
     ];

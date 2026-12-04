@@ -13,12 +13,15 @@
  *   - the CURRENT source version: completeness, tax classification, authority;
  *   - every version written since the current activation (continuity);
  *   - the authoring participant's account (email verification, declared names —
- *     never `Account.name`), status, SELLER role, payment readiness, commerce
+ *     never `Account.name`), status, SELLER role, commerce
  *     approval, governed standing, and the append-only counts the activation
  *     basis compares;
  *   - Product suspensions and the current activation.
  *
- * No Storefront, Listing, Offer, Order, payment, or publication row is read.
+ * No Storefront, Listing, Offer, Order, or publication row is read. The one
+ * payment row read is the legacy `ParticipantPaymentAccount` instant a
+ * Stripe-era activation basis recorded (see `readLegacyPaymentEnabledSince`);
+ * it never gates anything.
  */
 
 import "../server-only";
@@ -31,15 +34,10 @@ import {
   type ProductActivationReadinessFacts,
   type ProductLifecycle,
 } from "../../contracts/product/product-lifecycle";
-import type { ParticipantStatus, PaymentReadinessStatus } from "../../contracts/marketplace/participant";
+import type { ParticipantStatus } from "../../contracts/marketplace/participant";
 import { getPrisma } from "../db/client";
 import { resolveCommerceApproval } from "../marketplace/participant-commerce-approval-service";
 import { readParticipantStanding, readProductActivationStanding } from "../marketplace/participant-standing-service";
-import {
-  readPaymentEnabledSinceIn,
-  readReadinessIn,
-} from "../marketplace/payment-account-service";
-import { AmbiguousPaymentReadinessError } from "../marketplace/payment-account-errors";
 import { versionGrantsProductAuthority } from "../marketplace/product-authority-service";
 import {
   PRODUCT_COMPLETENESS_COLUMNS,
@@ -81,30 +79,27 @@ export interface ProductLifecycleRead {
 const iso = (d: Date | null): string | null => (d === null ? null : d.toISOString());
 
 /**
- * Payment readiness and when it entered `ENABLED`. Two linked accounts is a state
- * the readiness reader refuses to reduce; here it reads as not ready — the
- * fail-closed answer — rather than taking a page down.
+ * The legacy provider record's `ENABLED` instant (Phase 1.46B).
+ *
+ * Provider payment readiness is no longer a readiness fact (Contract §31.7,
+ * G1-14): nothing here gates activation, Offers, or Listings on it, and no
+ * caller can create or change a `ParticipantPaymentAccount` any more. It is read
+ * ONLY so a Stripe-era activation, whose basis recorded this instant, keeps the
+ * continuity it was granted under — a lapse already recorded stays a lapse
+ * (§9.2). A new activation records `null` and never compares it.
+ *
+ * Fail-closed exactly as before: no row, a row not `ENABLED`, or two rows (a
+ * state the retired registration path refused to create) read as `null`, which
+ * can only break, never establish, a legacy basis.
  */
-async function readPaymentFacts(
-  tx: Tx,
-  participantId: string,
-): Promise<{ readiness: string; enabledSince: Date | null }> {
-  try {
-    const readiness: PaymentReadinessStatus = await readReadinessIn(tx, participantId);
-    const enabledSince = await readPaymentEnabledSinceIn(tx, participantId);
-    /* ENABLED with no recorded entry instant cannot anchor an activation basis,
-       so it is reported as its own not-ready marker rather than as ENABLED —
-       and never disguised as some other provider state. */
-    return {
-      readiness: readiness === "ENABLED" && enabledSince === null ? "ENABLED_UNDATED" : readiness,
-      enabledSince,
-    };
-  } catch (error) {
-    if (error instanceof AmbiguousPaymentReadinessError) {
-      return { readiness: "AMBIGUOUS", enabledSince: null };
-    }
-    throw error;
-  }
+async function readLegacyPaymentEnabledSince(tx: Tx, participantId: string): Promise<Date | null> {
+  const rows = await tx.participantPaymentAccount.findMany({
+    where: { participantId },
+    select: { readiness: true, readinessEnabledSince: true },
+    take: 2,
+  });
+  if (rows.length !== 1) return null;
+  return rows[0]!.readiness === "ENABLED" ? rows[0]!.readinessEnabledSince : null;
 }
 
 async function readParticipantLifecycleFacts(
@@ -134,14 +129,14 @@ async function readParticipantLifecycleFacts(
   });
   if (participant === null) return empty;
 
-  const [sellerRole, standing, payment, approval, restrictionCount, suspensionCount, nonApprovals] =
+  const [sellerRole, standing, legacyPaymentEnabledSince, approval, restrictionCount, suspensionCount, nonApprovals] =
     await Promise.all([
       tx.marketplaceRoleAssignment.findUnique({
         where: { participantId_role: { participantId, role: "SELLER" } },
         select: { status: true, activatedAt: true },
       }),
       readProductActivationStanding(tx, participantId),
-      readPaymentFacts(tx, participantId),
+      readLegacyPaymentEnabledSince(tx, participantId),
       resolveCommerceApproval(tx, participantId),
       tx.participantRestriction.count({ where: { participantId } }),
       tx.participantSuspension.count({ where: { participantId } }),
@@ -172,7 +167,6 @@ async function readParticipantLifecycleFacts(
         suspended: standing.suspended,
         productActivationRestricted: standing.productActivationRestricted,
         sellerRoleStatus,
-        paymentReadiness: payment.readiness,
         commerceApproval: approval,
       },
     },
@@ -180,7 +174,7 @@ async function readParticipantLifecycleFacts(
       participantId,
       emailVerifiedAt: iso(participant.account.emailVerifiedAt),
       sellerRoleActivatedAt: iso(sellerRoleActivatedAt),
-      paymentEnabledSince: iso(payment.enabledSince),
+      paymentEnabledSince: iso(legacyPaymentEnabledSince),
       restrictionCount,
       participantSuspensionCount: suspensionCount,
       nonApprovalDecisionCount: nonApprovals,
@@ -203,7 +197,7 @@ export async function readSellerReadinessFactsIn(
 
 /**
  * The Promoter-readiness facts for one participant (Phase 1.45) — the same
- * account, participant, payment, and commerce-approval reads Seller readiness
+ * account, participant, and commerce-approval reads Seller readiness
  * uses, with the PROMOTER role. `restrictedScopes` are the participant's active
  * governed restriction scopes; the caller decides which ones withhold its act
  * (any, for a Listing going live; the PROMOTER commerce scopes, for a sale).
@@ -218,7 +212,6 @@ export async function readPromoterReadinessFactsIn(
     suspended: boolean;
     restrictedScopes: readonly string[];
     promoterRoleStatus: string | null;
-    paymentReadiness: string;
     commerceApproval: string;
   } | null;
 }> {
@@ -232,13 +225,12 @@ export async function readPromoterReadinessFactsIn(
   if (participant === null) {
     return { account: { emailVerifiedAt: null, firstName: null, lastName: null }, participant: null };
   }
-  const [role, standing, payment, approval] = await Promise.all([
+  const [role, standing, approval] = await Promise.all([
     tx.marketplaceRoleAssignment.findUnique({
       where: { participantId_role: { participantId, role: "PROMOTER" } },
       select: { status: true },
     }),
     readParticipantStanding(tx, participantId),
-    readPaymentFacts(tx, participantId),
     resolveCommerceApproval(tx, participantId),
   ]);
   return {
@@ -252,7 +244,6 @@ export async function readPromoterReadinessFactsIn(
       suspended: standing.suspended,
       restrictedScopes: standing.activeScopes,
       promoterRoleStatus: role?.status ?? null,
-      paymentReadiness: payment.readiness,
       commerceApproval: approval,
     },
   };
@@ -263,7 +254,7 @@ function basisOfActivationRow(row: {
   participantId: string;
   basisEmailVerifiedAt: Date;
   basisSellerRoleActivatedAt: Date;
-  basisPaymentEnabledSince: Date;
+  basisPaymentEnabledSince: Date | null;
   basisRestrictionCount: number;
   basisParticipantSuspensionCount: number;
   basisNonApprovalDecisionCount: number;
@@ -273,7 +264,7 @@ function basisOfActivationRow(row: {
     participantId: row.participantId,
     emailVerifiedAt: row.basisEmailVerifiedAt.toISOString(),
     sellerRoleActivatedAt: row.basisSellerRoleActivatedAt.toISOString(),
-    paymentEnabledSince: row.basisPaymentEnabledSince.toISOString(),
+    paymentEnabledSince: iso(row.basisPaymentEnabledSince),
     restrictionCount: row.basisRestrictionCount,
     participantSuspensionCount: row.basisParticipantSuspensionCount,
     nonApprovalDecisionCount: row.basisNonApprovalDecisionCount,

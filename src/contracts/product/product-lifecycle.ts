@@ -29,7 +29,11 @@
  *
  *   - email:       `emailVerifiedAt` (re-verification writes a new instant);
  *   - SELLER role: its `activatedAt` (re-activation writes a new instant);
- *   - payment:     `readinessEnabledSince` (written on entering `ENABLED`);
+ *   - payment:     legacy only — a Stripe-era activation recorded the provider
+ *                  account's `readinessEnabledSince` and is still compared
+ *                  against it; since Phase 1.46B (Contract §31.7) payment
+ *                  readiness is not a readiness fact and a new activation
+ *                  records `null`;
  *   - standing:    COUNTS of the participant's restriction and suspension rows,
  *                  which are append-only — any new one is a lapse, even if lifted
  *                  (a restriction of any scope also moves an ACTIVE participant
@@ -105,9 +109,11 @@ export const PRODUCT_ACTIVATION_BLOCKERS = [
   "PARTICIPANT_NOT_ACTIVE",
   /** The SELLER role is not `ACTIVE`. */
   "SELLER_ROLE_NOT_ACTIVE",
-  /** Payment / underwriting readiness is not `ENABLED` (Contract §5). */
-  "PAYMENT_NOT_READY",
-  /** No current `APPROVED` commerce approval. */
+  /**
+   * No current `APPROVED` commerce approval — Monacado underwriting and
+   * commerce approval (Contract §5, G1-14). Provider payment readiness is not
+   * a blocker: Contract §31.7 retired it (Phase 1.46B).
+   */
   "COMMERCE_APPROVAL_MISSING",
   /**
    * No Monacado tax classification, or one that contradicts the delivery mode.
@@ -137,9 +143,6 @@ export interface ProductActivationReadinessFacts {
     /** Anything but `ACTIVE` blocks, including a marker the server reports for
         an ACTIVE role it cannot date. */
     sellerRoleStatus: string | null;
-    /** Anything but `ENABLED` blocks, including a marker the server reports for
-        readiness it cannot date or cannot reduce to one account. */
-    paymentReadiness: string;
     /** The commerce approval in force (`NOT_APPROVED` when none). */
     commerceApproval: string;
   } | null;
@@ -190,7 +193,6 @@ export function evaluateProductActivationReadiness(
     if (participant.productActivationRestricted) blockers.push("PRODUCT_ACTIVATION_RESTRICTED");
     if (participant.status !== "ACTIVE") blockers.push("PARTICIPANT_NOT_ACTIVE");
     if (participant.sellerRoleStatus !== "ACTIVE") blockers.push("SELLER_ROLE_NOT_ACTIVE");
-    if (participant.paymentReadiness !== "ENABLED") blockers.push("PAYMENT_NOT_READY");
     if (participant.commerceApproval !== "APPROVED") blockers.push("COMMERCE_APPROVAL_MISSING");
   }
 
@@ -210,7 +212,15 @@ export interface ProductActivationBasis {
   participantId: string;
   emailVerifiedAt: string;
   sellerRoleActivatedAt: string;
-  paymentEnabledSince: string;
+  /**
+   * Legacy (Stripe-era) only. `null` on every activation granted since
+   * Phase 1.46B: provider payment readiness is no longer a readiness fact
+   * (Contract §31.7), so a new activation records none and its continuity never
+   * reads one. A Stripe-era activation recorded an instant, and its continuity
+   * still compares that instant — a lapse already recorded stays a lapse, and is
+   * never healed without an explicit new activation (§9.2).
+   */
+  paymentEnabledSince: string | null;
   restrictionCount: number;
   participantSuspensionCount: number;
   nonApprovalDecisionCount: number;
@@ -222,6 +232,11 @@ export interface ProductActivationBasisNow {
   participantId: string | null;
   emailVerifiedAt: string | null;
   sellerRoleActivatedAt: string | null;
+  /**
+   * The legacy provider record's `ENABLED` instant, read only so a Stripe-era
+   * basis can still be compared. Never a gate and never recorded on a new
+   * activation.
+   */
   paymentEnabledSince: string | null;
   restrictionCount: number;
   participantSuspensionCount: number;
@@ -238,8 +253,7 @@ export function activationBasisFrom(now: ProductActivationBasisNow): ProductActi
   if (
     now.participantId === null ||
     now.emailVerifiedAt === null ||
-    now.sellerRoleActivatedAt === null ||
-    now.paymentEnabledSince === null
+    now.sellerRoleActivatedAt === null
   ) {
     return null;
   }
@@ -247,7 +261,8 @@ export function activationBasisFrom(now: ProductActivationBasisNow): ProductActi
     participantId: now.participantId,
     emailVerifiedAt: now.emailVerifiedAt,
     sellerRoleActivatedAt: now.sellerRoleActivatedAt,
-    paymentEnabledSince: now.paymentEnabledSince,
+    /* Never recorded on a new activation (Phase 1.46B, Contract §31.7). */
+    paymentEnabledSince: null,
     restrictionCount: now.restrictionCount,
     participantSuspensionCount: now.participantSuspensionCount,
     nonApprovalDecisionCount: now.nonApprovalDecisionCount,
@@ -279,7 +294,9 @@ export function activationContinuityHolds(
     now.participantId === basis.participantId &&
     now.emailVerifiedAt === basis.emailVerifiedAt &&
     now.sellerRoleActivatedAt === basis.sellerRoleActivatedAt &&
-    now.paymentEnabledSince === basis.paymentEnabledSince &&
+    /* A legacy basis is compared exactly as before; a new one (null) carries
+       no payment fact to compare. */
+    (basis.paymentEnabledSince === null || now.paymentEnabledSince === basis.paymentEnabledSince) &&
     now.restrictionCount === basis.restrictionCount &&
     now.participantSuspensionCount === basis.participantSuspensionCount &&
     now.nonApprovalDecisionCount === basis.nonApprovalDecisionCount &&

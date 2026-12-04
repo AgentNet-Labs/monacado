@@ -26,7 +26,6 @@ import type {
   StorefrontGovernanceAssignment as GovernanceRow,
   StorefrontSourceRecordVersionRow as VersionRow,
 } from "@prisma/client";
-import { INITIAL_PAYMENT_READINESS } from "../../contracts/marketplace/lifecycle";
 import {
   StorefrontGovernanceAssignmentRecord,
   type StorefrontGovernanceAssignmentRecord as GovernanceRecord,
@@ -159,11 +158,6 @@ export function toStorefrontOwnerFacts(input: {
       role: r.role as StorefrontOwnerFacts["roles"][number]["role"],
       status: r.status as StorefrontOwnerFacts["roles"][number]["status"],
     })),
-    /**
-     * No payment record exists (0M.8 owns that axis), so readiness is the
-     * initial value by construction. This cannot report ENABLED.
-     */
-    paymentReadiness: INITIAL_PAYMENT_READINESS,
   };
 }
 

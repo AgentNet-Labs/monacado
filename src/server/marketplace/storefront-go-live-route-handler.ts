@@ -10,7 +10,7 @@
  * visibility, or anything else in the body is a 400.
  *
  * **Authority is the domain's.** `createStorefrontSourceVersion` decides it,
- * unchanged — the active SUPER_OWNER only; the owner admitted, payable, commerce
+ * unchanged — the active SUPER_OWNER only; the owner admitted, commerce
  * approved, permitted `storefront:activate`, and with a verified address. A
  * Storefront that does not exist and one the caller has no governance over are
  * the same 404. A governor who is refused is told the reason codes, which are

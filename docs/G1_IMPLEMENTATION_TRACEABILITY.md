@@ -44,9 +44,9 @@ VERIFIED or LOCAL.
 | Per-party payables recorded at sale | §17.5 | **VERIFIED** (TEST) | `ProceedsObligation` per party, `PENDING` | — |
 | Participant activation prerequisites reachable in Production | §5, §7 | **LOCAL** | 1.46A routes, `/account` steps 1–4, `operator:activation-decide`, `ParticipantReadinessAct`; policy acceptance and verification request made atomic by 1.46A-R | 1.46A-R keeps |
 | Monacado underwriting / commerce approval replaces Stripe readiness | §5, §11 | APPROVED (rule); EXTERNAL (D10 process) | `ParticipantCommerceApproval` exists | 1.46B |
-| Remove payment-readiness gates (activation, Product, Offer, Storefront, promoted Listing, risk flag) | §31.7 | APPROVED; **activation: LOCAL** | Activation gate removed by Phase 1.46A completion (not pushed); Product, Offer, Storefront, promoted Listing, risk flag gates exist | 1.46A completion (activation) / 1.46B (rest) |
+| Remove payment-readiness gates (activation, Product, Offer, Storefront, promoted Listing, risk flag) | §31.7 | APPROVED; **LOCAL** | Activation gate removed by Phase 1.46A completion; Product, Offer, Storefront, promoted Listing gates and the risk flag removed by Phase 1.46B (local, not pushed); payout refused for all until §31.4 eligibility exists | 1.46A completion (activation) / 1.46B (rest) |
 | Remove 1.46A payment commands, capability, acts, UI step | §31.7 | **LOCAL** | Removed by the 1.46A-R commit (not pushed); DB integration suite not yet re-run (local test database lost) | 1.46A-R |
-| Remove Connect adapter, services, contracts, fixtures | §31.7 | APPROVED | Exist | 1.46B |
+| Remove Connect adapter, services, contracts, fixtures | §31.7 | APPROVED; **LOCAL** | Removed by Phase 1.46B (local, not pushed); `PaymentProvider` retained for buyer checkout; legacy tables inert (D11) | 1.46B |
 | Drop `ParticipantPaymentAccount*` tables | §31.7 | EXTERNAL (D11) | Production had 0 participants at the Phase 1.46 deployment check, so no rows; re-verify row counts and dependencies before removal | 1.46B or later |
 | Double-entry ledger, accounts, sale / refund / dispute postings | §31.2 | APPROVED | None | T2a |
 | Tax-payable accounts and records | §21.1 | APPROVED | Tax transaction records exist (TEST) | T2a |
@@ -104,7 +104,16 @@ first TEST promoted sale also needs **CART-1** (cart commercial commitment),
 because Contract §20.3–§20.5 now fix the commercial terms at cart acceptance and
 forbid any older path from bypassing that authority (see
 [G1-C below](#g1-c--cart-commercial-commitment) and D17).
-It does not wait for T2, shipping, or tax filing work. It proves checkout,
+It does not wait for T2, shipping, or tax filing work.
+
+> **Phase 1.46B as executed (local, 2026-12-04).** The phase brief limited 1.46B
+> to go-live eligibility and **barred checkout-economics changes**, so it
+> delivered the provider-readiness removal, the Connect retirement, the Product
+> activation basis migration, and the 1.46A rulings (REOPEN; submission before
+> support verification) — and **not** the G1-D1 pricing work, the commission
+> basis (D18), or the US-eligibility facts (which belong to the separate Market
+> Eligibility branch). Those remain open; the first TEST promoted sale still
+> needs G1-D1. See `PARTICIPANT_AND_PAYMENT_READINESS.md` §6. It proves checkout,
 payment confirmation, the snapshot, and `PENDING` obligations. It is **not** a
 reconciled, released, or disbursed transaction (Contract §32), and no custody,
 check, or clearing event is simulated.

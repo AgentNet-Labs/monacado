@@ -100,8 +100,6 @@ import {
   roleAssignmentRowToRecord,
   toMarketplaceSubject,
 } from "./participant-mapper";
-import { readReadinessIn } from "./payment-account-service";
-import { AmbiguousPaymentReadinessError } from "./payment-account-errors";
 import {
   allocateMarketplaceNameIn,
   cryptoMarketplaceNameProvider,
@@ -134,11 +132,7 @@ const isForeignKeyViolation = (error: unknown): boolean => prismaCode(error) ===
 function isDomainError(error: unknown): boolean {
   return (
     error instanceof ParticipantNotFoundError ||
-    error instanceof CorruptParticipantRecordError ||
-    // Phase 0M.8: two stored payment accounts and no reduction rule. Wrapping it
-    // as a persistence failure would report "the database call failed" when what
-    // happened is "the readiness feeding a money decision is ambiguous".
-    error instanceof AmbiguousPaymentReadinessError
+    error instanceof CorruptParticipantRecordError
   );
 }
 
@@ -669,19 +663,11 @@ export async function materializeMarketplaceSubject(
       orderBy: { capability: "asc" },
     });
 
-    // Phase 0M.8: the provider's observed answer, read from storage rather than
-    // reported from the 0M.5 constant. A participant with no linked account
-    // still yields NOT_STARTED — now because nothing is stored, rather than
-    // because nothing could be.
-    const paymentReadiness =
-      participant === null ? undefined : await readReadinessIn(db, participant.id);
-
     return toMarketplaceSubject({
       account,
       participant,
       roles,
       internalCapabilities: entitlements.map((e) => e.capability),
-      paymentReadiness,
     });
   } catch (error) {
     if (isDomainError(error)) throw error;

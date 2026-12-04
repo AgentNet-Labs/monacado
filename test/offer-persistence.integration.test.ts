@@ -771,12 +771,21 @@ describeDb("Offer persistence and Seller acts (Phase 1.42)", () => {
     expect(await db.offer.count({ where: { internalProductId: { in: [suspendedProduct.internalProductId, revokedProduct.internalProductId] } } })).toBe(0);
   });
 
-  it("23c. offered actions agree with each act's refusal: restricted payments withdraw revise and promotions, not stand-downs", async () => {
+  it("23c. offered actions agree with each act's refusal: a restricted Seller loses revise and promotions, not stand-downs", async () => {
+    /* Phase 1.46B — this case was a provider payment restriction; provider
+       readiness is retired (Contract §31.7), so the governed restriction that
+       takes the participant out of ACTIVE stands in for it. */
     const o = await activeOffer();
-    await db.participantPaymentAccount.updateMany({
-      where: { participantId: o.seller.participantId },
-      data: { readiness: "RESTRICTED" },
-    });
+    await imposeParticipantRestriction(
+      {
+        participantId: o.seller.participantId,
+        scope: "offer:publish",
+        reasonCode: "UNDERWRITING_REVIEW_REQUIRED",
+        actingAccountId: await fx.seedOperator("participant:restrict"),
+        imposedAt: next(),
+      },
+      { db },
+    );
     const at = next();
     expect((await readOffers(o, at)).get(o.product.internalProductId)!.offer!.actions).toEqual({
       revise: false,

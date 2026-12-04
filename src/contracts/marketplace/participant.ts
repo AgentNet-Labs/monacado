@@ -17,11 +17,11 @@
  *      that a person may be creator, promoter, or both, and ADR §11.5 forbids
  *      issuing a second Node merely because one participant holds several roles.
  *
- *   3. **Three lifecycles, three axes.** Participant status is Monacado's
- *      admission decision, role status is per-role, and payment readiness is the
- *      provider's answer. They move independently and are never inferred from one
- *      another — an ENABLED payout capability is not an activation approval, and
- *      an activation approval does not make money movable.
+ *   3. **Independent axes.** Participant status is Monacado's admission
+ *      decision and role status is per-role; they move independently and are
+ *      never inferred from one another. (Provider payment readiness, once a third
+ *      axis, was retired by Phase 1.46B — Contract §31.7, G1-14. Payout
+ *      eligibility is its own future evaluation — §31.4.)
  *
  *   4. **Views carry no private profile data.** Legal name, address, date of
  *      birth, tax id, documents, and provider secrets have no field here, so a
@@ -171,35 +171,14 @@ export const DRAFTING_ROLE_STATUSES = [
   "ACTIVE",
 ] as const satisfies readonly RoleAssignmentStatus[];
 
-// — Payment readiness —
-
-/**
- * The payment-provider axis, kept **provider-neutral**.
- *
- * Stripe is the intended provider (thesis §5.5) and appears nowhere in this
- * vocabulary. `PENDING_PROVIDER` rather than `stripe_pending`, and no
- * `capabilities`, `requirements`, or `charges_enabled` field, because a lifecycle
- * shaped around one provider's API becomes a migration the day that changes —
- * and because the provider's own requirement model is dynamic (thesis §5.4) and
- * must not be frozen into an enum.
- *
- *   - NOT_STARTED — no onboarding attempted.
- *   - DETAILS_REQUIRED — the provider is waiting on the participant.
- *   - PENDING_PROVIDER — the provider is deciding; Monacado waits.
- *   - ENABLED — the capabilities required for the selected funds flow are live.
- *   - RESTRICTED — previously enabled, now partially withheld by the provider.
- *   - DISABLED — unusable.
- */
-export const PAYMENT_READINESS_STATUSES = [
-  "NOT_STARTED",
-  "DETAILS_REQUIRED",
-  "PENDING_PROVIDER",
-  "ENABLED",
-  "RESTRICTED",
-  "DISABLED",
-] as const;
-export const PaymentReadinessStatus = z.enum(PAYMENT_READINESS_STATUSES);
-export type PaymentReadinessStatus = z.infer<typeof PaymentReadinessStatus>;
+// — Payment readiness (retired) —
+//
+// Phase 1.46B removed the provider payment-readiness vocabulary
+// (`NOT_STARTED` … `DISABLED`) and the participant view's `paymentReadiness`
+// field. Contract §31.7 / G1-14 retired Seller and Promoter Stripe Connect
+// accounts; no marketplace decision reads provider readiness. Historical
+// `ParticipantPaymentAccount.readiness` values remain readable as stored
+// strings (see docs/PARTICIPANT_AND_PAYMENT_READINESS.md §6).
 
 // — Views —
 
@@ -224,7 +203,6 @@ export const MarketplaceParticipantView = z
     accountId: AccountId,
     status: ParticipantStatus,
     roles: z.array(MarketplaceRoleAssignmentView).max(MARKETPLACE_ROLES.length),
-    paymentReadiness: PaymentReadinessStatus,
   })
   .refine(
     (p) => new Set(p.roles.map((r) => r.role)).size === p.roles.length,

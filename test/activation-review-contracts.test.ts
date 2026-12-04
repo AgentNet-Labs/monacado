@@ -1,5 +1,12 @@
 /**
- * Payment-provider account and activation-review contract tests (Phase 0M.8).
+ * Activation-review contract tests (Phase 0M.8; renamed in Phase 1.46B from
+ * `payment-provider-onboarding-contracts.test.ts`).
+ *
+ * Phase 1.46B retired the participant payment-account contract (Contract
+ * §31.7, G1-14): its readiness lifecycle, account-reference, requirement-code,
+ * and privacy tests were removed with it. What remains is the activation review
+ * — approval prerequisites, decisions and reasons, reviewer authority — and the
+ * provider-neutrality guarantees that still apply to Buyer payments.
  *
  * Offline and pure. No database, no clock, no network, no provider. Every value
  * is synthetic; no real personal data appears.
@@ -9,18 +16,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import {
-  DEFERRED_PAYMENT_ACCOUNT_EXTENSIONS,
-  NEVER_ON_PAYMENT_ACCOUNT,
-  OutstandingRequirements,
-  PAYMENT_PROVIDERS,
-  PAYMENT_REQUIREMENT_CODES,
-  ParticipantPaymentAccountRecord,
-  ProviderAccountRef,
-  RecordObservedProviderStateInput,
-  RegisterPaymentAccountInput,
-  canonicalizeRequirements,
-} from "../src/contracts/marketplace/payment-account";
+import { PAYMENT_PROVIDERS } from "../src/contracts/marketplace/payment-account";
 import {
   ACTIVATION_APPROVAL_REFUSAL_CODES,
   ACTIVATION_DECISION_REASON_CODES,
@@ -37,12 +33,6 @@ import {
   roleStatusOnActivationApproval,
   roleStatusOnActivationSubmission,
 } from "../src/contracts/marketplace/activation-review";
-import {
-  PAYMENT_READINESS_TRANSITIONS,
-  INITIAL_PAYMENT_READINESS,
-  isValidPaymentReadinessTransition,
-} from "../src/contracts/marketplace/lifecycle";
-import { PAYMENT_READINESS_STATUSES } from "../src/contracts/marketplace/participant";
 import { MARKETPLACE_CAPABILITIES } from "../src/contracts/marketplace/capability";
 import { ACCOUNT_CAPABILITIES, AccountCapability } from "../src/contracts/account/account";
 import {
@@ -52,11 +42,8 @@ import {
   canReviewParticipantActivation,
   isInternallyAuthorized,
 } from "../src/contracts/account/internal-authorization";
-import { findParticipantPrivacyViolations } from "../src/contracts/marketplace/participant-record";
 
 const PARTICIPANT = "mon:mpart:M8PARTA0000000000000000000";
-const PAY_ACCOUNT = "mon:mpay:M8PAYACCT00000000000000000";
-const REF = "acct_synthetic_0m8_reference";
 const NOW = "2027-07-01T09:00:00.000Z";
 
 const approvalInput = (overrides: Record<string, unknown> = {}) => ({
@@ -81,53 +68,6 @@ const reviewerSubject = (overrides: Record<string, unknown> = {}) => ({
 });
 
 // — 1 —
-
-describe("0M.8 · the readiness lifecycle is 0M.1's, not a second copy", () => {
-  it("reuses the committed vocabulary verbatim", () => {
-    expect(PAYMENT_READINESS_STATUSES).toEqual([
-      "NOT_STARTED",
-      "DETAILS_REQUIRED",
-      "PENDING_PROVIDER",
-      "ENABLED",
-      "RESTRICTED",
-      "DISABLED",
-    ]);
-  });
-
-  it("creates only at NOT_STARTED", () => {
-    expect(INITIAL_PAYMENT_READINESS).toBe("NOT_STARTED");
-    // The register input has no `readiness` parameter at all, so a caller cannot
-    // assert one — the strongest available form of "created NOT_STARTED".
-    const withReadiness = RegisterPaymentAccountInput.safeParse({
-      participantId: PARTICIPANT,
-      provider: "STRIPE",
-      providerAccountRef: REF,
-      readiness: "ENABLED",
-      now: NOW,
-    });
-    expect(withReadiness.success).toBe(false);
-  });
-
-  it("refuses NOT_STARTED to ENABLED — readiness is the provider's answer", () => {
-    expect(isValidPaymentReadinessTransition("NOT_STARTED", "ENABLED")).toBe(false);
-  });
-
-  it("permits the onboarding path the phase actually walks", () => {
-    expect(isValidPaymentReadinessTransition("NOT_STARTED", "DETAILS_REQUIRED")).toBe(true);
-    expect(isValidPaymentReadinessTransition("DETAILS_REQUIRED", "PENDING_PROVIDER")).toBe(true);
-    expect(isValidPaymentReadinessTransition("PENDING_PROVIDER", "ENABLED")).toBe(true);
-    expect(isValidPaymentReadinessTransition("ENABLED", "DISABLED")).toBe(true);
-    expect(isValidPaymentReadinessTransition("DISABLED", "DETAILS_REQUIRED")).toBe(true);
-  });
-
-  it("the table is exhaustive over the vocabulary", () => {
-    expect(Object.keys(PAYMENT_READINESS_TRANSITIONS).sort()).toEqual(
-      [...PAYMENT_READINESS_STATUSES].sort(),
-    );
-  });
-});
-
-// — 2 —
 
 describe("0M.8 · provider neutrality", () => {
   it("names the counterparty and nothing provider-shaped", () => {
@@ -155,8 +95,6 @@ describe("0M.8 · provider neutrality", () => {
       "custom_account",
     ];
     const vocabulary = [
-      ...PAYMENT_READINESS_STATUSES,
-      ...PAYMENT_REQUIREMENT_CODES,
       ...ACTIVATION_DECISION_REASON_CODES,
       ...ACTIVATION_APPROVAL_REFUSAL_CODES,
     ].map((v) => v.toLowerCase());
@@ -205,159 +143,6 @@ describe("0M.8 · provider neutrality", () => {
 });
 
 // — 3 —
-
-describe("0M.8 · the provider account reference is an opaque external identifier", () => {
-  it("accepts an ordinary external reference", () => {
-    expect(ProviderAccountRef.safeParse(REF).success).toBe(true);
-  });
-
-  it("refuses a Monacado identifier — the two identity layers stay apart", () => {
-    expect(ProviderAccountRef.safeParse("mon:mpart:M8PARTA0000000000000000000").success).toBe(false);
-    expect(ProviderAccountRef.safeParse("mon:mpay:M8PAYACCT00000000000000000").success).toBe(false);
-  });
-
-  it("refuses the shapes provider secrets take", () => {
-    for (const secret of [
-      "sk_live_abcdef",
-      "sk_test_abcdef",
-      "rk_live_abcdef",
-      "whsec_abcdef",
-      "Bearer abcdef",
-      "pk_live_abcdef",
-    ]) {
-      expect(ProviderAccountRef.safeParse(secret).success).toBe(false);
-    }
-  });
-
-  it("refuses surrounding whitespace, which is how a pasted value arrives", () => {
-    expect(ProviderAccountRef.safeParse(`  ${REF}  `).success).toBe(false);
-  });
-});
-
-// — 4 —
-
-describe("0M.8 · requirements are bounded categories, never the provider's dossier", () => {
-  it("is a closed vocabulary of areas", () => {
-    expect(PAYMENT_REQUIREMENT_CODES).toContain("IDENTITY_DETAILS_REQUIRED");
-    expect(PAYMENT_REQUIREMENT_CODES).toContain("BUSINESS_DETAILS_REQUIRED");
-    expect(PAYMENT_REQUIREMENT_CODES).toContain("PAYOUT_DETAILS_REQUIRED");
-    expect(PAYMENT_REQUIREMENT_CODES).toContain("ADDITIONAL_VERIFICATION_REQUIRED");
-  });
-
-  it("refuses an unrecognised code rather than storing free text", () => {
-    expect(OutstandingRequirements.safeParse(["THE_PASSPORT_SCAN_WAS_BLURRY"]).success).toBe(false);
-  });
-
-  it("refuses a duplicate — the same category twice is one outstanding thing", () => {
-    expect(
-      OutstandingRequirements.safeParse(["IDENTITY_DETAILS_REQUIRED", "IDENTITY_DETAILS_REQUIRED"])
-        .success,
-    ).toBe(false);
-  });
-
-  it("canonicalizes to a deterministic order so a stored set round-trips stably", () => {
-    const a = canonicalizeRequirements(["PAYOUT_DETAILS_REQUIRED", "IDENTITY_DETAILS_REQUIRED"]);
-    const b = canonicalizeRequirements(["IDENTITY_DETAILS_REQUIRED", "PAYOUT_DETAILS_REQUIRED"]);
-    expect(a).toEqual(b);
-    expect(a).toEqual(["IDENTITY_DETAILS_REQUIRED", "PAYOUT_DETAILS_REQUIRED"]);
-  });
-});
-
-// — 5 —
-
-describe("0M.8 · privacy: no credential, dossier, or raw payload is admissible", () => {
-  /**
-   * The guarantee is structural — every input is a `strictObject`, so each of
-   * these arrives as an unknown key. This walks the named list and proves it
-   * rather than trusting the header comment.
-   */
-  it("every NEVER_ON_PAYMENT_ACCOUNT key is refused by the register input", () => {
-    for (const key of NEVER_ON_PAYMENT_ACCOUNT) {
-      const parsed = RegisterPaymentAccountInput.safeParse({
-        participantId: PARTICIPANT,
-        provider: "STRIPE",
-        providerAccountRef: REF,
-        now: NOW,
-        [key]: "synthetic",
-      });
-      expect(parsed.success, `${key} must be refused`).toBe(false);
-    }
-  });
-
-  it("every NEVER_ON_PAYMENT_ACCOUNT key is refused by the observation input", () => {
-    for (const key of NEVER_ON_PAYMENT_ACCOUNT) {
-      const parsed = RecordObservedProviderStateInput.safeParse({
-        participantId: PARTICIPANT,
-        provider: "STRIPE",
-        providerAccountRef: REF,
-        readiness: "DETAILS_REQUIRED",
-        outstandingRequirements: [],
-        observedAt: NOW,
-        [key]: "synthetic",
-      });
-      expect(parsed.success, `${key} must be refused`).toBe(false);
-    }
-  });
-
-  it("a raw KYC/KYB payload cannot enter through a nested bag", () => {
-    expect(
-      RecordObservedProviderStateInput.safeParse({
-        participantId: PARTICIPANT,
-        provider: "STRIPE",
-        providerAccountRef: REF,
-        readiness: "DETAILS_REQUIRED",
-        outstandingRequirements: ["IDENTITY_DETAILS_REQUIRED"],
-        observedAt: NOW,
-        metadata: { kyc: { legalName: "Synthetic Person", taxId: "000-00-0000" } },
-      }).success,
-    ).toBe(false);
-  });
-
-  it("the record itself carries nothing the participant privacy guard refuses", () => {
-    const record = ParticipantPaymentAccountRecord.parse({
-      paymentAccountId: PAY_ACCOUNT,
-      participantId: PARTICIPANT,
-      provider: "STRIPE",
-      providerAccountRef: REF,
-      readiness: "ENABLED",
-      readinessObservedAt: NOW,
-      outstandingRequirements: [],
-      createdAt: NOW,
-      updatedAt: NOW,
-    });
-
-    /* `provider`, `providerAccountRef`, and `paymentAccountId` legitimately
-       contain the `payment`/`provideraccount` fragments the guard scans for —
-       they are this record's whole subject. What matters is that the record
-       carries no *content*: the scan is run over a projection with those three
-       structural keys removed, and must find nothing. */
-    const { provider, providerAccountRef, paymentAccountId, ...rest } = record;
-    expect(findParticipantPrivacyViolations(rest)).toEqual([]);
-    expect(provider).toBe("STRIPE");
-    expect(providerAccountRef).toBe(REF);
-    expect(paymentAccountId).toBe(PAY_ACCOUNT);
-  });
-
-  it("names the money, risk, tax, and notification work it does not do", () => {
-    for (const deferred of [
-      "charge",
-      "order",
-      "checkout",
-      "refund",
-      "chargeback",
-      "settlement",
-      "payoutExecution",
-      "riskPolicy",
-      "restrictionScope",
-      "taxCalculation",
-      "transactionLedger",
-      "notificationDelivery",
-      "concreteProviderAdapter",
-    ]) {
-      expect(DEFERRED_PAYMENT_ACCOUNT_EXTENSIONS).toContain(deferred);
-    }
-  });
-});
 
 // — 6 —
 

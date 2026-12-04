@@ -37,9 +37,11 @@ import {
 } from "../src/server/marketplace/participant-readiness-route-handler";
 import {
   ACTIVATION_DECISION_ROUTE_ERROR_CODES as DECISION,
+  ACTIVATION_REOPEN_ROUTE_ERROR_CODES as REOPEN,
   handleActivationDecisionRequest,
+  handleActivationReopenRequest,
 } from "../src/server/marketplace/activation-decision-route-handler";
-import { listActivationReviewQueue } from "../src/server/marketplace/activation-service";
+import { listActivationReviewQueue, listReopenableActivations } from "../src/server/marketplace/activation-service";
 import { ActivationReviewerNotAuthorizedError } from "../src/server/marketplace/participant-errors";
 import { readActiveMarketplacePolicy } from "../src/server/policy/marketplace-policy-service";
 import { handleVerifyEmailRequest } from "../src/server/policy/verification-route-handler";
@@ -64,6 +66,9 @@ const ORIGIN = "https://monacado.test";
 const NOW = "2029-07-01T09:00:00.000Z";
 /** Inside the verification token's TTL. */
 const SOON = "2029-07-01T10:00:00.000Z";
+/** Reopenings (Phase 1.46B) — after the decision, inside the sessions' lifetime. */
+const LATER = "2029-07-02T09:00:00.000Z";
+const LATEST = "2029-07-03T09:00:00.000Z";
 
 let seq = 0;
 function pad26(seed: string): string {
@@ -79,7 +84,6 @@ const ids: ParticipantIdProvider = {
   nextRoleAssignmentId: () => `mon:mrole:${nextSuffix()}`,
   nextProfileId: () => `mon:mprof:${nextSuffix()}`,
   nextActivationId: () => `mon:mact:${nextSuffix()}`,
-  nextPaymentAccountId: () => `mon:mpay:${nextSuffix()}`,
   nextRestrictionId: () => `mon:prst:${nextSuffix()}`,
   nextObligationId: () => `mon:nobl:${nextSuffix()}`,
 };
@@ -139,13 +143,15 @@ type Reviewer = Awaited<ReturnType<typeof seedReviewer>>;
 
 let mail = createCapturingMailAdapter();
 
-function act(action: ParticipantReadinessAction, person: Person, body: unknown) {
+function act(action: ParticipantReadinessAction, person: Person, body: unknown, at: string = NOW) {
   return handleParticipantReadinessRequest(
     action,
     { contentType: "application/json", originHeader: ORIGIN, cookieHeader: person.cookieHeader, rawBody: JSON.stringify(body) },
-    { db, now: () => NOW, appOrigin: ORIGIN, verification: { port: mail, origin: ORIGIN } },
+    { db, now: () => at, appOrigin: ORIGIN, verification: { port: mail, origin: ORIGIN } },
   );
 }
+/** A resubmission after a reopening happens after it — never at the original submission's instant. */
+const RESUBMITTED = "2029-07-02T12:00:00.000Z";
 
 function decide(
   reviewer: { cookieHeader: string | null },
@@ -165,6 +171,27 @@ function decide(
   );
 }
 const APPROVE = { decision: "APPROVED", reasonCode: "PREREQUISITES_SATISFIED" };
+const REJECT = { decision: "REJECTED", reasonCode: "NOT_ELIGIBLE_UNDER_POLICY" };
+
+/** Phase 1.46B — the governed REOPEN of a rejection, through its route. */
+function reopen(
+  reviewer: { cookieHeader: string | null },
+  participantId: string,
+  body: unknown,
+  overrides: { originHeader?: string | null; now?: string } = {},
+) {
+  return handleActivationReopenRequest(
+    {
+      participantId,
+      contentType: "application/json",
+      originHeader: overrides.originHeader === undefined ? ORIGIN : overrides.originHeader,
+      cookieHeader: reviewer.cookieHeader,
+      rawBody: JSON.stringify(body),
+    },
+    { db, now: () => overrides.now ?? LATER, appOrigin: ORIGIN },
+  );
+}
+const CORRECTABLE = { reasonCode: "CORRECTABLE_DEFICIENCY" };
 
 async function activePolicy() {
   const active = await readActiveMarketplacePolicy(MONACADO_MARKETPLACE_POLICY_ID, { db });
@@ -315,15 +342,20 @@ describe.skipIf(!RUN)("Phase 1.46A — Participant Activation Completion", () =>
       expect(await statusOf(seller.participantId)).toBe("UNDER_REVIEW");
     });
 
-    it("does not offer submission until the support contact is verified, and approval refuses an unverified one", async () => {
+    it("Phase 1.46B ruling — offers submission before support verification, and approval refuses an unverified one", async () => {
       const seller = await signIn(["SELLER"]);
       await act("profile", seller, { sections: ALL_SECTIONS });
       await act("policy-acceptance", seller, await activePolicy());
       expect(await statusOf(seller.participantId)).toBe("PROFILE_COMPLETE");
-      expect(await progressOf(seller)).toEqual({ stage: "SETUP", outstanding: ["SUPPORT_EMAIL_UNVERIFIED"], canSubmit: false });
+      /* Submission is offered with the item still listed — it is an approval prerequisite. */
+      expect(await progressOf(seller)).toEqual({
+        stage: "READY_TO_SUBMIT",
+        outstanding: ["SUPPORT_EMAIL_UNVERIFIED"],
+        canSubmit: true,
+      });
 
-      /* A request is not verification. The route still admits the submission
-         (its documented gate is PROFILE_COMPLETE); the approval refuses it. */
+      /* A request is not verification. The submission is admitted (its gate is
+         PROFILE_COMPLETE); the approval refuses it. */
       expect((await act("support-contact-verification", seller, {})).status).toBe(200);
       expect((await act("activation", seller, {})).status).toBe(200);
       expect((await queueEntry(REVIEWER, seller.participantId))!.approvalRefusals).toEqual(["NO_VERIFIED_SUPPORT_CONTACT"]);
@@ -471,6 +503,147 @@ describe.skipIf(!RUN)("Phase 1.46A — Participant Activation Completion", () =>
       expect(await progressOf(seller)).toEqual({ stage: "NOT_APPROVED", outstanding: [], canSubmit: false });
       expect(await rolesOf(seller.participantId)).toEqual([["SELLER", "PENDING_ACTIVATION"]]);
       expect(await queueEntry(REVIEWER, seller.participantId)).toBeUndefined();
+    });
+  });
+
+  describe("Phase 1.46B ruling — REOPEN of a rejection", () => {
+    async function rejected() {
+      const seller = await signIn(["SELLER"]);
+      await completeAndSubmit(seller);
+      expect((await decide(REVIEWER, seller.participantId, REJECT)).status).toBe(200);
+      return seller;
+    }
+
+    it("reopens to corrective setup, preserves the rejection, and requires a fresh submission and a fresh decision", async () => {
+      const seller = await rejected();
+      const pid = seller.participantId;
+      const before = await db.participantActivation.findFirstOrThrow({ where: { participantId: pid } });
+      expect((await listReopenableActivations({ reviewerAccountId: SECOND_REVIEWER.accountId }, { db })).map((e) => e.participantId)).toContain(pid);
+
+      expect(await reopen(SECOND_REVIEWER, pid, CORRECTABLE)).toMatchObject({
+        status: 200,
+        body: { participantStatus: "PROFILE_INCOMPLETE", reopenReasonCode: "CORRECTABLE_DEFICIENCY" },
+      });
+      expect(await statusOf(pid)).toBe("PROFILE_INCOMPLETE");
+      expect(await rolesOf(pid)).toEqual([["SELLER", "PENDING_ACTIVATION"]]);
+      expect(await progressOf(seller)).toMatchObject({ stage: "REOPENED", canSubmit: false });
+
+      /* The rejection stands unaltered, and the reopening is recorded beside it. */
+      const after = await db.participantActivation.findFirstOrThrow({ where: { participantId: pid } });
+      expect({ ...after, reopenedAt: null, reopenedByActorId: null, reopenReasonCode: null }).toEqual(before);
+      expect(after.decision).toBe("REJECTED");
+      expect(after.decidedByActorId).toBe(REVIEWER.accountId);
+      expect(after.reopenedByActorId).toBe(SECOND_REVIEWER.accountId);
+      expect(after.reopenReasonCode).toBe("CORRECTABLE_DEFICIENCY");
+      expect(after.reopenedAt?.toISOString()).toBe(LATER);
+      expect(await listReopenableActivations({ reviewerAccountId: SECOND_REVIEWER.accountId }, { db })).toEqual([]);
+
+      /* Reopening approves nothing: there is nothing to decide until a fresh submission. */
+      expect(await decide(REVIEWER, pid, APPROVE)).toMatchObject({ status: 409, body: { error: DECISION.notSubmitted } });
+
+      /* The participant corrects and resubmits; the new submission needs its own decision. */
+      expect((await act("profile", seller, { sections: ALL_SECTIONS }, RESUBMITTED)).status).toBe(200);
+      expect(await progressOf(seller)).toEqual({ stage: "READY_TO_SUBMIT", outstanding: [], canSubmit: true });
+      expect((await act("activation", seller, {}, RESUBMITTED)).status).toBe(200);
+      expect(await statusOf(pid)).toBe("UNDER_REVIEW");
+      expect(await queueEntry(REVIEWER, pid)).toBeDefined();
+      expect((await decide(REVIEWER, pid, APPROVE)).status).toBe(200);
+      expect(await statusOf(pid)).toBe("ACTIVE");
+
+      const history = await db.participantActivation.findMany({ where: { participantId: pid } });
+      expect(history.map((h) => [h.decision, h.reopenReasonCode]).sort()).toEqual([
+        ["APPROVED", null],
+        ["REJECTED", "CORRECTABLE_DEFICIENCY"],
+      ]);
+    });
+
+    it("refuses unauthenticated, cross-origin, unentitled, self, unknown-reason, and body-named-actor reopenings, writing nothing", async () => {
+      const seller = await rejected();
+      const pid = seller.participantId;
+
+      expect((await reopen({ cookieHeader: null }, pid, CORRECTABLE)).status).toBe(401);
+      expect((await reopen(REVIEWER, pid, CORRECTABLE, { originHeader: "https://evil.test" })).body).toEqual({ error: REOPEN.crossOrigin });
+      expect(await reopen(UNENTITLED, pid, CORRECTABLE)).toMatchObject({ status: 403, body: { error: REOPEN.notAuthorized } });
+      /* Authorization is answered before the participant is looked up. */
+      expect((await reopen(UNENTITLED, `mon:mpart:${pad26("PACNOSUCH")}`, CORRECTABLE)).body).toEqual({ error: REOPEN.notAuthorized });
+      await expect(listReopenableActivations({ reviewerAccountId: UNENTITLED.accountId }, { db })).rejects.toBeInstanceOf(
+        ActivationReviewerNotAuthorizedError,
+      );
+      expect((await reopen(REVIEWER, `mon:mpart:${pad26("PACNOSUCH")}`, CORRECTABLE)).body).toEqual({ error: REOPEN.notAvailable });
+      for (const body of [
+        { reasonCode: "PROVIDER_DECLINED" },
+        { reasonCode: "" },
+        {},
+        { ...CORRECTABLE, reviewerAccountId: REVIEWER.accountId },
+        { ...CORRECTABLE, reopenedAt: NOW },
+        { ...CORRECTABLE, participantStatus: "ACTIVE" },
+      ]) {
+        expect(await reopen(REVIEWER, pid, body)).toMatchObject({ status: 400, body: { error: REOPEN.invalidRequest } });
+      }
+      await grantAccountEntitlement({ accountId: seller.accountId, capability: "activation:review", grantedAt: NOW }, { db });
+      expect(await reopen(seller, pid, CORRECTABLE)).toMatchObject({ status: 403, body: { error: REOPEN.selfReview } });
+
+      const row = await db.participantActivation.findFirstOrThrow({ where: { participantId: pid } });
+      expect([row.reopenedAt, row.reopenedByActorId, row.reopenReasonCode]).toEqual([null, null, null]);
+      expect(await statusOf(pid)).toBe("UNDER_REVIEW");
+    });
+
+    it("reopens only a standing rejection — never an undecided, approved, or more-information activation", async () => {
+      const pending = await signIn(["SELLER"]);
+      await completeAndSubmit(pending);
+      expect(await reopen(REVIEWER, pending.participantId, CORRECTABLE)).toMatchObject({ status: 409, body: { error: REOPEN.notReopenable } });
+
+      const asked = await signIn(["SELLER"]);
+      await completeAndSubmit(asked);
+      await decide(REVIEWER, asked.participantId, { decision: "MORE_INFORMATION_REQUIRED", reasonCode: "PROFILE_SECTION_OUTSTANDING" });
+      expect(await reopen(REVIEWER, asked.participantId, CORRECTABLE)).toMatchObject({ status: 409, body: { error: REOPEN.notReopenable } });
+
+      const approved = await signIn(["SELLER"]);
+      await completeAndSubmit(approved);
+      await decide(REVIEWER, approved.participantId, APPROVE);
+      expect(await reopen(REVIEWER, approved.participantId, CORRECTABLE)).toMatchObject({ status: 409, body: { error: REOPEN.notReopenable } });
+      expect(await statusOf(approved.participantId)).toBe("ACTIVE");
+
+      const fresh = await signIn(["SELLER"]);
+      expect(await reopen(REVIEWER, fresh.participantId, CORRECTABLE)).toMatchObject({ status: 409, body: { error: REOPEN.notReopenable } });
+    });
+
+    it("refuses a duplicate reopening, and lets exactly one of two concurrent reopenings through", async () => {
+      const seller = await rejected();
+      expect((await reopen(REVIEWER, seller.participantId, CORRECTABLE)).status).toBe(200);
+      expect(await reopen(SECOND_REVIEWER, seller.participantId, CORRECTABLE)).toMatchObject({
+        status: 409,
+        body: { error: REOPEN.alreadyReopened },
+      });
+
+      const racing = await rejected();
+      const results = await Promise.all([
+        reopen(REVIEWER, racing.participantId, CORRECTABLE),
+        reopen(SECOND_REVIEWER, racing.participantId, { reasonCode: "DECISION_RECONSIDERED" }),
+      ]);
+      const won = results.filter((r) => r.status === 200);
+      const lost = results.filter((r) => r.status !== 200);
+      expect(won).toHaveLength(1);
+      expect(lost).toHaveLength(1);
+      expect([REOPEN.alreadyReopened, REOPEN.notReopenable]).toContain(lost[0]!.body.error);
+      const row = await db.participantActivation.findFirstOrThrow({ where: { participantId: racing.participantId } });
+      expect(row.reopenedByActorId).toBe(won[0] === results[0] ? REVIEWER.accountId : SECOND_REVIEWER.accountId);
+      expect(await statusOf(racing.participantId)).toBe("PROFILE_INCOMPLETE");
+    });
+
+    it("a second rejection after a reopening is itself reopenable — the first stays as recorded", async () => {
+      const seller = await rejected();
+      await reopen(REVIEWER, seller.participantId, CORRECTABLE);
+      await act("profile", seller, { sections: ALL_SECTIONS }, RESUBMITTED);
+      expect((await act("activation", seller, {}, RESUBMITTED)).status).toBe(200);
+      expect((await decide(SECOND_REVIEWER, seller.participantId, { decision: "REJECTED", reasonCode: "SUBMISSION_WITHDRAWN" })).status).toBe(200);
+      expect(await progressOf(seller)).toMatchObject({ stage: "NOT_APPROVED", canSubmit: false });
+      expect((await reopen(REVIEWER, seller.participantId, { reasonCode: "DECISION_RECONSIDERED" }, { now: LATEST })).status).toBe(200);
+      const history = await db.participantActivation.findMany({ where: { participantId: seller.participantId } });
+      expect(history.map((h) => [h.decisionReasonCode, h.reopenReasonCode]).sort()).toEqual([
+        ["NOT_ELIGIBLE_UNDER_POLICY", "CORRECTABLE_DEFICIENCY"],
+        ["SUBMISSION_WITHDRAWN", "DECISION_RECONSIDERED"],
+      ]);
     });
   });
 });

@@ -9,6 +9,7 @@ import {
   ActivatePromotedListingInput,
   CreatePromotedListingDraftInput,
   PROMOTED_LISTING_BLOCKERS,
+  PROMOTER_READINESS_BLOCKERS,
   PROMOTED_LISTING_NOT_EVALUATED,
   decidePromotedListingCommerce,
   evaluatePromotedRetail,
@@ -101,7 +102,6 @@ const READY_PARTICIPANT = {
   suspended: false,
   restricted: false,
   promoterRoleStatus: "ACTIVE",
-  paymentReadiness: "ENABLED",
   commerceApproval: "APPROVED",
 };
 
@@ -118,7 +118,6 @@ describe("Phase 1.45 — Promoter readiness", () => {
         suspended: true,
         restricted: true,
         promoterRoleStatus: "PENDING",
-        paymentReadiness: "NOT_STARTED",
         commerceApproval: "NONE",
       },
     };
@@ -129,10 +128,14 @@ describe("Phase 1.45 — Promoter readiness", () => {
       "PARTICIPANT_SUSPENDED",
       "PARTICIPANT_NOT_ACTIVE",
       "PROMOTER_ROLE_NOT_ACTIVE",
-      "PAYMENT_NOT_READY",
       "COMMERCE_APPROVAL_MISSING",
       "PARTICIPANT_RESTRICTED",
     ]);
+  });
+
+  it("Phase 1.46B — has no payment blocker (Contract §31.7)", () => {
+    expect(PROMOTER_READINESS_BLOCKERS as readonly string[]).not.toContain("PAYMENT_NOT_READY");
+    expect(PROMOTED_LISTING_BLOCKERS as readonly string[]).not.toContain("PAYMENT_NOT_READY");
   });
 
   it("stops at a missing participant", () => {
@@ -205,7 +208,7 @@ describe("Phase 1.45 — the promoted Listing commerce gate", () => {
         retailPresent: false,
         terms: { notEvaluated: [], eligible: false, blockers: ["AUTHORIZATION_NOT_APPROVED", "PRODUCT_NOT_ACTIVE"] },
         storefront: { controllerHasAuthority: false, ownedBySeller: true, publiclyAccessible: false, activeListingCount: 5 },
-        promoterReadiness: ["PAYMENT_NOT_READY"],
+        promoterReadiness: ["COMMERCE_APPROVAL_MISSING"],
         economics: evaluatePromotedRetail({ retail: null, terms: TERMS, policy: POLICY }),
       }),
     );
@@ -216,7 +219,7 @@ describe("Phase 1.45 — the promoted Listing commerce gate", () => {
       "AUTHORIZATION_NOT_APPROVED",
       "STOREFRONT_AUTHORITY_REQUIRED",
       "STOREFRONT_OWNED_BY_SELLER",
-      "PAYMENT_NOT_READY",
+      "COMMERCE_APPROVAL_MISSING",
       "RETAIL_PRICE_MISSING",
       "STOREFRONT_ACTIVE_LISTING_LIMIT",
     ]);

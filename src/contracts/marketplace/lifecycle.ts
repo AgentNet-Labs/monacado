@@ -1,8 +1,9 @@
 /**
  * Marketplace lifecycle transitions (Phase 0M.1).
  *
- * Three independent state machines — participant admission, one role assignment,
- * and payment readiness — expressed as explicit transition tables.
+ * Two independent state machines — participant admission and one role
+ * assignment — expressed as explicit transition tables. (The third, provider
+ * payment readiness, was retired by Phase 1.46B — Contract §31.7.)
  *
  * Two properties shape everything below:
  *
@@ -23,7 +24,6 @@
 import {
   MarketplaceRole,
   ParticipantStatus,
-  PaymentReadinessStatus,
   RoleAssignmentStatus,
 } from "./participant";
 
@@ -116,37 +116,4 @@ export function isValidInitialRoleAssignmentStatus(
   return status === initialRoleAssignmentStatus(role);
 }
 
-// — Payment readiness —
 
-/**
- * The provider axis.
- *
- * **NOT_STARTED → ENABLED is not a transition.** Readiness is always the
- * provider's answer, never Monacado's assumption; a path that reached ENABLED
- * without the provider deciding would let an operator mark an unverified
- * participant payable.
- *
- * DISABLED → DETAILS_REQUIRED exists so re-onboarding is possible without
- * inventing a second "start over" state.
- */
-export const PAYMENT_READINESS_TRANSITIONS: Record<
-  PaymentReadinessStatus,
-  readonly PaymentReadinessStatus[]
-> = Object.freeze({
-  NOT_STARTED: ["DETAILS_REQUIRED", "PENDING_PROVIDER", "DISABLED"],
-  DETAILS_REQUIRED: ["PENDING_PROVIDER", "RESTRICTED", "DISABLED"],
-  PENDING_PROVIDER: ["ENABLED", "DETAILS_REQUIRED", "RESTRICTED", "DISABLED"],
-  ENABLED: ["RESTRICTED", "DETAILS_REQUIRED", "DISABLED"],
-  RESTRICTED: ["ENABLED", "DETAILS_REQUIRED", "DISABLED"],
-  DISABLED: ["DETAILS_REQUIRED"],
-});
-
-/** The only readiness a payment account may be created in. */
-export const INITIAL_PAYMENT_READINESS: PaymentReadinessStatus = "NOT_STARTED";
-
-export function isValidPaymentReadinessTransition(
-  from: PaymentReadinessStatus,
-  to: PaymentReadinessStatus,
-): boolean {
-  return PAYMENT_READINESS_TRANSITIONS[from].includes(to);
-}

@@ -435,6 +435,54 @@ export function isCoherentDecisionReason(
   return REASON_CODES_BY_DECISION[decision].includes(reasonCode);
 }
 
+// — Reopening a rejection (Phase 1.46B) —
+
+/**
+ * Why an operator reopened a `REJECTED` activation.
+ *
+ * **A provisional vocabulary** (Phase 1.46B ruling: a rejected participant
+ * cannot resubmit on its own; an operator may reopen). Neither the Contract
+ * nor the activation architecture names reopening reasons, so this is the
+ * smallest bounded set that records *why* without free text; the commercial
+ * meaning of each is for the activation-policy owner to confirm (see
+ * docs/PARTICIPANT_AND_PAYMENT_READINESS.md §6). No interval, count limit, or
+ * eligibility rule on reopening is implied — none has been ruled.
+ *
+ *   - CORRECTABLE_DEFICIENCY — the rejection turned on something the
+ *     participant can correct, and Monacado will consider a corrected
+ *     submission.
+ *   - DECISION_RECONSIDERED — Monacado is reconsidering its own decision and
+ *     wants a fresh submission to decide on.
+ */
+export const ACTIVATION_REOPEN_REASON_CODES = [
+  "CORRECTABLE_DEFICIENCY",
+  "DECISION_RECONSIDERED",
+] as const;
+export const ActivationReopenReasonCode = z.enum(ACTIVATION_REOPEN_REASON_CODES);
+export type ActivationReopenReasonCode = z.infer<typeof ActivationReopenReasonCode>;
+
+/**
+ * One governed reopening. Same shape as a decision: **who is acting**, never
+ * what they may do — the service resolves `reviewerAccountId` against the
+ * persisted `activation:review` entitlement before reading anything about the
+ * participant. The reviewer is the audit actor (`reopenedByActorId`).
+ */
+export const ReopenParticipantActivationInput = z.strictObject({
+  participantId: ParticipantId,
+  reasonCode: ActivationReopenReasonCode,
+  reviewerAccountId: ReviewerAccountId,
+  reopenedAt: z.iso.datetime(),
+});
+export type ReopenParticipantActivationInput = z.infer<typeof ReopenParticipantActivationInput>;
+
+/**
+ * The status a reopening returns the participant to: the same corrective setup
+ * state `MORE_INFORMATION_REQUIRED` uses, from `UNDER_REVIEW`. The participant
+ * corrects its profile, and a fresh submission and a fresh decision follow —
+ * the reopening admits nothing.
+ */
+export const PARTICIPANT_STATUS_AFTER_REOPEN: ParticipantStatus = "PROFILE_INCOMPLETE";
+
 /**
  * The participant status a decided activation produces.
  *

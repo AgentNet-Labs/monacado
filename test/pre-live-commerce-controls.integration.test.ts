@@ -143,7 +143,6 @@ const notificationIds = {
   nextRoleAssignmentId: () => `mon:mrole:${pad26(`${TAG}NR${next()}`)}`,
   nextProfileId: () => `mon:mprof:${pad26(`${TAG}NF${next()}`)}`,
   nextActivationId: () => `mon:mact:${pad26(`${TAG}NA${next()}`)}`,
-  nextPaymentAccountId: () => `mon:mpay:${pad26(`${TAG}NY${next()}`)}`,
   nextRestrictionId: () => `mon:prst:${pad26(`${TAG}NS${next()}`)}`,
   nextObligationId: () => `mon:nobl:${pad26(`${TAG}N0BL${next()}`)}`,
 } satisfies ParticipantIdProvider;
@@ -1424,6 +1423,38 @@ describeDb("1.2 — pre-live commerce controls", () => {
         "ORDER_AMOUNT_EXCEEDS_LIMIT",
         "SELLER_NOT_COMMERCE_APPROVED",
       ]);
+    });
+
+    it("Phase 1.46B — the retired payment-readiness control is inert: it neither blocks nor stands in for commerce approval", async () => {
+      const seller = await seedSellerDirect();
+      expect(await db.participantPaymentAccount.count({ where: { participantId: seller.participantId } })).toBe(0);
+      const input = {
+        currency: "USD" as const,
+        commercialRetailAmountMinorUnits: 10_000,
+        sellerParticipantId: seller.participantId,
+        promoterParticipantId: null,
+        storefrontOwnerParticipantId: seller.participantId,
+      };
+
+      /* A stored `true` (a pre-1.46B version) evaluates nothing about payment… */
+      const inert = await seedRiskPolicy({ requireSellerPaymentReadiness: true });
+      expect((await evaluateTransactionRisk(input, inert, CHECKOUT_AT, { db })).decision).toBe("ALLOW");
+
+      /* …and commerce approval is still the governed control. */
+      const governed = await seedRiskPolicy({ requireSellerPaymentReadiness: true, requireSellerCommerceApproval: true });
+      await recordCommerceApproval(
+        {
+          participantId: seller.participantId,
+          decision: "NOT_APPROVED",
+          reasonCode: "WITHDRAWN_BY_MONACADO",
+          actingAccountId: await seedInternalActor("participant:commerce-approve"),
+          decidedAt: NOW,
+        },
+        { db, ids: approvalIds },
+      );
+      const denied = await evaluateTransactionRisk(input, governed, CHECKOUT_AT, { db });
+      expect(denied).toMatchObject({ decision: "DENY", reasonCodes: ["SELLER_NOT_COMMERCE_APPROVED"] });
+      expect(denied.reasonCodes).not.toContain("SELLER_PAYMENT_NOT_READY");
     });
   });
 

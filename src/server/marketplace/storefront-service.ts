@@ -75,7 +75,6 @@ import { ParticipantActionNotPermittedError } from "./participant-standing-error
 import { assertParticipantLifecycleIsLive } from "./participant-closure-service";
 import { ParticipantLifecycleTerminatedError } from "./participant-closure-errors";
 import { readActingAccountRows } from "./acting-subject-service";
-import { readReadinessIn } from "./payment-account-service";
 import { resolveCommerceApproval } from "./participant-commerce-approval-service";
 import {
   cryptoStorefrontIdProvider,
@@ -832,8 +831,8 @@ export async function createStorefrontSourceVersion(
        * Branches, narrowest first:
        *
        *   - taking the Storefront live, or resuming it — `SUPER_OWNER` only,
-       *     exactly one active `SUPER_OWNER` appointed, owner admitted and
-       *     payable, and go-live APPROVED;
+       *     exactly one active `SUPER_OWNER` appointed, owner admitted with
+       *     a Storefront-capable role ACTIVE, and go-live (commerce) APPROVED;
        *   - widening exposure toward the public — the same authority, for the
        *     same reason: §7 names making a Storefront publicly visible as an
        *     act an `ADMIN` may not perform;
@@ -844,7 +843,7 @@ export async function createStorefrontSourceVersion(
        *   - everything else — presentation — stays exactly as it was. `ADMIN`
        *     keeps every operational authority it legitimately holds, and
        *     standing down still never requires an intact commerce gate: a
-       *     `SUPER_OWNER` whose payment capability was just restricted can still
+       *     `SUPER_OWNER` whose commerce approval was just withdrawn can still
        *     close or hide the shop.
        *
        * `SUPER_OWNER` inherits every `ADMIN` permission, so a version that both
@@ -854,21 +853,13 @@ export async function createStorefrontSourceVersion(
         next.lifecycle === "ACTIVE" && current.lifecycle !== "ACTIVE";
       const wideningExposure = isExposureIncrease(current.visibility, next.visibility);
 
-      /* Payment readiness is READ for the go-live branch rather than taken from
-         the mapper's default. `toStorefrontOwnerFacts` reports the initial value
-         by construction, documented on the premise that "no payment record
-         exists (0M.8 owns that axis)" — which was true when it was written and
-         is not now. Left as-is, the authority the source model specifies could
-         never pass, which would be a different defect rather than a fix.
-
-         Go-live approval is likewise resolved rather than assumed: the
-         presentation branch keeps passing the conservative NOT_APPROVED, because
-         editing does not depend on it. */
+      /* Go-live approval is resolved rather than assumed: Monacado's governed
+         commerce approval for the owner (Contract §5, G1-14). The presentation
+         branch keeps passing the conservative NOT_APPROVED, because editing does
+         not depend on it. Provider payment readiness is no longer read or
+         required (Phase 1.46B, Contract §31.7). */
       const operationalRequest = async () => ({
-        owner: {
-          ...facts.owner,
-          paymentReadiness: await readReadinessIn(tx, current.ownerParticipantId),
-        },
+        owner: facts.owner,
         actor: facts.actor,
         storefrontId: data.internalStorefrontId,
         lifecycle: current.lifecycle,
@@ -1140,7 +1131,7 @@ export async function editStorefrontPresentation(
  * by handle, label the next version, and delegate to
  * `createStorefrontSourceVersion` with the target lifecycle and visibility and
  * nothing else. Every gate is decided there, unchanged — the active
- * SUPER_OWNER only, exactly one appointed, the owner admitted and payable, the
+ * SUPER_OWNER only, exactly one appointed, the owner admitted (role ACTIVE), the
  * owner's commerce approval (go-live) APPROVED, the owner's standing permitting
  * `storefront:activate`, the owner's address verified, and the actor's own
  * authoring standing. Presentation, handle, and owner are not passed, so none

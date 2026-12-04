@@ -503,7 +503,7 @@ describe("/account presentation", () => {
         canCreateProduct: true,
         products: [
           { ...base, name: "Ready mug", lifecycle: "COMPLETE", activationBlockers: [] },
-          { ...base, name: "Unpaid mug", lifecycle: "COMPLETE", activationBlockers: ["PAYMENT_NOT_READY", "TAX_CLASSIFICATION_NOT_READY"] },
+          { ...base, name: "Unapproved mug", lifecycle: "COMPLETE", activationBlockers: ["COMMERCE_APPROVAL_MISSING", "TAX_CLASSIFICATION_NOT_READY"] },
           { ...base, name: "Live mug", lifecycle: "ACTIVE", activationBlockers: [] },
           { ...base, name: "Held mug", lifecycle: "SUSPENDED", activationBlockers: ["PRODUCT_SUSPENDED"] },
         ],
@@ -512,14 +512,14 @@ describe("/account presentation", () => {
     const text = html.replaceAll("<!-- -->", "").replace(/<[^>]+>/g, "").replaceAll("&#x27;", "'");
 
     expect(text).toContain("Ready mug — Complete · Not listed for sale");
-    expect(text).toContain("Unpaid mug — Complete · Not listed for sale");
+    expect(text).toContain("Unapproved mug — Complete · Not listed for sale");
     expect(text).toContain("Live mug — Active · Not listed for sale");
     expect(text).toContain("Held mug — Suspended · Not listed for sale");
     /* Exactly one Activate control: the permissible one. */
     expect(text.match(/Activate product/g)).toHaveLength(1);
     expect(text).toContain("It does not list it in a storefront.");
     /* The first blocker only, in words; suspension says so. */
-    expect(text).toContain("Can't activate yet: Finish payment setup first.");
+    expect(text).toContain("Can't activate yet: Monacado has not approved your account for selling yet.");
     expect(text).not.toContain("classified this product for tax");
     expect(text).toContain("Can't activate yet: This product is suspended by Monacado.");
     /* No Listing, Offer, or Promotion Authorization control arrives with

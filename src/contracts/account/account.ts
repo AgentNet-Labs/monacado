@@ -485,11 +485,11 @@ export const ACCOUNT_CAPABILITIES = [
    * Phase 1.20. A TENTH GRANT, deliberately NOT folded into the ninth.
    *
    * A risk policy version is not a commercial term, it is a safety control:
-   * `RiskPolicyVersionRow` carries `requireSellerCommerceApproval` and
-   * `requireSellerPaymentReadiness`, so activating a version with those false
-   * switches off the commerce-approval and payment-readiness gates
+   * `RiskPolicyVersionRow` carries `requireSellerCommerceApproval`, so
+   * activating a version with it false switches off the commerce-approval gate
    * marketplace-wide, and `maxSingleOrderCommercialAmountMinorUnits` sets the
-   * ceiling on a single sale.
+   * ceiling on a single sale. (`requireSellerPaymentReadiness` is retired and
+   * never evaluated — Phase 1.46B, Contract §31.7.)
    *
    * Sharing one grant with `commercial-policy:govern` would hand everyone who
    * may set the commission rate the power to disable the pre-live controls.

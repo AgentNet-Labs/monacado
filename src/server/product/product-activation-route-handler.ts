@@ -36,7 +36,7 @@
  * | 409    | `PRODUCT_SUSPENDED`             | a Monacado Product suspension stands          |
  * | 409    | `PRODUCT_ALREADY_ACTIVE`        | the Product is already ACTIVE                 |
  * | 409    | `PRODUCT_INCOMPLETE`            | the current version fails completeness        |
- * | 403    | first readiness blocker         | e.g. `EMAIL_UNVERIFIED`, `PAYMENT_NOT_READY`  |
+ * | 403    | first readiness blocker         | e.g. `EMAIL_UNVERIFIED`, `COMMERCE_APPROVAL_MISSING` |
  * | 500    | `PRODUCT_UNAVAILABLE`           | anything unexpected                           |
  *
  * A readiness refusal also carries `blockers`: every blocker that applies, in

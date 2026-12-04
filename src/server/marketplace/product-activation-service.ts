@@ -165,7 +165,9 @@ export async function activateProductAs(
           activatedVersionSeq: read.currentVersionSeq,
           basisEmailVerifiedAt: new Date(basis.emailVerifiedAt),
           basisSellerRoleActivatedAt: new Date(basis.sellerRoleActivatedAt),
-          basisPaymentEnabledSince: new Date(basis.paymentEnabledSince),
+          /* Contract §31.7 (Phase 1.46B): no payment fact is a readiness fact,
+             so a new activation records none. */
+          basisPaymentEnabledSince: null,
           basisRestrictionCount: basis.restrictionCount,
           basisParticipantSuspensionCount: basis.participantSuspensionCount,
           basisNonApprovalDecisionCount: basis.nonApprovalDecisionCount,

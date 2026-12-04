@@ -13,6 +13,12 @@
  * or support address is shown. The decision goes through
  * `POST /api/internal/participants/{id}/activation-decision`, which calls the
  * one decision path (`decideParticipantActivation`) the CLI also uses.
+ *
+ * Phase 1.46B adds the rejected applications an operator may REOPEN — the
+ * latest decision `REJECTED` and not yet reopened, newest first — each with
+ * its mName, roles, and the rejection's reason. A reopening goes through
+ * `POST /api/internal/participants/{id}/activation-reopen`
+ * (`reopenParticipantActivation`).
  */
 
 import { headers } from "next/headers";
@@ -20,10 +26,13 @@ import { notFound, redirect } from "next/navigation";
 import { resolvePageSession } from "../../../src/server/account/page-session";
 import {
   listActivationReviewQueue,
+  listReopenableActivations,
   type ActivationReviewQueueEntry,
+  type ReopenableActivationEntry,
 } from "../../../src/server/marketplace/activation-service";
 import { ActivationReviewerNotAuthorizedError } from "../../../src/server/marketplace/participant-errors";
 import { ActivationDecisionControls } from "./activation-decision-controls";
+import { ActivationReopenControls } from "./activation-reopen-controls";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -38,6 +47,36 @@ const REFUSAL_LABELS: Readonly<Record<string, string>> = {
 
 const ROLE_LABELS: Readonly<Record<string, string>> = { SELLER: "Seller", PROMOTER: "Promoter", BUYER: "Buyer" };
 
+const REJECTION_REASON_LABELS: Readonly<Record<string, string>> = {
+  NOT_ELIGIBLE_UNDER_POLICY: "Not eligible under current policy",
+  SUBMISSION_WITHDRAWN: "Submission withdrawn or duplicated",
+};
+
+const roleList = (roles: ReadonlyArray<{ role: string }>): string =>
+  roles
+    .filter((r) => r.role !== "BUYER")
+    .map((r) => ROLE_LABELS[r.role] ?? r.role)
+    .join(" + ");
+
+function ReopenableEntry({ entry }: { entry: ReopenableActivationEntry }) {
+  const name = entry.marketplaceName ?? "(no mName)";
+  return (
+    <li className="operator-activation-entry">
+      <p>
+        <strong className="account-mname">{name}</strong>
+        {" — "}
+        {roleList(entry.roles)}
+      </p>
+      <p className="auth-hint">
+        {`Rejected ${entry.decidedAt.replace("T", " ").slice(0, 16)} UTC — ${
+          REJECTION_REASON_LABELS[entry.decisionReasonCode] ?? entry.decisionReasonCode
+        } · ${entry.participantId}`}
+      </p>
+      <ActivationReopenControls participantId={entry.participantId} marketplaceName={name} />
+    </li>
+  );
+}
+
 function QueueEntry({ entry }: { entry: ActivationReviewQueueEntry }) {
   const name = entry.marketplaceName ?? "(no mName)";
   const outstanding = [...entry.approvalRefusals.map((r) => REFUSAL_LABELS[r] ?? r), ...(entry.suspended ? ["Suspended"] : [])];
@@ -46,10 +85,7 @@ function QueueEntry({ entry }: { entry: ActivationReviewQueueEntry }) {
       <p>
         <strong className="account-mname">{name}</strong>
         {" — "}
-        {entry.roles
-          .filter((r) => r.role !== "BUYER")
-          .map((r) => ROLE_LABELS[r.role] ?? r.role)
-          .join(" + ")}
+        {roleList(entry.roles)}
       </p>
       <p className="auth-hint">{`Submitted ${entry.submittedAt.replace("T", " ").slice(0, 16)} UTC · ${entry.participantId}`}</p>
       {outstanding.length === 0 ? (
@@ -78,8 +114,10 @@ export default async function OperatorActivationsPage() {
   if (session === undefined) redirect("/sign-in");
 
   let queue: ActivationReviewQueueEntry[];
+  let reopenable: ReopenableActivationEntry[];
   try {
     queue = await listActivationReviewQueue({ reviewerAccountId: session.accountId });
+    reopenable = await listReopenableActivations({ reviewerAccountId: session.accountId });
   } catch (error) {
     if (error instanceof ActivationReviewerNotAuthorizedError) notFound();
     throw error;
@@ -99,6 +137,20 @@ export default async function OperatorActivationsPage() {
           <ul className="operator-activation-queue">
             {queue.map((entry) => (
               <QueueEntry key={entry.participantId} entry={entry} />
+            ))}
+          </ul>
+        )}
+        <h2>Rejected applications</h2>
+        <p className="auth-status">
+          A rejected participant can&apos;t resubmit on its own. Reopening keeps the rejection on record and
+          returns them to setup; they must submit again, and the new submission needs a new decision.
+        </p>
+        {reopenable.length === 0 ? (
+          <p className="auth-hint">No rejected applications are waiting.</p>
+        ) : (
+          <ul className="operator-activation-queue">
+            {reopenable.map((entry) => (
+              <ReopenableEntry key={entry.participantId} entry={entry} />
             ))}
           </ul>
         )}

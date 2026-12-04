@@ -19,18 +19,15 @@ import {
   MarketplaceSubject,
   GUEST_SUBJECT,
   ParticipantStatus,
-  PaymentReadinessStatus,
   RoleAssignmentStatus,
   holdsActiveRole,
   holdsRole,
 } from "../src/contracts/marketplace/participant";
 import {
   INITIAL_PARTICIPANT_STATUS,
-  INITIAL_PAYMENT_READINESS,
   initialRoleAssignmentStatus,
   isValidInitialRoleAssignmentStatus,
   isValidParticipantTransition,
-  isValidPaymentReadinessTransition,
   isValidRoleAssignmentTransition,
 } from "../src/contracts/marketplace/lifecycle";
 import {
@@ -84,7 +81,6 @@ type RoleSpec = readonly [MarketplaceRole, RoleAssignmentStatus];
 function participant(spec: {
   status: ParticipantStatus;
   roles: readonly RoleSpec[];
-  paymentReadiness?: PaymentReadinessStatus;
   accountId?: string;
 }): MarketplaceParticipantView {
   return MarketplaceParticipantView.parse({
@@ -92,7 +88,6 @@ function participant(spec: {
     accountId: spec.accountId ?? ACCOUNT_ID,
     status: spec.status,
     roles: spec.roles.map(([role, status]) => ({ role, status })),
-    paymentReadiness: spec.paymentReadiness ?? "NOT_STARTED",
   });
 }
 
@@ -113,12 +108,11 @@ function bare(role: MarketplaceRole): MarketplaceSubject {
   return subject({ participant: participant({ status: "DRAFT", roles: [[role, "DRAFT"]] }) });
 }
 
-/** A fully admitted, fully payable participant in the given roles. */
+/** A fully admitted participant in the given roles (no payment axis since Phase 1.46B). */
 function tradingParticipant(...roles: MarketplaceRole[]): MarketplaceParticipantView {
   return participant({
     status: "ACTIVE",
     roles: roles.map((r) => [r, "ACTIVE"] as RoleSpec),
-    paymentReadiness: "ENABLED",
   });
 }
 
@@ -381,16 +375,6 @@ describe("8. a profile-incomplete participant cannot submit activation", () => {
     expectAllow(canCreateDraftProduct(s), "product:draft:create");
   });
 
-  it("payment readiness does not substitute for the profile", () => {
-    const s = subject({
-      participant: participant({
-        status: "PROFILE_INCOMPLETE",
-        roles: [["SELLER", "DRAFT"]],
-        paymentReadiness: "ENABLED",
-      }),
-    });
-    expectDeny(canSubmitActivation(s), "PROFILE_NOT_COMPLETE");
-  });
 });
 
 // — 9 —
@@ -432,14 +416,13 @@ describe("9. a profile-complete participant may submit activation", () => {
 
 // — 10 —
 
-describe("10. payment readiness alone does not activate commerce", () => {
-  it("ENABLED payment without Monacado admission sells nothing", () => {
+describe("10. nothing but Monacado admission activates commerce", () => {
+  it("an unadmitted participant sells nothing", () => {
     for (const status of ["PROFILE_COMPLETE", "UNDER_REVIEW"] as const) {
       const s = subject({
         participant: participant({
           status,
           roles: [["SELLER", "PENDING_ACTIVATION"]],
-          paymentReadiness: "ENABLED",
         }),
       });
       expectDeny(canActivateStorefront(s), "PARTICIPANT_NOT_ACTIVATED");
@@ -452,47 +435,30 @@ describe("10. payment readiness alone does not activate commerce", () => {
 
 // — 11 —
 
-describe("11. payout requires marketplace activation AND payment readiness", () => {
-  it("both present: allowed", () => {
-    expectAllow(canReceivePayout(subject({ participant: tradingParticipant("SELLER") })),
-      "payout:receive");
+describe("11. commerce needs admission, not a payment provider; payout fails closed (Phase 1.46B)", () => {
+  it("an admitted participant may go live and publish with no payment axis at all (Contract §31.7)", () => {
+    const s = subject({ participant: tradingParticipant("SELLER") });
+    expectAllow(canActivateStorefront(s), "storefront:activate");
+    expectAllow(canPublishOffer(s), "offer:publish");
+    expect("paymentReadiness" in s.participant!).toBe(false);
   });
 
-  it("activation without payment readiness: denied", () => {
-    for (const readiness of ["NOT_STARTED", "DETAILS_REQUIRED", "PENDING_PROVIDER", "DISABLED"] as const) {
-      const s = subject({
-        participant: participant({
-          status: "ACTIVE",
-          roles: [["SELLER", "ACTIVE"]],
-          paymentReadiness: readiness,
-        }),
-      });
-      expectDeny(canReceivePayout(s), "PAYMENT_NOT_ENABLED");
+  it("payout is refused for everyone until payout eligibility (§31.4) exists — never weakened to 'admitted'", () => {
+    for (const p of [tradingParticipant("SELLER"), tradingParticipant("PROMOTER"), tradingParticipant("SELLER", "PROMOTER")]) {
+      expectDeny(canReceivePayout(subject({ participant: p })), "PAYOUT_NOT_AVAILABLE");
     }
   });
 
-  it("a provider restriction is reported as a restriction", () => {
-    const s = subject({
-      participant: participant({
-        status: "ACTIVE",
-        roles: [["PROMOTER", "ACTIVE"]],
-        paymentReadiness: "RESTRICTED",
-      }),
-    });
-    expectDeny(canReceivePayout(s), "PAYMENT_RESTRICTED");
-    expectDeny(canAccrueCommission(s), "PAYMENT_RESTRICTED");
+  it("payout still reports the subject's own problems first", () => {
+    expectDeny(canReceivePayout(subject({ account: null })), "ACCOUNT_REQUIRED");
+    expectDeny(canReceivePayout(subject({ account: "DISABLED" })), "ACCOUNT_DISABLED");
+    expectDeny(canReceivePayout(subject({ participant: null })), "PARTICIPANT_REQUIRED");
   });
 
-  it("commission accrues before payout is possible, but not under a provider hold", () => {
-    const pending = subject({
-      participant: participant({
-        status: "ACTIVE",
-        roles: [["PROMOTER", "ACTIVE"]],
-        paymentReadiness: "PENDING_PROVIDER",
-      }),
-    });
-    expectAllow(canAccrueCommission(pending), "commission:accrue");
-    expectDeny(canReceivePayout(pending), "PAYMENT_NOT_ENABLED");
+  it("commission accrues for an admitted Promoter although payout is not yet possible", () => {
+    const promoter = subject({ participant: tradingParticipant("PROMOTER") });
+    expectAllow(canAccrueCommission(promoter), "commission:accrue");
+    expectDeny(canReceivePayout(promoter), "PAYOUT_NOT_AVAILABLE");
   });
 });
 
@@ -872,14 +838,6 @@ describe("20. invalid lifecycle transitions fail", () => {
     expect(isValidInitialRoleAssignmentStatus("BUYER", "ACTIVE")).toBe(true);
   });
 
-  it("payment readiness is always the provider's answer", () => {
-    expect(isValidPaymentReadinessTransition("NOT_STARTED", "ENABLED")).toBe(false);
-    expect(isValidPaymentReadinessTransition("DETAILS_REQUIRED", "ENABLED")).toBe(false);
-    expect(isValidPaymentReadinessTransition("PENDING_PROVIDER", "ENABLED")).toBe(true);
-    expect(isValidPaymentReadinessTransition("ENABLED", "RESTRICTED")).toBe(true);
-    expect(isValidPaymentReadinessTransition("DISABLED", "ENABLED")).toBe(false);
-    expect(INITIAL_PAYMENT_READINESS).toBe("NOT_STARTED");
-  });
 });
 
 // — 20b (Phase 0M.7) —
@@ -994,7 +952,6 @@ describe("21. unknown enum values and unknown keys fail", () => {
     expect(MarketplaceRole.safeParse("ADMIN").success).toBe(false);
     expect(ParticipantStatus.safeParse("REGISTERED").success).toBe(false);
     expect(RoleAssignmentStatus.safeParse("PENDING").success).toBe(false);
-    expect(PaymentReadinessStatus.safeParse("STRIPE_PENDING").success).toBe(false);
     expect(MarketplaceCapability.safeParse("storefront:delete").success).toBe(false);
     /* The closed vocabulary, pinned exactly. Phase 0M.7 added the thirteenth,
        `listing:seller_direct:create`; Phase 1.39 the fourteenth,
@@ -1051,7 +1008,6 @@ describe("21. unknown enum values and unknown keys fail", () => {
           { role: "SELLER", status: "ACTIVE" },
           { role: "SELLER", status: "SUSPENDED" },
         ],
-        paymentReadiness: "ENABLED",
       }).success,
     ).toBe(false);
   });
@@ -1063,7 +1019,6 @@ describe("21. unknown enum values and unknown keys fail", () => {
         accountId: ACCOUNT_ID,
         status: "DRAFT",
         roles: [],
-        paymentReadiness: "NOT_STARTED",
       }).success,
     ).toBe(false);
     expect(

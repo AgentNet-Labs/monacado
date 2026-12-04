@@ -283,9 +283,9 @@ describe.skipIf(!RUN)("marketplace participant persistence (disposable MySQL)", 
     expect(snapshot.participant.status).toBe("DRAFT");
     expect(snapshot.roles[0]!.status).toBe("ACTIVE");
 
-    // Payment readiness is NOT_STARTED and has no storage that could say otherwise.
+    // Phase 1.46B: the subject carries no payment axis at all (Contract §31.7).
     const subject = await materializeMarketplaceSubject(accountId, { db });
-    expect(subject.participant!.paymentReadiness).toBe("NOT_STARTED");
+    expect(subject.participant).not.toHaveProperty("paymentReadiness");
   });
 
   it("advances DRAFT → PROFILE_INCOMPLETE → PROFILE_COMPLETE", async () => {

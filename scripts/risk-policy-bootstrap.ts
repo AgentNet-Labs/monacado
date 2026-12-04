@@ -68,7 +68,10 @@ export function parseRiskPolicyBootstrapOptions(argv: readonly string[]): RiskPo
       currency: "USD",
       maxSingleOrderCommercialAmountMinorUnits: Number(maxOrder),
       requireSellerCommerceApproval: true,
-      requireSellerPaymentReadiness: true,
+      /* Retired control (Phase 1.46B, Contract §31.7): never evaluated, so a
+         new version records it false rather than claim a check that no longer
+         runs. */
+      requireSellerPaymentReadiness: false,
     },
     execute: flags.has("execute"),
     confirm: values.confirm,

@@ -62,6 +62,8 @@ import "../server-only";
 import type { Prisma } from "@prisma/client";
 import {
   DecideParticipantActivationInput,
+  PARTICIPANT_STATUS_AFTER_REOPEN,
+  ReopenParticipantActivationInput,
   SubmitParticipantActivationInput,
   evaluateActivationApproval,
   isActivationPhaseWritableParticipantStatus,
@@ -92,13 +94,14 @@ import {
 } from "../../contracts/marketplace/participant-restriction";
 import type {
   ParticipantStatus,
-  PaymentReadinessStatus,
   RoleAssignmentStatus,
 } from "../../contracts/marketplace/participant";
 import { getPrisma } from "../db/client";
 import { cryptoParticipantIdProvider, type ParticipantIdProvider } from "./participant-ids";
 import {
   ActivationAlreadyDecidedError,
+  ActivationAlreadyReopenedError,
+  ActivationNotReopenableError,
   ActivationNotPermittedInPhaseError,
   ActivationNotSubmittedError,
   ActivationPrerequisitesNotMetError,
@@ -114,7 +117,6 @@ import {
   RestrictionScopeNotAvailableInPhaseError,
 } from "./participant-errors";
 import { activationRowToRecord, toMarketplaceSubject } from "./participant-mapper";
-import { readReadinessIn } from "./payment-account-service";
 import { getActiveMarketplacePolicyVersionIn } from "../policy/marketplace-policy-service";
 import {
   outstandingAcceptanceAudiences,
@@ -122,7 +124,6 @@ import {
 } from "../policy/policy-acceptance-service";
 import { hasUsableSupportContactIn } from "../policy/support-contact-service";
 import { MONACADO_MARKETPLACE_POLICY_ID } from "../../contracts/marketplace/marketplace-policy-content";
-import { AmbiguousPaymentReadinessError } from "./payment-account-errors";
 
 type Db = ReturnType<typeof getPrisma>;
 
@@ -152,6 +153,8 @@ function isDomainError(error: unknown): boolean {
     error instanceof CorruptParticipantRecordError ||
     error instanceof ActivationNotSubmittedError ||
     error instanceof ActivationAlreadyDecidedError ||
+    error instanceof ActivationNotReopenableError ||
+    error instanceof ActivationAlreadyReopenedError ||
     error instanceof ActivationPrerequisitesNotMetError ||
     error instanceof ParticipantSuspendedError ||
     error instanceof ActivationReviewerNotAuthorizedError ||
@@ -159,8 +162,7 @@ function isDomainError(error: unknown): boolean {
     error instanceof IncoherentActivationDecisionError ||
     error instanceof ActivationNotPermittedInPhaseError ||
     error instanceof RestrictionScopeNotAvailableInPhaseError ||
-    error instanceof InvalidParticipantTransitionError ||
-    error instanceof AmbiguousPaymentReadinessError
+    error instanceof InvalidParticipantTransitionError
   );
 }
 
@@ -634,6 +636,175 @@ export async function getParticipantActivationHistory(
   }
 }
 
+// — Reopening a rejection (Phase 1.46B) —
+
+/**
+ * Reopen one `REJECTED` activation, returning the participant to corrective
+ * setup so it can correct and submit again.
+ *
+ * Ruling (Phase 1.46B): a rejected participant cannot resubmit on its own; an
+ * operator holding `activation:review` may reopen. The reopening **decides
+ * nothing**: it admits no one, changes no role, and requires a fresh submission
+ * and a fresh decision — the approval prerequisites are evaluated again then,
+ * in full, by `decideParticipantActivation`.
+ *
+ * The same discipline as a decision, in the same order:
+ *
+ *   1. **Reviewer authorization** from the persisted entitlement, before any
+ *      participant state is read.
+ *   2. **Self-review** refused from the persisted ownership FK.
+ *   3. **Something to reopen**: the participant is `UNDER_REVIEW` and its LATEST
+ *      activation is `REJECTED` and not yet reopened. A pending, approved, or
+ *      more-information decision is not reopenable (the last already returns the
+ *      participant to setup).
+ *   4. **One claim**: the rejection row is updated only where `decision =
+ *      REJECTED` and `reopenedAt IS NULL`, so of two concurrent or repeated
+ *      reopenings exactly one writes; the other is refused
+ *      (`ActivationAlreadyReopenedError`) and changes nothing.
+ *
+ * **The rejection is preserved.** Only the three reopening columns are written;
+ * the decision, its actor, reason, and instant are never touched, and the row
+ * stays in the append-only history. The reopening's own actor (the session's
+ * reviewer), reason code, and the server's instant are recorded on it.
+ *
+ * Status `UNDER_REVIEW → PROFILE_INCOMPLETE` is the 0M.1 table's own transition
+ * (the one `MORE_INFORMATION_REQUIRED` uses), checked rather than assumed, and
+ * written conditionally on the participant still being `UNDER_REVIEW`.
+ */
+export async function reopenParticipantActivation(
+  input: unknown,
+  deps: ActivationServiceDeps = {},
+): Promise<ActivationSnapshot> {
+  const parsed = ReopenParticipantActivationInput.safeParse(input);
+  if (!parsed.success) throw inputError(parsed.error);
+  const { participantId, reasonCode, reviewerAccountId, reopenedAt } = parsed.data;
+
+  const db = deps.db ?? getPrisma();
+
+  const reviewer = await resolveInternalAuthorizationSubject(reviewerAccountId, { db });
+  const authorization = canReviewParticipantActivation(reviewer);
+  if (!isInternallyAuthorized(authorization)) {
+    throw new ActivationReviewerNotAuthorizedError([...authorization.reasonCodes]);
+  }
+
+  const at = new Date(reopenedAt);
+
+  try {
+    return await db.$transaction(async (tx) => {
+      const participant = await tx.marketplaceParticipant.findUnique({
+        where: { id: participantId },
+      });
+      if (participant === null) throw new ParticipantNotFoundError();
+      if (participant.accountId === reviewerAccountId) {
+        throw new ActivationSelfReviewNotPermittedError();
+      }
+
+      const latest = await tx.participantActivation.findFirst({
+        where: { participantId },
+        orderBy: [{ submittedAt: "desc" }, { id: "desc" }],
+      });
+      if (latest === null || latest.decision !== "REJECTED") throw new ActivationNotReopenableError();
+      if (latest.reopenedAt !== null) throw new ActivationAlreadyReopenedError();
+      const from = participant.status as ParticipantStatus;
+      if (from !== "UNDER_REVIEW") throw new ActivationNotReopenableError();
+
+      const claimed = await tx.participantActivation.updateMany({
+        where: { id: latest.id, decision: "REJECTED", reopenedAt: null },
+        data: {
+          reopenedAt: at,
+          // The audit actor IS the authorized reviewer, resolved once above.
+          reopenedByActorId: reviewerAccountId,
+          reopenReasonCode: reasonCode,
+        },
+      });
+      if (claimed.count !== 1) throw new ActivationAlreadyReopenedError();
+
+      assertPhaseWritable(PARTICIPANT_STATUS_AFTER_REOPEN);
+      if (!isValidParticipantTransition(from, PARTICIPANT_STATUS_AFTER_REOPEN)) {
+        throw new InvalidParticipantTransitionError(from, PARTICIPANT_STATUS_AFTER_REOPEN);
+      }
+      const moved = await tx.marketplaceParticipant.updateMany({
+        where: { id: participantId, status: "UNDER_REVIEW" },
+        data: { status: PARTICIPANT_STATUS_AFTER_REOPEN },
+      });
+      if (moved.count !== 1) throw new ActivationNotReopenableError();
+
+      return await readActivationSnapshotInTx(tx, participantId, latest.id);
+    });
+  } catch (error) {
+    if (isDomainError(error)) throw error;
+    throw new ParticipantPersistenceFailureError("reopenParticipantActivation", error);
+  }
+}
+
+/** One rejected, not-yet-reopened activation, as the operator page lists it. */
+export interface ReopenableActivationEntry {
+  participantId: string;
+  /** The public marketplace name, or `null` when none is set. No legal name or email. */
+  marketplaceName: string | null;
+  roles: Array<{ role: string; status: string }>;
+  submittedAt: string;
+  decidedAt: string;
+  decisionReasonCode: string;
+}
+
+/**
+ * Rejected activations awaiting a possible reopening — the participant still
+ * `UNDER_REVIEW`, the latest activation `REJECTED` and not reopened — most
+ * recently decided first, bounded, never the reviewer's own participant.
+ * `activation:review` is checked first, exactly as for the review queue. Reads
+ * only; writes nothing.
+ */
+export async function listReopenableActivations(
+  input: { reviewerAccountId: string },
+  deps: ActivationServiceDeps = {},
+): Promise<ReopenableActivationEntry[]> {
+  const db = deps.db ?? getPrisma();
+  const reviewer = await resolveInternalAuthorizationSubject(input.reviewerAccountId, { db });
+  const authorization = canReviewParticipantActivation(reviewer);
+  if (!isInternallyAuthorized(authorization)) {
+    throw new ActivationReviewerNotAuthorizedError([...authorization.reasonCodes]);
+  }
+  try {
+    const participants = await db.marketplaceParticipant.findMany({
+      where: { status: "UNDER_REVIEW", NOT: { accountId: input.reviewerAccountId } },
+      select: {
+        id: true,
+        marketplaceName: true,
+        roles: { select: { role: true, status: true }, orderBy: { role: "asc" } },
+        activations: {
+          orderBy: [{ submittedAt: "desc" }, { id: "desc" }],
+          take: 1,
+          select: { decision: true, reopenedAt: true, submittedAt: true, decidedAt: true, decisionReasonCode: true },
+        },
+      },
+      orderBy: { id: "asc" },
+      take: 200,
+    });
+    return participants
+      .flatMap((p) => {
+        const latest = p.activations[0];
+        if (latest === undefined || latest.decision !== "REJECTED" || latest.reopenedAt !== null) return [];
+        if (latest.decidedAt === null || latest.decisionReasonCode === null) return [];
+        return [
+          {
+            participantId: p.id,
+            marketplaceName: p.marketplaceName,
+            roles: p.roles,
+            submittedAt: latest.submittedAt.toISOString(),
+            decidedAt: latest.decidedAt.toISOString(),
+            decisionReasonCode: latest.decisionReasonCode,
+          } satisfies ReopenableActivationEntry,
+        ];
+      })
+      .sort((a, b) => (a.decidedAt < b.decidedAt ? 1 : a.decidedAt > b.decidedAt ? -1 : 0))
+      .slice(0, ACTIVATION_REVIEW_QUEUE_LIMIT);
+  } catch (error) {
+    if (isDomainError(error)) throw error;
+    throw new ParticipantPersistenceFailureError("listReopenableActivations", error);
+  }
+}
+
 // — Internals —
 
 /**
@@ -871,18 +1042,11 @@ async function materializeSubjectInTx(tx: Prisma.TransactionClient, accountId: s
     orderBy: { capability: "asc" },
   });
 
-  // Readiness is supplied from storage rather than the 0M.5 constant. It plays
-  // no part in `canSubmitActivation` — 0M.1 §5 keeps submission independent of
-  // the provider — but the subject must be truthful about it regardless.
-  const paymentReadiness =
-    participant === null ? undefined : await readReadinessIn(tx, participant.id);
-
   return toMarketplaceSubject({
     account,
     participant,
     roles,
     internalCapabilities: entitlements.map((e) => e.capability),
-    paymentReadiness,
   });
 }
 

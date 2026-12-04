@@ -31,6 +31,8 @@ export type ParticipantErrorCode =
   | "RESTRICTION_SCOPE_NOT_AVAILABLE_IN_PHASE"
   | "ACTIVATION_NOT_SUBMITTED"
   | "ACTIVATION_ALREADY_DECIDED"
+  | "ACTIVATION_NOT_REOPENABLE"
+  | "ACTIVATION_ALREADY_REOPENED"
   | "ACTIVATION_PREREQUISITES_NOT_MET"
   | "PARTICIPANT_SUSPENDED"
   | "ACTIVATION_REVIEWER_NOT_AUTHORIZED"
@@ -194,6 +196,30 @@ export class ActivationAlreadyDecidedError extends ParticipantError {
   constructor(cause?: unknown) {
     super("ACTIVATION_ALREADY_DECIDED", "That activation has already been decided", cause);
     this.name = "ActivationAlreadyDecidedError";
+  }
+}
+
+/**
+ * Phase 1.46B — nothing is reopenable: the participant is not awaiting a
+ * reopening (it is not `UNDER_REVIEW`, or its latest activation is pending,
+ * approved, or asked for more information rather than rejected).
+ */
+export class ActivationNotReopenableError extends ParticipantError {
+  constructor() {
+    super("ACTIVATION_NOT_REOPENABLE", "There is no rejected activation to reopen", undefined);
+    this.name = "ActivationNotReopenableError";
+  }
+}
+
+/**
+ * Phase 1.46B — the rejection was already reopened, by an earlier request or a
+ * concurrent one that claimed it first. A rejection is reopened at most once;
+ * the first reopening's actor, reason, and instant stand.
+ */
+export class ActivationAlreadyReopenedError extends ParticipantError {
+  constructor() {
+    super("ACTIVATION_ALREADY_REOPENED", "That rejection has already been reopened", undefined);
+    this.name = "ActivationAlreadyReopenedError";
   }
 }
 

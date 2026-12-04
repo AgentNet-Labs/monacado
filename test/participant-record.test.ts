@@ -363,10 +363,9 @@ describe("participant privacy guard", () => {
     }
   });
 
-  it("permits paymentReadiness, the one approved exception, without widening the scan", () => {
-    // A closed enum on MarketplaceParticipantView carrying no provider detail.
-    expect(findParticipantPrivacyViolations({ paymentReadiness: "NOT_STARTED" })).toEqual([]);
-    // The exception is that key alone — everything else containing "payment" still fails.
+  it("Phase 1.46B withdrew the paymentReadiness exception — the scan is strict for every payment key", () => {
+    // The field was retired (Contract §31.7), so its exception went with it.
+    expect(findParticipantPrivacyViolations({ paymentReadiness: "NOT_STARTED" })).toHaveLength(1);
     expect(findParticipantPrivacyViolations({ paymentMethodToken: "x" })).toHaveLength(1);
     expect(findParticipantPrivacyViolations({ paymentProviderAccountId: "acct_1" })).toHaveLength(1);
   });

@@ -36,6 +36,10 @@ const REFUSAL_TEXT: Readonly<Record<string, string>> = {
   ACTIVATION_PREREQUISITES_NOT_MET: "It can't be approved while prerequisites are outstanding.",
   PARTICIPANT_SUSPENDED: "A suspended participant can't be approved.",
   INVALID_ACTIVATION_DECISION: "That decision and reason don't go together.",
+  /* Phase 1.46B — reopening a rejection. */
+  INVALID_ACTIVATION_REOPEN: "That reopening reason isn't recognized.",
+  ACTIVATION_NOT_REOPENABLE: "There's no rejected application to reopen. Refresh the page.",
+  ACTIVATION_ALREADY_REOPENED: "Someone already reopened this application. Refresh the page.",
 };
 const FAILURE = "That didn't go through. Please try again.";
 
@@ -47,14 +51,42 @@ export async function submitActivationDecision(
   reasonCode: string,
   deps: { fetchImpl?: typeof fetch } = {},
 ): Promise<DecisionOutcome> {
+  return await postOperatorAct(activationDecisionEndpoint(participantId), { decision, reasonCode }, deps);
+}
+
+// — Reopening a rejection (Phase 1.46B) —
+
+export function activationReopenEndpoint(participantId: string): string {
+  return `/api/internal/participants/${encodeURIComponent(participantId)}/activation-reopen`;
+}
+
+/** `ACTIVATION_REOPEN_REASON_CODES`, with the operator's wording. */
+export const OPERATOR_REOPEN_REASONS: ReadonlyArray<{ code: string; label: string }> = [
+  { code: "CORRECTABLE_DEFICIENCY", label: "The participant can correct what led to the rejection" },
+  { code: "DECISION_RECONSIDERED", label: "Monacado is reconsidering the decision" },
+];
+
+export async function submitActivationReopen(
+  participantId: string,
+  reasonCode: string,
+  deps: { fetchImpl?: typeof fetch } = {},
+): Promise<DecisionOutcome> {
+  return await postOperatorAct(activationReopenEndpoint(participantId), { reasonCode }, deps);
+}
+
+async function postOperatorAct(
+  endpoint: string,
+  body: Record<string, string>,
+  deps: { fetchImpl?: typeof fetch },
+): Promise<DecisionOutcome> {
   const doFetch = deps.fetchImpl ?? fetch;
   let response: Response;
   try {
-    response = await doFetch(activationDecisionEndpoint(participantId), {
+    response = await doFetch(endpoint, {
       method: "POST",
       credentials: "same-origin",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ decision, reasonCode }),
+      body: JSON.stringify(body),
     });
   } catch {
     return { outcome: "failed", message: FAILURE };

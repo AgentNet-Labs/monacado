@@ -17,6 +17,13 @@
 > route, and shows the participant its stage, outstanding items, and the
 > decision's reason. See §5. Storefront, Offer, Product, and promoted-Listing
 > commerce gates still read payment readiness until 1.46B.
+>
+> **Phase 1.46B — Marketplace Go-Live Eligibility** (implemented locally,
+> 2026-12-04) removes provider payment readiness from every commerce gate,
+> retires the Connect adapter and payment-account services, records the 1.46A
+> rulings (operator REOPEN of a rejection; submission before support-email
+> verification), and adds migration
+> `20261204120000_activation_reopening_and_product_basis`. See §6.
 
 **Status:** implemented locally. Migration
 `20261103120000_add_participant_readiness_act` is additive and **must be applied
@@ -241,6 +248,9 @@ submission). The queue and the page write nothing.
 
 **Open decisions (not implemented; need a ruling).**
 
+*(Items 1 and 2 were ruled after 1.46A and are implemented in §6; item 3 is
+implemented in §6.)*
+
 1. **Resubmission after `REJECTED`.** A rejection leaves the participant
    `UNDER_REVIEW` with no pending activation; it cannot edit its profile or
    resubmit, and no path returns it to setup. Whether a rejected participant may
@@ -256,3 +266,91 @@ submission). The queue and the page write nothing.
    draft but cannot go live until 1.46B replaces those gates (the Product
    activation basis needs a migration).
 
+---
+
+## 6. Marketplace Go-Live Eligibility (Phase 1.46B, local)
+
+**Status:** implemented locally, 2026-12-04. Migration
+`20261204120000_activation_reopening_and_product_basis` is additive and ALTER-only
+and **must be applied to Production before this code is pushed** (CLAUDE.md,
+migration-bearing releases).
+
+### 6.1 Rulings recorded from Phase 1.46A
+
+**REOPEN.** A rejected participant cannot resubmit on its own. An operator holding
+`activation:review` may reopen the latest activation when, and only when, its
+decision is `REJECTED` and it has not been reopened.
+
+| Property | Mechanism |
+| --- | --- |
+| Authority | `activation:review`, resolved before any participant is read (an unentitled caller learns nothing, not even whether the participant exists); self-review refused. |
+| The rejection is preserved | `decision`, `decisionReasonCode`, `decidedAt`, `decidedByActorId` are never written by a reopening. Three nullable columns on the same row record it: `reopenedAt`, `reopenedByActorId`, `reopenReasonCode`. |
+| Corrective state | Participant `UNDER_REVIEW` → `PROFILE_INCOMPLETE` through the 0M.1 transition table (the edge `MORE_INFORMATION_REQUIRED` already uses). Roles are not touched. `/account` shows the stage `REOPENED`. |
+| Fresh submission and decision | Reopening writes no activation row and decides nothing. The participant re-saves its checklist (re-deriving `PROFILE_COMPLETE`) and submits; that submission is a new row needing its own decision. |
+| Duplicate and concurrent requests | The claim is a conditional update (`decision = REJECTED AND reopenedAt IS NULL`); exactly one of two racing reopenings succeeds, the other is `ACTIVATION_ALREADY_REOPENED`. The status move is itself conditional on `UNDER_REVIEW`. |
+| Surfaces | `POST /api/internal/participants/{participantId}/activation-reopen` (body `{ reasonCode }` only; session is the actor; the instant is the server's) and the "Rejected applications" list on `/operator/activations` (`listReopenableActivations`, newest rejection first, bounded at 50). No CLI command was added. |
+
+**Reopen reason vocabulary (provisional).** `CORRECTABLE_DEFICIENCY` (the
+participant can correct what led to the rejection) and `DECISION_RECONSIDERED`
+(Monacado is reconsidering). These are mechanism labels, not policy: **whether a
+waiting interval, a limit on reopenings, or participant notification applies is
+not ruled** and nothing implements one.
+
+**Support email.** Submission may precede support-email verification. The
+server's submission gate was already `PROFILE_COMPLETE` + an activatable role;
+1.46B aligns the page with it: `/account` offers "Submit for review" when the
+only outstanding item is `SUPPORT_EMAIL_UNVERIFIED`, still lists that item, and
+says approval waits on it. **Approval is unchanged** — `NO_VERIFIED_SUPPORT_CONTACT`
+refuses it, and the operator queue shows the refusal.
+
+### 6.2 Provider payment readiness removed (Contract §5 G1-14, §11, §31.7)
+
+| Gate | Before | After |
+| --- | --- | --- |
+| Capability `evaluateCommerce` (Storefront activation, Offer publish/terms) | participant `ACTIVE`, role `ACTIVE`, payment `ENABLED` | participant `ACTIVE`, role `ACTIVE` |
+| Storefront go-live (`StorefrontOwnerFacts`) | owner admitted, payment `ENABLED`, go-live approval | owner admitted with a Storefront-capable role `ACTIVE`, commerce approval (`goLiveApproval`), SUPER_OWNER, verified owner account email — unchanged except payment |
+| Product activation readiness | … `PAYMENT_NOT_READY` … | blocker removed; every other gate unchanged (completeness, authority, email, names, participant and SELLER role `ACTIVE`, commerce approval, suspension, `product:activate` restriction, tax classification) |
+| Product activation basis | `basisPaymentEnabledSince` NOT NULL, compared for continuity | nullable; a new activation records `NULL` and compares nothing about payment; a Stripe-era basis (non-null) still compares against the legacy row's `readinessEnabledSince`, so a historical lapse stays a lapse (§9.2) |
+| Offer activation / resumption | `PAYMENT_NOT_READY` | removed; commerce approval, standing, `offer:publish` restriction, Product `ACTIVE` unchanged |
+| Promoter readiness (promoted Listing) | `PAYMENT_NOT_READY` | removed; commerce approval, standing, restriction unchanged |
+| Checkout risk `requireSellerPaymentReadiness` | evaluated; bootstrap wrote `true` | **retired, never evaluated**; the column stays on every version for history; the bootstrap writes `false`; `SELLER_PAYMENT_NOT_READY` is never emitted. `requireSellerCommerceApproval` is the governed control. |
+| Commerce-approval reason `PAYMENT_NOT_ENABLED` | recordable | retired for new decisions (`RETIRED_COMMERCE_APPROVAL_REASON_CODES`); parseable on history |
+| Payout `canReceivePayout` | admitted + payment `ENABLED` | **refused for everyone** (`PAYOUT_NOT_AVAILABLE`) after the subject's own deficiencies. §31.4 makes payout eligibility independent with its own requirements, none implemented; dropping only the payment check would have reduced payout to "admitted". No disbursement path exists (§31.5). |
+| Commission accrual | refused under a provider hold | the provider-hold branch is gone; accrual needs an admitted Promoter |
+| Participant view / privacy scan | `paymentReadiness` field; scan exception for it | field removed; the exception withdrawn (the scan is strict for every `payment` key) |
+
+**Gates deliberately not added.** No mailing-address, payee, or
+payout-disbursement readiness gates any publication act. No gate was added that
+an account's existence alone could satisfy: every publication act still needs
+Monacado's activation decision **and** its commerce approval.
+
+### 6.3 Connect code retired or retained
+
+| Item | Disposition | Rationale |
+| --- | --- | --- |
+| `src/server/payments/stripe-connect-account-adapter.ts` | deleted | no callers after 1.46A-R |
+| `payment-account-service.ts`, `-mapper.ts`, `-errors.ts` | deleted | only callers were the retired gates and tests |
+| `nextPaymentAccountId` | removed | no writer remains |
+| `PAYMENT_READINESS_STATUSES`, transitions, `INITIAL_PAYMENT_READINESS` | removed | no reader remains |
+| `PaymentProvider` / `PAYMENT_PROVIDERS` | **retained** | Buyer Checkout, Orders, refunds, reversals, and transaction accounting name the provider |
+| `ParticipantPaymentAccount` / `ParticipantPaymentRequirementRow` tables and `PARTICIPANT_PAYMENT_ACCOUNT_ID_RE` | **retained, inert** | historical rows stay readable; the only reader is the legacy Product-basis continuity check; removing the tables needs `DROP` (D11) |
+| Buyer Checkout, Stripe Tax, refunds, disputes, webhook | untouched | Monacado remains Merchant of Record and Stripe's buyer-payment customer |
+
+### 6.4 What 1.46B does not change
+
+Checkout economics, wholesale, commission, promotional pricing, and the promoted
+Listing's price are **unchanged**. In particular the promoted path still lets the
+Promoter enter the Listing price — the pre-G1-D1 model that Contract §15 now
+forbids and that the traceability record lists as unbuilt. The brief for this
+phase barred economics changes, so **G1-D1 pricing is split out of 1.46B** and
+remains open; promoted Listings should not be offered publicly until it lands.
+
+### 6.5 Open decisions (need a ruling; nothing implemented)
+
+1. Reopen policy: waiting interval, maximum reopenings, participant notification
+   of a reopening, and whether the reason vocabulary above stands.
+2. Payout eligibility requirements (§31.4) — until ruled and built, payout stays
+   refused.
+3. D11 — whether the inert Connect tables are dropped through a privileged path
+   or retained as history.
+4. Sequencing of G1-D1 pricing (split from this phase, see §6.4).

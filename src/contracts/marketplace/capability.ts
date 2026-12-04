@@ -118,10 +118,16 @@ export const CAPABILITY_REASON_CODES = [
   "ACTIVATION_ALREADY_COMPLETE",
   /** No role that can be activated is held. */
   "NO_ACTIVATABLE_ROLE",
-  /** Payment readiness is not ENABLED. */
-  "PAYMENT_NOT_ENABLED",
-  /** The provider has withheld capability on a previously enabled account. */
-  "PAYMENT_RESTRICTED",
+  /**
+   * Payout is not available to anyone yet (Phase 1.46B). Contract §31.4 makes
+   * payout eligibility independent of commerce activation and names its own
+   * requirements (payee identity and tax information, an approved mailing
+   * address, an AVAILABLE balance, no blocking restriction, reserve treatment,
+   * a governed disbursement approval); none is evaluated yet, so payout fails
+   * closed. Replaces the retired provider codes `PAYMENT_NOT_ENABLED` /
+   * `PAYMENT_RESTRICTED` (Contract §31.7).
+   */
+  "PAYOUT_NOT_AVAILABLE",
   /** A guest may not perform this capability at all. */
   "GUEST_NOT_PERMITTED",
   /**
@@ -241,12 +247,14 @@ function evaluateDraft(
 }
 
 /**
- * A commerce decision: admitted to the marketplace **and** payable.
+ * A commerce decision: admitted to the marketplace with a qualifying role
+ * ACTIVE.
  *
- * Both axes, always. Payment readiness alone is not activation — the provider
- * never decided who may sell on Monacado — and activation alone does not make
- * money movable, which is why an ACTIVE participant with unfinished onboarding is
- * refused here rather than discovering it at settlement time.
+ * Provider payment readiness is no longer an axis (Phase 1.46B; Contract
+ * §31.7, G1-14). Monacado's commerce approval — the governed decision that
+ * replaces Stripe underwriting — is not a subject fact; each go-live path reads
+ * it from its own record (Storefront go-live approval, Product / Offer /
+ * promoted-Listing readiness).
  */
 function evaluateCommerce(
   capability: MarketplaceCapability,
@@ -262,9 +270,6 @@ function evaluateCommerce(
   const held = roles.map((role) => findRoleAssignment(participant, role));
   if (held.every((a) => a === undefined)) return deny(capability, "ROLE_NOT_HELD");
   if (!held.some((a) => a?.status === "ACTIVE")) return deny(capability, "ROLE_NOT_ACTIVE");
-
-  if (participant.paymentReadiness === "RESTRICTED") return deny(capability, "PAYMENT_RESTRICTED");
-  if (participant.paymentReadiness !== "ENABLED") return deny(capability, "PAYMENT_NOT_ENABLED");
   return allow(capability);
 }
 
@@ -361,8 +366,10 @@ export function canActivateStorefront(subject: MarketplaceSubject): CapabilityDe
 /**
  * Publishing an Offer — creator-authorized commercial terms (ADR §2).
  *
- * SELLER only, and behind the full commerce gates: an Offer is a commitment to
- * transact, so it must not be publishable by a participant who cannot be paid.
+ * SELLER only, and behind the commerce gates: an Offer is a commitment to
+ * transact. (Payout readiness is not a publication gate — Contract §31.4: payout
+ * eligibility is independent of commerce activation, and an activated
+ * participant who cannot yet be paid accrues held payables.)
  */
 export function canPublishOffer(subject: MarketplaceSubject): CapabilityDecision {
   return evaluateCommerce("offer:publish", subject, ["SELLER"]);
@@ -370,20 +377,35 @@ export function canPublishOffer(subject: MarketplaceSubject): CapabilityDecision
 
 // — Money —
 
-/** Receiving a payout: marketplace activation **and** payment readiness. */
+/**
+ * Receiving a payout — **refused for everyone** (Phase 1.46B).
+ *
+ * Until 1.46B this was activation plus provider payment readiness `ENABLED`.
+ * Contract §31.7 retired provider readiness, and §31.4 makes payout eligibility
+ * independent of commerce activation with requirements of its own, none of which
+ * is evaluated yet. Dropping the provider check would have reduced payout to
+ * "admitted" — a weakening — so it fails closed instead. The subject's own
+ * deficiencies (account, admission, role) are still reported first, exactly as
+ * before; an admitted Seller or Promoter is refused `PAYOUT_NOT_AVAILABLE`. No
+ * disbursement path exists (§31.5: no live disbursement is authorized).
+ */
 export function canReceivePayout(subject: MarketplaceSubject): CapabilityDecision {
-  return evaluateCommerce("payout:receive", subject, ["SELLER", "PROMOTER"]);
+  const capability = "payout:receive" as const;
+  const own = evaluateCommerce(capability, subject, ["SELLER", "PROMOTER"]);
+  if (!isAllowed(own)) return own;
+  return deny(capability, "PAYOUT_NOT_AVAILABLE");
 }
 
 /**
  * Accruing a promoter commission.
  *
- * Requires an active promoter on an admitted participant. It does **not** require
- * ENABLED payment readiness: accrual is a ledger fact about a sale that already
- * happened, and refusing to record it would lose the obligation rather than defer
- * it. Paying it out still requires `canReceivePayout`. A provider hold
- * (RESTRICTED or DISABLED) does stop accrual, because that is a signal about the
- * participant, not a timing problem.
+ * Requires an active promoter on an admitted participant. Accrual is a ledger
+ * fact about a sale that already happened, and refusing to record it would lose
+ * the obligation rather than defer it (Contract §5: payables are held, never
+ * erased). Paying it out still requires `canReceivePayout`. The provider-hold
+ * branch (RESTRICTED / DISABLED) was retired with provider payment readiness
+ * (Phase 1.46B, Contract §31.7); suspension and restriction are enforced by
+ * the governed standing seams, not by this pure rule.
  */
 export function canAccrueCommission(subject: MarketplaceSubject): CapabilityDecision {
   const capability = "commission:accrue" as const;
@@ -396,9 +418,6 @@ export function canAccrueCommission(subject: MarketplaceSubject): CapabilityDeci
   const promoter = findRoleAssignment(participant, "PROMOTER");
   if (promoter === undefined) return deny(capability, "ROLE_NOT_HELD");
   if (promoter.status !== "ACTIVE") return deny(capability, "ROLE_NOT_ACTIVE");
-
-  if (participant.paymentReadiness === "RESTRICTED") return deny(capability, "PAYMENT_RESTRICTED");
-  if (participant.paymentReadiness === "DISABLED") return deny(capability, "PAYMENT_NOT_ENABLED");
   return allow(capability);
 }
 

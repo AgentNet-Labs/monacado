@@ -1,6 +1,13 @@
 /**
- * Payment-provider onboarding and governed activation integration tests
- * (Phase 0M.8).
+ * Governed activation integration tests (Phase 0M.8; renamed in Phase 1.46B
+ * from `payment-provider-onboarding-and-activation.integration.test.ts`).
+ *
+ * Phase 1.46B retired the participant payment-account services (Contract
+ * §31.7, G1-14), and with them this suite's payment-account persistence,
+ * readiness-lifecycle, and readiness-to-capability sections. The retained
+ * `ParticipantPaymentAccount` table is now only historical evidence: the tests
+ * that still touch it write a legacy row directly (`insertLegacyPaymentAccount`)
+ * and prove it is readable, constrained as before, and never consulted.
  *
  * Run ONLY against the identified disposable local MySQL database:
  *   RUN_DB_TESTS=1  DATABASE_URL=mysql://root@127.0.0.1:3308/monacado_phase0e2
@@ -34,27 +41,10 @@ import {
   advanceParticipantStatus,
 } from "../src/server/marketplace/participant-service";
 import {
-  evaluateParticipantPaymentReadiness,
-  getParticipantPaymentAccount,
-  recordObservedProviderState,
-  registerParticipantPaymentAccount,
-  syncProviderReadiness,
-} from "../src/server/marketplace/payment-account-service";
-import {
   decideParticipantActivation,
   getParticipantActivationHistory,
   submitParticipantForActivation,
 } from "../src/server/marketplace/activation-service";
-import {
-  AmbiguousPaymentReadinessError,
-  DuplicatePaymentAccountError,
-  InvalidPaymentAccountInputError,
-  InvalidPaymentReadinessTransitionError,
-  MultiplePaymentProvidersNotSupportedInPhaseError,
-  PaymentAccountNotFoundError,
-  ProviderAccountRefAlreadyLinkedError,
-  ProviderAccountRefMismatchError,
-} from "../src/server/marketplace/payment-account-errors";
 import {
   ActivationAlreadyDecidedError,
   ActivationNotPermittedInPhaseError,
@@ -73,13 +63,7 @@ import {
 } from "./support/marketplace-policy-fixture";
 import { PARTICIPANT_ID_PATTERNS } from "../src/server/marketplace/participant-ids";
 import type { ParticipantIdProvider } from "../src/server/marketplace/participant-ids";
-import type {
-  PaymentProviderPort,
-  PaymentRequirementCode,
-  ProviderReadinessObservation,
-} from "../src/contracts/marketplace/payment-account";
-import { canReceivePayout, canSubmitActivation } from "../src/contracts/marketplace/capability";
-import type { PaymentReadinessStatus } from "../src/contracts/marketplace/participant";
+import { canSubmitActivation } from "../src/contracts/marketplace/capability";
 
 const RUN = process.env.RUN_DB_TESTS === "1";
 const db = RUN ? getPrisma() : (undefined as unknown as ReturnType<typeof getPrisma>);
@@ -120,7 +104,6 @@ function suiteIds(): ParticipantIdProvider {
     nextRoleAssignmentId: () => `mon:mrole:${nextSuffix()}`,
     nextProfileId: () => `mon:mprof:${nextSuffix()}`,
     nextActivationId: () => `mon:mact:${nextSuffix()}`,
-    nextPaymentAccountId: () => `mon:mpay:${nextSuffix()}`,
     nextRestrictionId: () => `mon:prst:${nextSuffix()}`,
   nextObligationId: () => `mon:nobl:${nextSuffix()}`,
   };
@@ -221,33 +204,37 @@ async function completeProfile(participantId: string): Promise<void> {
 
 const providerRef = (): string => `acct_${TAG.toLowerCase()}_${(seq += 1)}`;
 
-/** Walk a linked account to ENABLED along the transitions the 0M.1 table permits. */
-async function enableProvider(participantId: string, ref: string): Promise<void> {
-  const base = { participantId, provider: "STRIPE" as const, providerAccountRef: ref };
-  await recordObservedProviderState(
-    { ...base, readiness: "DETAILS_REQUIRED", outstandingRequirements: ["IDENTITY_DETAILS_REQUIRED"], observedAt: NOW },
-    deps(),
-  );
-  await recordObservedProviderState(
-    { ...base, readiness: "PENDING_PROVIDER", outstandingRequirements: [], observedAt: LATER },
-    deps(),
-  );
-  await recordObservedProviderState(
-    { ...base, readiness: "ENABLED", outstandingRequirements: [], observedAt: LATEST },
-    deps(),
-  );
+/**
+ * A Stripe-era payment-account row, written directly (Phase 1.46B): no service
+ * creates one any more. It stands for historical evidence that must stay
+ * readable and must never gate anything.
+ */
+async function insertLegacyPaymentAccount(
+  participantId: string,
+  readiness: string,
+  requirementCodes: string[] = [],
+): Promise<{ id: string; ref: string }> {
+  const ref = providerRef();
+  const id = `mon:mpay:${nextSuffix()}`;
+  await db.participantPaymentAccount.create({
+    data: {
+      id,
+      participantId,
+      provider: "STRIPE",
+      providerAccountRef: ref,
+      readiness,
+      readinessObservedAt: new Date(NOW),
+      readinessEnabledSince: readiness === "ENABLED" ? new Date(NOW) : null,
+      requirements: { create: requirementCodes.map((requirementCode) => ({ requirementCode, observedAt: new Date(NOW) })) },
+    },
+  });
+  return { id, ref };
 }
 
-/** A participant one approval away from ACTIVE. */
+/** A participant one approval away from ACTIVE. No payment account: none is needed. */
 async function seedReadyForApproval() {
   const { accountId, participantId } = await seedParticipant(["SELLER"]);
   await completeProfile(participantId);
-  const ref = providerRef();
-  await registerParticipantPaymentAccount(
-    { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-    deps(),
-  );
-  await enableProvider(participantId, ref);
   /* Phase 1.3 added two activation prerequisites — accepted policy and a verified
      support contact. They are real requirements, so the fixture satisfies them
      rather than routing around them, and these 0M.8 assertions keep testing what
@@ -257,7 +244,7 @@ async function seedReadyForApproval() {
     { participantId, accountId, roles: ["SELLER"], now: NOW },
   );
   await submitParticipantForActivation({ participantId, submittedAt: NOW }, deps());
-  return { accountId, participantId, ref };
+  return { accountId, participantId };
 }
 
 const approve = (participantId: string, overrides: Record<string, unknown> = {}) =>
@@ -273,11 +260,6 @@ const approve = (participantId: string, overrides: Record<string, unknown> = {})
     deps(),
   );
 
-/** The deferred adapter's stand-in. Returns Monacado's vocabulary, never a provider's. */
-function fakePort(observation: ProviderReadinessObservation): PaymentProviderPort {
-  return { fetchReadiness: async () => observation };
-}
-
 const describeDb = RUN ? describe : describe.skip;
 
 describeDb("Phase 0M.8 — payment-provider onboarding and governed activation", () => {
@@ -292,478 +274,6 @@ describeDb("Phase 0M.8 — payment-provider onboarding and governed activation",
   afterAll(async () => {
     await cleanup();
     await disconnectPrisma();
-  });
-
-  // — 1. Payment account persistence —
-
-  describe("1. ParticipantPaymentAccount persistence", () => {
-    it("creates an account for a persisted participant, at NOT_STARTED", async () => {
-      const { participantId } = await seedParticipant();
-      const ref = providerRef();
-      const record = await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-        deps(),
-      );
-
-      expect(record.participantId).toBe(participantId);
-      expect(record.readiness).toBe("NOT_STARTED");
-      expect(record.readinessObservedAt).toBeNull();
-      expect(record.outstandingRequirements).toEqual([]);
-      expect(record.paymentAccountId).toMatch(PARTICIPANT_ID_PATTERNS.paymentAccount);
-    });
-
-    it("refuses a missing participant", async () => {
-      await expect(
-        registerParticipantPaymentAccount(
-          {
-            participantId: `mon:mpart:${pad26(`${TAG}GHOST`)}`,
-            provider: "STRIPE",
-            providerAccountRef: providerRef(),
-            now: NOW,
-          },
-          deps(),
-        ),
-      ).rejects.toBeInstanceOf(ParticipantNotFoundError);
-    });
-
-    it("round-trips the provider identifier and account reference", async () => {
-      const { participantId } = await seedParticipant();
-      const ref = providerRef();
-      await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-        deps(),
-      );
-      const read = await getParticipantPaymentAccount(participantId, "STRIPE", deps());
-      expect(read.provider).toBe("STRIPE");
-      expect(read.providerAccountRef).toBe(ref);
-    });
-
-    it("refuses a second account with the same provider for one participant", async () => {
-      const { participantId } = await seedParticipant();
-      await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: providerRef(), now: NOW },
-        deps(),
-      );
-      await expect(
-        registerParticipantPaymentAccount(
-          { participantId, provider: "STRIPE", providerAccountRef: providerRef(), now: NOW },
-          deps(),
-        ),
-      ).rejects.toBeInstanceOf(DuplicatePaymentAccountError);
-    });
-
-    /**
-     * The uniqueness that matters most: one provider account belongs to exactly
-     * one participant, or every payout attribution built on it is ambiguous.
-     */
-    it("refuses linking one provider account to two participants", async () => {
-      const ref = providerRef();
-      const first = await seedParticipant();
-      const second = await seedParticipant();
-      await registerParticipantPaymentAccount(
-        { participantId: first.participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-        deps(),
-      );
-      await expect(
-        registerParticipantPaymentAccount(
-          { participantId: second.participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-          deps(),
-        ),
-      ).rejects.toBeInstanceOf(ProviderAccountRefAlreadyLinkedError);
-    });
-
-    it("refuses a raw KYC payload through the authoritative input", async () => {
-      const { participantId } = await seedParticipant();
-      await expect(
-        registerParticipantPaymentAccount(
-          {
-            participantId,
-            provider: "STRIPE",
-            providerAccountRef: providerRef(),
-            now: NOW,
-            kycPayload: { legalName: "Synthetic Person", taxId: "000-00-0000" },
-          },
-          deps(),
-        ),
-      ).rejects.toBeInstanceOf(InvalidPaymentAccountInputError);
-    });
-
-    it("reading an unlinked participant is a bounded not-found, not a null", async () => {
-      const { participantId } = await seedParticipant();
-      await expect(
-        getParticipantPaymentAccount(participantId, "STRIPE", deps()),
-      ).rejects.toBeInstanceOf(PaymentAccountNotFoundError);
-    });
-  });
-
-  // — 2. Observed readiness —
-
-  describe("2. the readiness lifecycle, observed and not assumed", () => {
-    it("round-trips each readiness the onboarding path passes through", async () => {
-      const { participantId } = await seedParticipant();
-      const ref = providerRef();
-      await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-        deps(),
-      );
-
-      const seen: PaymentReadinessStatus[] = ["NOT_STARTED"];
-      const base = { participantId, provider: "STRIPE" as const, providerAccountRef: ref };
-
-      for (const [readiness, at] of [
-        ["DETAILS_REQUIRED", NOW],
-        ["PENDING_PROVIDER", LATER],
-        ["ENABLED", LATEST],
-      ] as const) {
-        const record = await recordObservedProviderState(
-          { ...base, readiness, outstandingRequirements: [], observedAt: at },
-          deps(),
-        );
-        expect(record.readiness).toBe(readiness);
-        seen.push(readiness);
-      }
-
-      // DISABLED closes the set the phase must be able to represent.
-      const disabled = await recordObservedProviderState(
-        { ...base, readiness: "DISABLED", outstandingRequirements: [], observedAt: LATEST },
-        deps(),
-      );
-      expect(disabled.readiness).toBe("DISABLED");
-      expect(seen).toEqual(["NOT_STARTED", "DETAILS_REQUIRED", "PENDING_PROVIDER", "ENABLED"]);
-    });
-
-    it("refuses NOT_STARTED to ENABLED — the provider must have decided", async () => {
-      const { participantId } = await seedParticipant();
-      const ref = providerRef();
-      await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-        deps(),
-      );
-
-      await expect(
-        recordObservedProviderState(
-          {
-            participantId,
-            provider: "STRIPE",
-            providerAccountRef: ref,
-            readiness: "ENABLED",
-            outstandingRequirements: [],
-            observedAt: NOW,
-          },
-          deps(),
-        ),
-      ).rejects.toBeInstanceOf(InvalidPaymentReadinessTransitionError);
-
-      const still = await getParticipantPaymentAccount(participantId, "STRIPE", deps());
-      expect(still.readiness).toBe("NOT_STARTED");
-    });
-
-    it("records the observation instant", async () => {
-      const { participantId } = await seedParticipant();
-      const ref = providerRef();
-      await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-        deps(),
-      );
-      const record = await recordObservedProviderState(
-        {
-          participantId,
-          provider: "STRIPE",
-          providerAccountRef: ref,
-          readiness: "DETAILS_REQUIRED",
-          outstandingRequirements: [],
-          observedAt: LATER,
-        },
-        deps(),
-      );
-      expect(record.readinessObservedAt).toBe(LATER);
-    });
-
-    it("refuses an observation naming a different provider account", async () => {
-      const { participantId } = await seedParticipant();
-      const ref = providerRef();
-      await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-        deps(),
-      );
-      await expect(
-        recordObservedProviderState(
-          {
-            participantId,
-            provider: "STRIPE",
-            providerAccountRef: providerRef(),
-            readiness: "DETAILS_REQUIRED",
-            outstandingRequirements: [],
-            observedAt: NOW,
-          },
-          deps(),
-        ),
-      ).rejects.toBeInstanceOf(ProviderAccountRefMismatchError);
-    });
-
-    it("round-trips bounded requirement codes and replaces them wholesale", async () => {
-      const { participantId } = await seedParticipant();
-      const ref = providerRef();
-      await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-        deps(),
-      );
-      const base = { participantId, provider: "STRIPE" as const, providerAccountRef: ref };
-
-      const first = await recordObservedProviderState(
-        {
-          ...base,
-          readiness: "DETAILS_REQUIRED",
-          outstandingRequirements: [
-            "PAYOUT_DETAILS_REQUIRED",
-            "IDENTITY_DETAILS_REQUIRED",
-          ] satisfies PaymentRequirementCode[],
-          observedAt: NOW,
-        },
-        deps(),
-      );
-      expect(first.outstandingRequirements).toEqual([
-        "IDENTITY_DETAILS_REQUIRED",
-        "PAYOUT_DETAILS_REQUIRED",
-      ]);
-
-      // A satisfied requirement disappears rather than accumulating forever.
-      const second = await recordObservedProviderState(
-        {
-          ...base,
-          readiness: "DETAILS_REQUIRED",
-          outstandingRequirements: ["PAYOUT_DETAILS_REQUIRED"],
-          observedAt: LATER,
-        },
-        deps(),
-      );
-      expect(second.outstandingRequirements).toEqual(["PAYOUT_DETAILS_REQUIRED"]);
-    });
-
-    it("refuses a raw provider error payload on an observation", async () => {
-      const { participantId } = await seedParticipant();
-      const ref = providerRef();
-      await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-        deps(),
-      );
-      await expect(
-        recordObservedProviderState(
-          {
-            participantId,
-            provider: "STRIPE",
-            providerAccountRef: ref,
-            readiness: "DETAILS_REQUIRED",
-            outstandingRequirements: [],
-            observedAt: NOW,
-            providerErrorPayload: { message: "verification failed for Synthetic Person" },
-          },
-          deps(),
-        ),
-      ).rejects.toBeInstanceOf(InvalidPaymentAccountInputError);
-    });
-
-    /** The seam to the deferred adapter, exercised with a double and no network. */
-    it("persists what an injected provider port reports, and nothing more", async () => {
-      const { participantId } = await seedParticipant();
-      const ref = providerRef();
-      await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-        deps(),
-      );
-
-      const record = await syncProviderReadiness(
-        {
-          participantId,
-          provider: "STRIPE",
-          observedAt: LATER,
-          port: fakePort({
-            provider: "STRIPE",
-            providerAccountRef: ref,
-            readiness: "DETAILS_REQUIRED",
-            outstandingRequirements: ["DOCUMENT_VERIFICATION_REQUIRED"],
-          }),
-        },
-        deps(),
-      );
-
-      expect(record.readiness).toBe("DETAILS_REQUIRED");
-      expect(record.outstandingRequirements).toEqual(["DOCUMENT_VERIFICATION_REQUIRED"]);
-      expect(record.readinessObservedAt).toBe(LATER);
-    });
-
-    /**
-     * The 0M.1 §5 separation, at its most consequential point: the provider's
-     * answer changes no admission status by itself.
-     */
-    it("an ENABLED observation activates nobody", async () => {
-      const { accountId, participantId } = await seedParticipant();
-      await completeProfile(participantId);
-      const ref = providerRef();
-      await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-        deps(),
-      );
-      await enableProvider(participantId, ref);
-
-      const row = await db.marketplaceParticipant.findUnique({ where: { id: participantId } });
-      expect(row?.status).toBe("PROFILE_COMPLETE");
-
-      const subject = await materializeMarketplaceSubject(accountId, deps());
-      expect(subject.participant?.paymentReadiness).toBe("ENABLED");
-      expect(subject.participant?.status).not.toBe("ACTIVE");
-      expect(await db.participantActivation.count({ where: { participantId } })).toBe(0);
-    });
-  });
-
-  // — 3. Readiness reaches the capability decisions —
-
-  describe("3. persisted readiness feeds the 0M.1 capability decisions", () => {
-    it("reports NOT_STARTED when no provider account is linked", async () => {
-      const { participantId } = await seedParticipant();
-      expect(await evaluateParticipantPaymentReadiness(participantId, deps())).toBe("NOT_STARTED");
-    });
-
-    it("materialization reports the persisted answer rather than a constant", async () => {
-      const { accountId, participantId } = await seedParticipant();
-      const ref = providerRef();
-      await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-        deps(),
-      );
-      await enableProvider(participantId, ref);
-
-      const subject = await materializeMarketplaceSubject(accountId, deps());
-      expect(subject.participant?.paymentReadiness).toBe("ENABLED");
-    });
-
-    /**
-     * `canReceivePayout` becomes *evaluable* here. It performs no payout, and
-     * this phase creates nothing that could.
-     *
-     * Rewritten at Phase 0M.9, which legitimately added `Order`,
-     * `ProceedsObligation`, and the rest of the sale path. The original assertion
-     * enumerated Prisma delegates and claimed none was money-shaped — a proxy that
-     * stops meaning anything the moment a later phase adds the tables on purpose.
-     * What it was always trying to say is that **reaching this decision writes
-     * nothing**, so it now says exactly that, by counting the money-bearing tables
-     * across the call. That claim is strictly stronger and does not expire.
-     */
-    it("canReceivePayout becomes evaluable and stays a decision, not a payout", async () => {
-      const { accountId, participantId } = await seedReadyForApproval();
-      await approve(participantId);
-
-      const before = {
-        orders: await db.order.count(),
-        obligations: await db.proceedsObligation.count(),
-        snapshots: await db.transactionEconomicSnapshot.count(),
-        settlements: await db.transactionSettlement.count(),
-      };
-
-      const subject = await materializeMarketplaceSubject(accountId, deps());
-      expect(canReceivePayout(subject).decision).toBe("ALLOW");
-
-      // Nothing that could move money was written by reaching that answer.
-      expect({
-        orders: await db.order.count(),
-        obligations: await db.proceedsObligation.count(),
-        snapshots: await db.transactionEconomicSnapshot.count(),
-        settlements: await db.transactionSettlement.count(),
-      }).toEqual(before);
-
-      // And there is still no delegate for a payout, a charge, or a ledger at all.
-      const tables = Object.keys(db).filter(
-        (k) => typeof k === "string" && !k.startsWith("$") && !k.startsWith("_"),
-      );
-      for (const forbidden of ["payment", "charge", "payout", "ledger"]) {
-        expect(tables.some((t) => t.toLowerCase() === forbidden), forbidden).toBe(false);
-      }
-    });
-
-    it("a DISABLED provider denies payout even for an ACTIVE participant", async () => {
-      const { accountId, participantId, ref } = await seedReadyForApproval();
-      await approve(participantId);
-      await recordObservedProviderState(
-        {
-          participantId,
-          provider: "STRIPE",
-          providerAccountRef: ref,
-          readiness: "DISABLED",
-          outstandingRequirements: [],
-          observedAt: LATEST,
-        },
-        deps(),
-      );
-
-      const subject = await materializeMarketplaceSubject(accountId, deps());
-      expect(subject.participant?.status).toBe("ACTIVE");
-      expect(canReceivePayout(subject).decision).toBe("DENY");
-    });
-
-    /**
-     * `PAYMENT_PROVIDERS` holds one member today, so a second provider cannot be
-     * requested through the input at all — the enum refuses it before the
-     * service is reached. The row is therefore written directly, to prove the
-     * property that matters: readiness **fails closed rather than choosing**,
-     * because picking one of two disagreeing providers is a commercial rule
-     * nobody has decided and the value feeds `canReceivePayout`.
-     */
-    it("refuses to choose when two accounts would make readiness ambiguous", async () => {
-      const { participantId } = await seedParticipant();
-      await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: providerRef(), now: NOW },
-        deps(),
-      );
-
-      await expect(
-        registerParticipantPaymentAccount(
-          { participantId, provider: "SOME_FUTURE_PROVIDER", providerAccountRef: providerRef(), now: NOW },
-          deps(),
-        ),
-      ).rejects.toBeInstanceOf(InvalidPaymentAccountInputError);
-
-      await db.participantPaymentAccount.create({
-        data: {
-          id: `mon:mpay:${nextSuffix()}`,
-          participantId,
-          provider: "SOME_FUTURE_PROVIDER",
-          providerAccountRef: providerRef(),
-          readiness: "ENABLED",
-        },
-      });
-
-      await expect(
-        evaluateParticipantPaymentReadiness(participantId, deps()),
-      ).rejects.toBeInstanceOf(AmbiguousPaymentReadinessError);
-    });
-
-    /**
-     * The guard that makes adding a second provider to `PAYMENT_PROVIDERS` safe
-     * later: registering into a participant that already holds a different
-     * provider is refused with a phase-gate error rather than creating the
-     * ambiguity above. Exercised rather than theoretical.
-     */
-    it("refuses registering a provider alongside a different existing one", async () => {
-      const { participantId } = await seedParticipant();
-      await db.participantPaymentAccount.create({
-        data: {
-          id: `mon:mpay:${nextSuffix()}`,
-          participantId,
-          provider: "SOME_FUTURE_PROVIDER",
-          providerAccountRef: providerRef(),
-          readiness: "NOT_STARTED",
-        },
-      });
-
-      await expect(
-        registerParticipantPaymentAccount(
-          { participantId, provider: "STRIPE", providerAccountRef: providerRef(), now: NOW },
-          deps(),
-        ),
-      ).rejects.toBeInstanceOf(MultiplePaymentProvidersNotSupportedInPhaseError);
-
-      expect(await db.participantPaymentAccount.count({ where: { participantId } })).toBe(1);
-    });
   });
 
   // — 4. Activation submission —
@@ -822,11 +332,11 @@ describeDb("Phase 0M.8 — payment-provider onboarding and governed activation",
       ).rejects.toMatchObject({ refusalCodes: ["ACTIVATION_ALREADY_SUBMITTED"] });
     });
 
-    /** 0M.1 §5: a provider outage must not become a Monacado review outage. */
+    /** 0M.1 §5, Contract §31.7: no provider payment account is involved. */
     it("does not require provider readiness to submit", async () => {
       const { participantId } = await seedParticipant();
       await completeProfile(participantId);
-      expect(await evaluateParticipantPaymentReadiness(participantId, deps())).toBe("NOT_STARTED");
+      expect(await db.participantPaymentAccount.count({ where: { participantId } })).toBe(0);
       const snapshot = await submitParticipantForActivation({ participantId, submittedAt: NOW }, deps());
       expect(snapshot.participantStatus).toBe("UNDER_REVIEW");
     });
@@ -875,13 +385,10 @@ describeDb("Phase 0M.8 — payment-provider onboarding and governed activation",
     /* Phase 1.46A (Contract §31.7, G1-14): provider payment readiness is no
        longer an activation prerequisite. Inverted from "refuses approval while
        the provider has not reported ENABLED". */
-    it("approves without provider payment readiness — a NOT_STARTED payment account does not block", async () => {
+    it("approves without provider payment readiness — a legacy NOT_STARTED payment account does not block", async () => {
       const { accountId, participantId } = await seedParticipant();
       await completeProfile(participantId);
-      await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: providerRef(), now: NOW },
-        deps(),
-      );
+      await insertLegacyPaymentAccount(participantId, "NOT_STARTED");
       /* Every remaining prerequisite is satisfied; only provider readiness is
          missing, and it no longer matters. */
       await satisfyActivationPolicyPrerequisites(
@@ -896,17 +403,18 @@ describeDb("Phase 0M.8 — payment-provider onboarding and governed activation",
       expect(row?.status).toBe("ACTIVE");
     });
 
-    /** Monacado's approval must not be able to invent the provider's answer. */
-    it("approval writes no provider state", async () => {
-      const { participantId, ref } = await seedReadyForApproval();
-      const before = await getParticipantPaymentAccount(participantId, "STRIPE", deps());
+    /** Approval neither reads nor writes historical provider state (Phase 1.46B). */
+    it("approval leaves a legacy payment-account row exactly as it was, and readable", async () => {
+      const { participantId } = await seedReadyForApproval();
+      const legacy = await insertLegacyPaymentAccount(participantId, "DETAILS_REQUIRED", ["IDENTITY_DETAILS_REQUIRED"]);
+      const read = () =>
+        db.participantPaymentAccount.findUniqueOrThrow({ where: { id: legacy.id }, include: { requirements: true } });
+      const before = await read();
       await approve(participantId);
-      const after = await getParticipantPaymentAccount(participantId, "STRIPE", deps());
-
-      expect(after.readiness).toBe(before.readiness);
-      expect(after.readinessObservedAt).toBe(before.readinessObservedAt);
-      expect(after.providerAccountRef).toBe(ref);
-      expect(after.updatedAt).toBe(before.updatedAt);
+      const after = await read();
+      expect(after).toEqual(before);
+      expect(after.providerAccountRef).toBe(legacy.ref);
+      expect(after.requirements.map((r) => r.requirementCode)).toEqual(["IDENTITY_DETAILS_REQUIRED"]);
     });
 
     it("refuses an internal account holding no activation:review entitlement", async () => {
@@ -1137,7 +645,7 @@ describeDb("Phase 0M.8 — payment-provider onboarding and governed activation",
     });
 
     it("a refused self-review writes nothing at all", async () => {
-      const { accountId, participantId, ref } = await seedReadyForApproval();
+      const { accountId, participantId } = await seedReadyForApproval();
       await grantAccountEntitlement(
         { accountId, capability: "activation:review", grantedAt: NOW },
         { db },
@@ -1150,7 +658,6 @@ describeDb("Phase 0M.8 — payment-provider onboarding and governed activation",
         where: { participantId },
         orderBy: { role: "asc" },
       });
-      const beforePayment = await getParticipantPaymentAccount(participantId, "STRIPE", deps());
 
       await expect(
         approve(participantId, { reviewerAccountId: accountId }),
@@ -1174,13 +681,6 @@ describeDb("Phase 0M.8 — payment-provider onboarding and governed activation",
         orderBy: { role: "asc" },
       });
       expect(afterRoles.map((r) => r.status)).toEqual(beforeRoles.map((r) => r.status));
-
-      // Provider readiness untouched.
-      const afterPayment = await getParticipantPaymentAccount(participantId, "STRIPE", deps());
-      expect(afterPayment.readiness).toBe(beforePayment.readiness);
-      expect(afterPayment.readinessObservedAt).toBe(beforePayment.readinessObservedAt);
-      expect(afterPayment.providerAccountRef).toBe(ref);
-      expect(afterPayment.updatedAt).toBe(beforePayment.updatedAt);
     });
 
     /**
@@ -1544,35 +1044,11 @@ describeDb("Phase 0M.8 — payment-provider onboarding and governed activation",
 
     it("requirement rows are subordinate to their account, not to history", async () => {
       const { participantId } = await seedParticipant();
-      const ref = providerRef();
-      const account = await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-        deps(),
-      );
-      await recordObservedProviderState(
-        {
-          participantId,
-          provider: "STRIPE",
-          providerAccountRef: ref,
-          readiness: "DETAILS_REQUIRED",
-          outstandingRequirements: ["IDENTITY_DETAILS_REQUIRED"],
-          observedAt: NOW,
-        },
-        deps(),
-      );
+      const account = await insertLegacyPaymentAccount(participantId, "DETAILS_REQUIRED", ["IDENTITY_DETAILS_REQUIRED"]);
+      expect(await db.participantPaymentRequirementRow.count({ where: { paymentAccountId: account.id } })).toBe(1);
 
-      expect(
-        await db.participantPaymentRequirementRow.count({
-          where: { paymentAccountId: account.paymentAccountId },
-        }),
-      ).toBe(1);
-
-      await db.participantPaymentAccount.delete({ where: { id: account.paymentAccountId } });
-      expect(
-        await db.participantPaymentRequirementRow.count({
-          where: { paymentAccountId: account.paymentAccountId },
-        }),
-      ).toBe(0);
+      await db.participantPaymentAccount.delete({ where: { id: account.id } });
+      expect(await db.participantPaymentRequirementRow.count({ where: { paymentAccountId: account.id } })).toBe(0);
     });
   });
 
@@ -1629,42 +1105,6 @@ describeDb("Phase 0M.8 — payment-provider onboarding and governed activation",
   // — 9. Errors disclose nothing —
 
   describe("9. errors carry no private data", () => {
-    it("a serialized error leaks no provider reference, driver message, or address", async () => {
-      const { participantId } = await seedParticipant();
-      const ref = providerRef();
-      await registerParticipantPaymentAccount(
-        { participantId, provider: "STRIPE", providerAccountRef: ref, now: NOW },
-        deps(),
-      );
-
-      let caught: unknown;
-      try {
-        await recordObservedProviderState(
-          {
-            participantId,
-            provider: "STRIPE",
-            providerAccountRef: ref,
-            readiness: "ENABLED",
-            outstandingRequirements: [],
-            observedAt: NOW,
-          },
-          deps(),
-        );
-      } catch (error) {
-        caught = error;
-      }
-
-      expect(caught).toBeInstanceOf(InvalidPaymentReadinessTransitionError);
-      const serialized = JSON.stringify(caught);
-      expect(serialized).not.toContain(ref);
-      expect(serialized).not.toContain("mysql");
-      expect(serialized).not.toContain(EMAIL_PREFIX);
-      expect(serialized).not.toContain("example.invalid");
-      // The bounded transition is safe to name: both ends are closed-enum members.
-      expect((caught as InvalidPaymentReadinessTransitionError).from).toBe("NOT_STARTED");
-      expect((caught as InvalidPaymentReadinessTransitionError).to).toBe("ENABLED");
-    });
-
     it("an already-decided error carries no decision content", () => {
       const error = new ActivationAlreadyDecidedError();
       expect(JSON.stringify(error)).not.toContain(REVIEWER);

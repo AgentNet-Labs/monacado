@@ -17,8 +17,15 @@
  *   2. **Outstanding means outstanding for approval.** The list names every
  *      participant-side prerequisite an approval checks (profile completeness —
  *      account email, checklist, terms — policy acceptance for every role's
- *      audience, and a verified support contact), so the participant is not
- *      sent to review with something an approval would refuse.
+ *      audience, and a verified support contact).
+ *   3. **Submission and approval differ on one item** (Phase 1.46B ruling):
+ *      submission may precede support-email verification, so "Submit" is
+ *      offered once everything else is in place; approval still refuses an
+ *      unverified support email, so the item stays listed — as needed for
+ *      approval — after submission.
+ *   4. **A reopening is visible** (Phase 1.46B). An operator may reopen a
+ *      rejection, returning the participant to setup with the rejection still
+ *      its latest decision; that reads as `REOPENED`, not as a fresh start.
  *
  * Pure: no database, clock, environment, or network.
  */
@@ -36,6 +43,8 @@ export const ACTIVATION_STAGES = [
   "MORE_INFORMATION_REQUIRED",
   /** Monacado decided not to approve this submission. */
   "NOT_APPROVED",
+  /** Monacado reopened a rejection; the participant corrects and resubmits. */
+  "REOPENED",
   /** Admitted: the participant is ACTIVE. */
   "APPROVED",
   /** Admitted, with a capability withheld by a separate governed act. */
@@ -75,6 +84,12 @@ export interface ActivationProgress {
   canSubmit: boolean;
 }
 
+/**
+ * Items an approval checks that need NOT hold before submission (Phase 1.46B
+ * ruling): the support email may be verified after submitting.
+ */
+export const SUBMITTABLE_WHILE_OUTSTANDING: readonly ActivationOutstandingItem[] = ["SUPPORT_EMAIL_UNVERIFIED"];
+
 export function deriveActivationProgress(input: ActivationProgressInput): ActivationProgress {
   const outstanding: ActivationOutstandingItem[] = [];
   if (!input.accountEmailVerified) outstanding.push("ACCOUNT_EMAIL_UNVERIFIED");
@@ -82,7 +97,8 @@ export function deriveActivationProgress(input: ActivationProgressInput): Activa
   if (!input.policyAccepted) outstanding.push("POLICY_NOT_ACCEPTED");
   if (!input.supportContactVerified) outstanding.push("SUPPORT_EMAIL_UNVERIFIED");
 
-  const stage = stageOf(input, outstanding.length === 0);
+  const submittable = outstanding.every((item) => SUBMITTABLE_WHILE_OUTSTANDING.includes(item));
+  const stage = stageOf(input, submittable);
   return {
     stage,
     outstanding: stage === "APPROVED" || stage === "CLOSED" ? [] : outstanding,
@@ -90,7 +106,7 @@ export function deriveActivationProgress(input: ActivationProgressInput): Activa
   };
 }
 
-function stageOf(input: ActivationProgressInput, ready: boolean): ActivationStage {
+function stageOf(input: ActivationProgressInput, submittable: boolean): ActivationStage {
   switch (input.participantStatus) {
     case "ACTIVE":
       return "APPROVED";
@@ -104,10 +120,21 @@ function stageOf(input: ActivationProgressInput, ready: boolean): ActivationStag
       return input.latestDecision === "REJECTED" ? "NOT_APPROVED" : "SUBMITTED";
     case "PROFILE_COMPLETE":
       /* Submission is the route's to allow from PROFILE_COMPLETE; the page offers
-         it only once nothing an approval checks is still outstanding. */
-      return ready ? "READY_TO_SUBMIT" : "SETUP";
+         it once everything an approval checks is in place except what may
+         follow submission (the support email). */
+      if (submittable) return "READY_TO_SUBMIT";
+      return correctiveStage(input);
     case "DRAFT":
     case "PROFILE_INCOMPLETE":
-      return input.latestDecision === "MORE_INFORMATION_REQUIRED" ? "MORE_INFORMATION_REQUIRED" : "SETUP";
+      return correctiveStage(input);
   }
+}
+
+/** A drafting participant's stage, by the decision that returned it to setup (if any). */
+function correctiveStage(input: ActivationProgressInput): ActivationStage {
+  if (input.latestDecision === "MORE_INFORMATION_REQUIRED") return "MORE_INFORMATION_REQUIRED";
+  /* REJECTED leaves the participant UNDER_REVIEW; only a governed reopening
+     returns it to a drafting status with that decision still its latest. */
+  if (input.latestDecision === "REJECTED") return "REOPENED";
+  return "SETUP";
 }

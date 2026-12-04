@@ -108,7 +108,12 @@ export const COMMERCE_APPROVAL_REASON_CODES = [
   // — Refusing or withdrawing —
   /** Onboarding or verification requirements are still outstanding. */
   "REQUIREMENTS_OUTSTANDING",
-  /** The participant's payment readiness does not permit taking money. */
+  /**
+   * RETIRED (Phase 1.46B). The participant's provider payment readiness did
+   * not permit taking money. Contract §31.7 retired provider readiness, so a new
+   * decision may not cite it (`RETIRED_COMMERCE_APPROVAL_REASON_CODES`); it
+   * stays in the vocabulary so historical rows still parse.
+   */
   "PAYMENT_NOT_ENABLED",
   /** A governed policy concern Monacado has recorded elsewhere. */
   "POLICY_CONCERN",
@@ -117,6 +122,14 @@ export const COMMERCE_APPROVAL_REASON_CODES = [
 ] as const;
 export const CommerceApprovalReasonCode = z.enum(COMMERCE_APPROVAL_REASON_CODES);
 export type CommerceApprovalReasonCode = z.infer<typeof CommerceApprovalReasonCode>;
+
+/** Readable on history, refused on every new decision (Phase 1.46B). */
+export const RETIRED_COMMERCE_APPROVAL_REASON_CODES = [
+  "PAYMENT_NOT_ENABLED",
+] as const satisfies readonly CommerceApprovalReasonCode[];
+
+const isRetiredCommerceApprovalReason = (code: string): boolean =>
+  (RETIRED_COMMERCE_APPROVAL_REASON_CODES as readonly string[]).includes(code);
 
 // — Record —
 
@@ -196,7 +209,10 @@ export function effectiveCommerceApproval(
 export const RecordCommerceApprovalInput = z.strictObject({
   participantId: ParticipantRef,
   decision: CommerceApprovalDecision,
-  reasonCode: CommerceApprovalReasonCode,
+  reasonCode: CommerceApprovalReasonCode.refine(
+    (code) => !isRetiredCommerceApprovalReason(code),
+    "a retired reason code may not be cited by a new decision",
+  ),
   /** The internal account making the decision. Its entitlement is checked. */
   actingAccountId: AccountId,
   decidedAt: z.iso.datetime(),

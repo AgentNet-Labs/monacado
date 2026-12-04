@@ -609,7 +609,6 @@ async function assertReadyToGoLive(
             suspended: readiness.participant.suspended,
             offerPublishRestricted: standing.activeScopes.includes("offer:publish"),
             sellerRoleStatus: readiness.participant.sellerRoleStatus,
-            paymentReadiness: readiness.participant.paymentReadiness,
             commerceApproval: readiness.participant.commerceApproval,
           },
   });

@@ -45,9 +45,11 @@ import type { Prisma } from "@prisma/client";
 import { resolveActingAccount } from "../account/acting-participant-boundary";
 import { normalizeOrigin } from "../payments/checkout-runtime-config";
 import { getPrisma } from "../db/client";
-import { decideParticipantActivation } from "./activation-service";
+import { decideParticipantActivation, reopenParticipantActivation } from "./activation-service";
 import {
   ActivationAlreadyDecidedError,
+  ActivationAlreadyReopenedError,
+  ActivationNotReopenableError,
   ActivationNotSubmittedError,
   ActivationPrerequisitesNotMetError,
   ActivationReviewerNotAuthorizedError,
@@ -119,7 +121,7 @@ function originAcceptable(originHeader: string | null, appOrigin: string | undef
   return normalizeOrigin(originHeader) === configured;
 }
 
-function parseBody(contentType: string | null, rawBody: string) {
+function parseBody<T extends z.ZodType>(schema: T, contentType: string | null, rawBody: string): z.infer<T> | null {
   const type = (contentType ?? "").split(";")[0]!.trim().toLowerCase();
   if (type !== "application/json") return null;
   let candidate: unknown;
@@ -128,7 +130,7 @@ function parseBody(contentType: string | null, rawBody: string) {
   } catch {
     return null;
   }
-  const parsed = DecisionRequest.safeParse(candidate);
+  const parsed = schema.safeParse(candidate);
   return parsed.success ? parsed.data : null;
 }
 
@@ -147,7 +149,7 @@ export async function handleActivationDecisionRequest(
   );
   if (resolution.outcome !== "AUTHENTICATED") return refuse(401, codes.unauthenticated);
 
-  const body = parseBody(request.contentType, request.rawBody);
+  const body = parseBody(DecisionRequest, request.contentType, request.rawBody);
   if (body === null) return refuse(400, codes.invalidRequest);
 
   try {
@@ -182,6 +184,99 @@ export async function handleActivationDecisionRequest(
       return refuse(409, codes.prerequisites, { reasons: [...error.refusalCodes] });
     }
     if (error instanceof ParticipantSuspendedError) return refuse(409, codes.suspended);
+    return refuse(503, codes.unavailable);
+  }
+}
+
+// — Reopening a rejection (Phase 1.46B) —
+
+/**
+ * `POST /api/internal/participants/{participantId}/activation-reopen` — an
+ * operator reopens one `REJECTED` activation so the participant can correct and
+ * submit again.
+ *
+ * ```json
+ * { "reasonCode": "CORRECTABLE_DEFICIENCY" }
+ * ```
+ *
+ * The same staff-route discipline as the decision: origin, session, strict
+ * body (`reasonCode` only — the reviewer is the session's account and the
+ * instant is the server's), then `reopenParticipantActivation`, the one
+ * reopening path, which checks `activation:review` before reading the
+ * participant, refuses self-review, and claims the rejection at most once.
+ *
+ * | Status | `error`                              | When                                              |
+ * | ------ | ------------------------------------ | ------------------------------------------------- |
+ * | 403    | `CROSS_ORIGIN_REQUEST_REFUSED`       | a foreign origin                                  |
+ * | 401    | `UNAUTHENTICATED`                    | no session                                        |
+ * | 400    | `INVALID_ACTIVATION_REOPEN`          | malformed body or unknown reason code             |
+ * | 403    | `ACTIVATION_REVIEW_NOT_AUTHORIZED`   | no `activation:review` grant                      |
+ * | 404    | `PARTICIPANT_NOT_AVAILABLE`          | no such participant                               |
+ * | 403    | `ACTIVATION_SELF_REVIEW`             | the participant is the reviewer's own             |
+ * | 409    | `ACTIVATION_NOT_REOPENABLE`          | no unreopened rejection is the latest decision    |
+ * | 409    | `ACTIVATION_ALREADY_REOPENED`        | an earlier or concurrent reopening claimed it     |
+ * | 503    | `ACTIVATION_REOPEN_UNAVAILABLE`      | anything unexpected                               |
+ */
+export const ACTIVATION_REOPEN_ROUTE_ERROR_CODES = {
+  crossOrigin: "CROSS_ORIGIN_REQUEST_REFUSED",
+  unauthenticated: "UNAUTHENTICATED",
+  invalidRequest: "INVALID_ACTIVATION_REOPEN",
+  notAuthorized: "ACTIVATION_REVIEW_NOT_AUTHORIZED",
+  notAvailable: "PARTICIPANT_NOT_AVAILABLE",
+  selfReview: "ACTIVATION_SELF_REVIEW",
+  notReopenable: "ACTIVATION_NOT_REOPENABLE",
+  alreadyReopened: "ACTIVATION_ALREADY_REOPENED",
+  unavailable: "ACTIVATION_REOPEN_UNAVAILABLE",
+} as const;
+
+const ReopenRequest = z.strictObject({
+  /** Membership is the domain's to check. */
+  reasonCode: z.string().max(48),
+});
+
+export async function handleActivationReopenRequest(
+  request: ActivationDecisionRouteRequest,
+  deps: ActivationDecisionRouteDeps = {},
+): Promise<ActivationDecisionRouteResult> {
+  const codes = ACTIVATION_REOPEN_ROUTE_ERROR_CODES;
+  const appOrigin = deps.appOrigin ?? process.env.MONACADO_APP_ORIGIN;
+  if (!originAcceptable(request.originHeader, appOrigin)) return refuse(403, codes.crossOrigin);
+
+  const now = (deps.now ?? (() => new Date().toISOString()))();
+  const resolution = await resolveActingAccount(
+    { cookieHeader: request.cookieHeader, now },
+    { ...(deps.db !== undefined ? { db: deps.db as Db | Prisma.TransactionClient } : {}) },
+  );
+  if (resolution.outcome !== "AUTHENTICATED") return refuse(401, codes.unauthenticated);
+
+  const body = parseBody(ReopenRequest, request.contentType, request.rawBody);
+  if (body === null) return refuse(400, codes.invalidRequest);
+
+  try {
+    const snapshot = await reopenParticipantActivation(
+      {
+        participantId: request.participantId,
+        reasonCode: body.reasonCode,
+        reviewerAccountId: resolution.actor.accountId,
+        reopenedAt: now,
+      },
+      { ...(deps.db !== undefined ? { db: deps.db } : {}) },
+    );
+    return {
+      status: 200,
+      body: {
+        participantStatus: snapshot.participantStatus,
+        reopenReasonCode: snapshot.activation.reopenReasonCode,
+      },
+      headers: ACTIVATION_DECISION_ROUTE_HEADERS,
+    };
+  } catch (error) {
+    if (error instanceof InvalidParticipantInputError) return refuse(400, codes.invalidRequest);
+    if (error instanceof ActivationReviewerNotAuthorizedError) return refuse(403, codes.notAuthorized);
+    if (error instanceof ParticipantNotFoundError) return refuse(404, codes.notAvailable);
+    if (error instanceof ActivationSelfReviewNotPermittedError) return refuse(403, codes.selfReview);
+    if (error instanceof ActivationNotReopenableError) return refuse(409, codes.notReopenable);
+    if (error instanceof ActivationAlreadyReopenedError) return refuse(409, codes.alreadyReopened);
     return refuse(503, codes.unavailable);
   }
 }
