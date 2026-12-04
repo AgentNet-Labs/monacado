@@ -24,6 +24,7 @@
     "operator:revoke": "tsx scripts/operator-entitlement.ts revoke",
     "commercial-policy:bootstrap": "tsx scripts/commercial-policy-bootstrap.ts",
     "risk-policy:bootstrap": "tsx scripts/risk-policy-bootstrap.ts",
+    "market-eligibility:policy": "tsx scripts/market-eligibility-policy.ts",
     "operator:commerce-approve": "tsx scripts/operator-commerce.ts commerce-approve",
     "operator:tax-classify": "tsx scripts/operator-commerce.ts tax-classify",
     "operator:activation-decide": "tsx scripts/operator-readiness.ts activation-decide",
