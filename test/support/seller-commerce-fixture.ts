@@ -361,6 +361,10 @@ export function sellerCommerceFixture(config: { db: PrismaClient; emailPrefix: s
   async function deletePolicy(policyId: string | undefined): Promise<void> {
     if (policyId === undefined) return;
     if (process.env.MONACADO_CHECKOUT_POLICY_ID === policyId) delete process.env.MONACADO_CHECKOUT_POLICY_ID;
+    /* Phase 1.46G — the activation's reconciliation intents (no FK onto the version). */
+    const intents = (await db.commercialPolicyReconciliation.findMany({ where: { policyId }, select: { id: true } })).map((r) => r.id);
+    await db.commercialPolicyReconciliationRecovery.deleteMany({ where: { reconciliationId: { in: intents } } });
+    await db.commercialPolicyReconciliation.deleteMany({ where: { policyId } });
     await db.commercialPolicyVersionRow.deleteMany({ where: { policyId } });
     await db.commercialPolicy.deleteMany({ where: { id: policyId } });
   }

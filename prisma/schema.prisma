@@ -7174,3 +7174,90 @@ model PromotedListingCommercialUnavailability {
   @@index([internalProductId], map: "PLCU_product_idx")
   @@index([notificationObligationId], map: "PLCU_notice_idx")
 }
+
+/// Durable reconciliation intent for ONE governed Commercial Policy version
+/// activation (Phase 1.46G; Contract §20.4, ruling R1).
+///
+/// Written in the SAME transaction as the activation, so an activated version
+/// can never lack its reconciliation request. Processed afterwards, outside that
+/// transaction, by a bounded leased worker that re-runs the existing promoted
+/// Listing availability evaluation (the commerce gate) for every promoted
+/// Listing. It is operational work, not authority: the version row's own
+/// `activatedAt` / `activatedByAccountId` remain the governance evidence, and
+/// nothing here is read back to decide commercial eligibility.
+///
+/// Deliberately NO foreign key onto the version row: like PublicationWorkerRun,
+/// it is operational state, and a key would make it a participant in policy
+/// history. Identity is the unique (policyId, policyVersion) pair — a version is
+/// activated at most once (DRAFT → ACTIVE → RETIRED).
+model CommercialPolicyReconciliation {
+  /// Deterministic opaque id (mon:cprc:<opaque>) derived from the version key.
+  id String @id @db.VarChar(191)
+
+  policyId      String @db.VarChar(191)
+  policyVersion String @db.VarChar(64)
+
+  /// The activation's actor and instant, copied for the operator's view.
+  requestedByAccountId String   @db.VarChar(191)
+  requestedAt          DateTime @db.DateTime(3)
+
+  /// PENDING | PROCESSING | RETRYABLE | COMPLETED | FAILED.
+  status String @db.VarChar(16)
+
+  attemptCount Int      @default(0)
+  availableAt  DateTime @db.DateTime(3)
+
+  /// Claim ownership; both present iff PROCESSING.
+  lockToken      String?   @unique @db.VarChar(191)
+  leaseExpiresAt DateTime? @db.DateTime(3)
+
+  /// SWEPT | NOT_CHECKOUT_POLICY, set with completedAt.
+  disposition String?   @db.VarChar(32)
+  completedAt DateTime? @db.DateTime(3)
+
+  /// The last attempt's counts.
+  listingsExamined Int @default(0)
+  listingsRecorded Int @default(0)
+  listingsFailed   Int @default(0)
+
+  /// Bounded code from a fixed vocabulary, and a fixed summary. Never a raw
+  /// error message, amount, or identifier.
+  lastErrorCode    String? @db.VarChar(64)
+  lastErrorSummary String? @db.VarChar(256)
+
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+
+  recoveries CommercialPolicyReconciliationRecovery[]
+
+  @@unique([policyId, policyVersion], map: "CPR_policy_version_unique")
+  @@index([status, availableAt], map: "CPR_status_available_idx")
+}
+
+/// Immutable record of ONE operator recovery of a FAILED reconciliation
+/// (Phase 1.46G). Written once, never updated; who, why, when, and the state
+/// the decision was made against.
+model CommercialPolicyReconciliationRecovery {
+  /// Opaque id (mon:cprr:<opaque>).
+  id String @id @db.VarChar(191)
+
+  reconciliationId String @db.VarChar(191)
+
+  /// The entitled actor (commercial-policy:govern).
+  decidedByAccountId String   @db.VarChar(191)
+  decidedAt          DateTime @db.DateTime(3)
+
+  /// Bounded SCREAMING_SNAKE_CASE justification code.
+  reasonCode String @db.VarChar(64)
+
+  priorStatus       String  @db.VarChar(16)
+  priorAttemptCount Int
+  priorErrorCode    String? @db.VarChar(64)
+
+  createdAt DateTime @default(now()) @db.DateTime(3)
+
+  // RESTRICT: recovery history is never cascade-deleted.
+  reconciliation CommercialPolicyReconciliation @relation(fields: [reconciliationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([reconciliationId], map: "CPRR_reconciliation_idx")
+}

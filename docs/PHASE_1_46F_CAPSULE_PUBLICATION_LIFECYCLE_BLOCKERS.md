@@ -111,9 +111,9 @@ Once B1 to B3 are resolved, the following stand unchanged:
   provenance (`offerSourceRecordId`, version, `generatorVersion`) and no
   commission or private economics.
 - **Re-evaluation trigger.** `evaluateAllPromotedListingsAvailability` is the
-  idempotent recovery sweep. Wiring it to Commercial Policy activation (brief
-  §7) does not depend on the resolver; it was deliberately not done in this
-  blocked phase.
+  idempotent recovery sweep. Phase 1.46G wired it to Commercial Policy
+  activation through a durable intent and a leased worker
+  ([`PHASE_1_46G_COMMERCIAL_POLICY_ACTIVATION_RECONCILIATION.md`](PHASE_1_46G_COMMERCIAL_POLICY_ACTIVATION_RECONCILIATION.md)).
 - **Patterns.** The Product pipeline's outbox, lease, attempt, receipt and
   remediation patterns. Generalising them is the intended reuse, rather than a
   second framework, but it needs a migration whose shape depends on B1 (which

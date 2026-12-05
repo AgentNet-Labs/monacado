@@ -28,6 +28,7 @@ import {
   bootstrapStandardCommercialPolicy,
   inspectStandardCommercialPolicy,
 } from "../src/server/marketplace/commercial-policy-bootstrap";
+import { processCommercialPolicyReconciliations } from "../src/server/marketplace/commercial-policy-reconciliation-service";
 import {
   OperatorUsageError,
   createOperatorClient,
@@ -118,11 +119,25 @@ export async function main(
       },
       { db },
     );
+    /* Phase 1.46G — the activation committed with its reconciliation intent;
+       process due intents now, after the commit and outside it. Best effort:
+       a failure here leaves the intent durable and retryable
+       (`commercial-policy:reconcile`), and never changes this result. */
+    let reconciliation: Record<string, unknown> | null = null;
+    if (outcome.outcome === "ACTIVATED") {
+      try {
+        const run = await processCommercialPolicyReconciliations({ maxItems: 1 }, { db, env });
+        reconciliation = { claimed: run.claimed, items: run.items.map((i) => ({ reconciliationId: i.reconciliationId, outcome: i.outcome, errorCode: i.errorCode })) };
+      } catch (error) {
+        reconciliation = { error: error instanceof Error ? error.name : "UNKNOWN_ERROR" };
+      }
+    }
     out(formatOperatorJson({
       ...base,
       result: outcome.outcome,
       policyId: outcome.policyId,
       policyVersion: outcome.policyVersion,
+      ...(reconciliation === null ? {} : { reconciliation }),
     }));
     return 0;
   } catch (error) {

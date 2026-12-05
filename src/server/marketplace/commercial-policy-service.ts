@@ -76,6 +76,7 @@ import {
   policyRowToRecord,
   policyVersionRowToRecord,
 } from "./commercial-policy-mapper";
+import { enqueueCommercialPolicyReconciliationIn } from "./commercial-policy-reconciliation-intent";
 
 type Db = ReturnType<typeof getPrisma>;
 
@@ -278,6 +279,17 @@ export async function activateCommercialPolicyVersion(
           activatedAt: at,
           activatedByAccountId,
         },
+      });
+
+      /* Phase 1.46G — the durable request to re-evaluate promoted Listings
+         under the terms now in force (§20.4). In this transaction, so the
+         activation and its request commit together; the sweep itself runs
+         afterwards, never inside this transaction. */
+      await enqueueCommercialPolicyReconciliationIn(tx, {
+        policyId,
+        policyVersion,
+        requestedByAccountId: activatedByAccountId,
+        at,
       });
 
       return await readVersionIn(tx, policyId, policyVersion);

@@ -23,6 +23,7 @@
     "operator:grant": "tsx scripts/operator-entitlement.ts grant",
     "operator:revoke": "tsx scripts/operator-entitlement.ts revoke",
     "commercial-policy:bootstrap": "tsx scripts/commercial-policy-bootstrap.ts",
+    "commercial-policy:reconcile": "tsx scripts/commercial-policy-reconcile.ts",
     "risk-policy:bootstrap": "tsx scripts/risk-policy-bootstrap.ts",
     "market-eligibility:policy": "tsx scripts/market-eligibility-policy.ts",
     "operator:commerce-approve": "tsx scripts/operator-commerce.ts commerce-approve",

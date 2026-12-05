@@ -93,6 +93,14 @@ import { ListingNotPurchasableError } from "../src/server/marketplace/order-erro
 import { readListingCheckoutView } from "../src/server/payments/listing-checkout-view";
 import { readPromotableCatalogDetail } from "../src/server/marketplace/promotable-catalog-read-service";
 import { recordCommercialUnavailability } from "../src/server/marketplace/promoted-listing-availability-service";
+import {
+  MAX_RECONCILIATION_ATTEMPTS,
+  listCommercialPolicyReconciliations,
+  processCommercialPolicyReconciliations,
+  recoverCommercialPolicyReconciliation,
+} from "../src/server/marketplace/commercial-policy-reconciliation-service";
+import { commercialPolicyReconciliationId } from "../src/server/marketplace/commercial-policy-reconciliation-intent";
+import { main as reconcileCommand } from "../scripts/commercial-policy-reconcile";
 import { findParticipantPrivacyViolations } from "../src/contracts/marketplace/participant-record";
 import { syntheticListingRef } from "./support/listing-ref-fixture";
 import { sellerCommerceFixture, type FixtureActor } from "./support/seller-commerce-fixture";
@@ -1457,6 +1465,247 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
       expect(await conflictNotices(s.item.seller.participantId)).toHaveLength(1);
       /* Both held under the policy that would price them. */
       for (const l of [first, second]) expect((await commerce(l, "TRANSACTION")).blockers).toEqual(["COMMERCIALLY_UNAVAILABLE"]);
+    });
+  });
+
+  // — Phase 1.46G — Commercial Policy activation reconciliation —
+
+  describe("Phase 1.46G — Commercial Policy activation reconciliation", () => {
+    const FIXED_35 = { method: "FIXED_AMOUNT", amount: "35.00" };
+    /* 20% + $1.00: W = 3100 for P = $40.00, below the fixed $35.00 commission. */
+    const STRICTER_ECONOMICS = { retainedPercentageBasisPoints: 2_000, retainedFixedAmountMinorUnits: 100 };
+    const STANDARD_ECONOMICS = { retainedPercentageBasisPoints: 750, retainedFixedAmountMinorUnits: 100 };
+    const run = (env: Record<string, string | undefined> = process.env, maxItems = 10) =>
+      /* Reads the shared test instant without advancing it (sessions live 7 days). */
+      processCommercialPolicyReconciliations({ maxItems }, { db, env, clock: () => new Date(clock) });
+    const intent = (policyId: string, policyVersion: string) =>
+      db.commercialPolicyReconciliation.findUniqueOrThrow({ where: { id: commercialPolicyReconciliationId(policyId, policyVersion) } });
+    const openRows = (internalListingId: string) =>
+      db.promotedListingCommercialUnavailability.findMany({ where: { internalListingId, clearedAt: null } });
+
+    beforeEach(async () => {
+      /* Intents other suites left behind for policies they deleted (no FK). */
+      const live = (await db.commercialPolicy.findMany({ select: { id: true } })).map((p) => p.id);
+      const orphans = (await db.commercialPolicyReconciliation.findMany({ where: { policyId: { notIn: live } }, select: { id: true } })).map((r) => r.id);
+      await db.commercialPolicyReconciliationRecovery.deleteMany({ where: { reconciliationId: { in: orphans } } });
+      await db.commercialPolicyReconciliation.deleteMany({ where: { id: { in: orphans } } });
+    });
+
+    /** An affected Listing ($35.00 fixed) and an unaffected one (10%), both ACTIVE under the standard policy. */
+    async function twoListings() {
+      const affected = await scene({ terms: terms("40.00", FIXED_35) });
+      const a = await activate(await draft(affected), affected.promoter);
+      const unaffected = await scene();
+      const u = await activate(await draft(unaffected), unaffected.promoter);
+      /* Drain the standard version's own intent, so each test starts quiet. */
+      await run();
+      return { affected, a, unaffected, u };
+    }
+
+    it("1. activation records its reconciliation intent in the same transaction, beside its governance evidence", async () => {
+      const policyId = await configuredPolicy();
+      const version = await fx.adoptPolicyVersion(STRICTER_ECONOMICS);
+      const row = await db.commercialPolicyVersionRow.findUniqueOrThrow({ where: { policyId_policyVersion: { policyId, policyVersion: version } } });
+      expect(row.status).toBe("ACTIVE");
+      expect(row.activatedAt).not.toBeNull();
+      expect(row.activatedByAccountId).not.toBeNull();
+      const work = await intent(policyId, version);
+      expect(work).toMatchObject({
+        policyId,
+        policyVersion: version,
+        status: "PENDING",
+        attemptCount: 0,
+        requestedByAccountId: row.activatedByAccountId,
+        lockToken: null,
+        completedAt: null,
+      });
+      expect(work.requestedAt.toISOString()).toBe(row.activatedAt!.toISOString());
+      expect(await db.commercialPolicyVersionRow.count({ where: { policyId, status: "ACTIVE" } })).toBe(1);
+      expect(await db.commercialPolicyReconciliation.count({ where: { policyId } })).toBe(2);
+    });
+
+    it("2–3. the sweep holds only the newly invalid Listing, durably, with one Seller notice, and is idempotent", async () => {
+      const { affected, a, unaffected, u } = await twoListings();
+      const policyId = await configuredPolicy();
+      const version = await fx.adoptPolicyVersion(STRICTER_ECONOMICS);
+      const offerBefore = await db.offerSourceRecordVersionRow.findMany({ where: { offer: { offerRef: affected.item.offerRef } } });
+
+      const first = await run();
+      const mine = first.items.find((i) => i.policyVersion === version && i.policyId === policyId)!;
+      expect(mine).toMatchObject({ outcome: "COMPLETED", disposition: "SWEPT", errorCode: null, listingsFailed: 0, attempt: 1 });
+      expect(mine.listingsRecorded).toBeGreaterThanOrEqual(1);
+      expect(await intent(policyId, version)).toMatchObject({ status: "COMPLETED", disposition: "SWEPT", lockToken: null });
+
+      const held = await openRows(a.record.internalListingId);
+      expect(held).toHaveLength(1);
+      expect(held[0]).toMatchObject({ commercialPolicyId: policyId, commercialPolicyVersion: version, detectionContext: "EVALUATION", reasonCode: "COMMISSION_EXCEEDS_WHOLESALE" });
+      expect(await conflictNotices(affected.item.seller.participantId)).toHaveLength(1);
+      expect(await openRows(u.record.internalListingId)).toHaveLength(0);
+      expect(await conflictNotices(unaffected.item.seller.participantId)).toHaveLength(0);
+      expect((await commerce(u, "TRANSACTION")).eligible).toBe(true);
+      expect((await commerce(a, "TRANSACTION")).blockers).toContain("COMMERCIALLY_UNAVAILABLE");
+      /* P, C, and W_ref are untouched: the Offer versions are byte-identical. */
+      expect(await db.offerSourceRecordVersionRow.findMany({ where: { offer: { offerRef: affected.item.offerRef } } })).toEqual(offerBefore);
+
+      /* Redelivery: the same intent processed again changes nothing. */
+      await db.commercialPolicyReconciliation.update({
+        where: { id: commercialPolicyReconciliationId(policyId, version) },
+        data: { status: "PENDING", completedAt: null, disposition: null },
+      });
+      const again = await run();
+      expect(again.items.find((i) => i.policyVersion === version)).toMatchObject({ outcome: "COMPLETED", listingsRecorded: 1 });
+      expect(await openRows(a.record.internalListingId)).toHaveLength(1);
+      expect(await conflictNotices(affected.item.seller.participantId)).toHaveLength(1);
+      /* Nothing further is due. */
+      expect((await run()).claimed).toBe(0);
+    });
+
+    it("4. concurrent workers claim an intent once, and overlapping sweeps converge on one row and one notice", async () => {
+      const { affected, a } = await twoListings();
+      const policyId = await configuredPolicy();
+      const version = await fx.adoptPolicyVersion(STRICTER_ECONOMICS);
+      /* A second intent for the same checkout policy, so two sweeps overlap. */
+      await db.$transaction((tx) =>
+        tx.commercialPolicyReconciliation.create({
+          data: {
+            id: commercialPolicyReconciliationId(policyId, "overlap"),
+            policyId,
+            policyVersion: "overlap",
+            requestedByAccountId: "mon:acct:overlap",
+            requestedAt: new Date(NOW),
+            status: "PENDING",
+            availableAt: new Date(NOW),
+          },
+        }),
+      );
+      const results = await Promise.all([run(process.env, 1), run(process.env, 1), run(process.env, 1)]);
+      const items = results.flatMap((r) => r.items).filter((i) => i.policyId === policyId);
+      expect(items.map((i) => i.policyVersion).sort()).toEqual(["overlap", version].sort());
+      for (const i of items) expect(i.outcome).toBe("COMPLETED");
+      expect(await openRows(a.record.internalListingId)).toHaveLength(1);
+      expect(await conflictNotices(affected.item.seller.participantId)).toHaveLength(1);
+    });
+
+    it("5. failures retry boundedly, never touch the activation, and an entitled operator recovers a FAILED intent", async () => {
+      const { a } = await twoListings();
+      const policyId = await configuredPolicy();
+      const version = await fx.adoptPolicyVersion(STRICTER_ECONOMICS);
+      const id = commercialPolicyReconciliationId(policyId, version);
+      const broken = { ...process.env, MONACADO_CHECKOUT_POLICY_ID: undefined };
+
+      for (let attempt = 1; attempt <= MAX_RECONCILIATION_ATTEMPTS; attempt += 1) {
+        const out = await run(broken);
+        const item = out.items.find((i) => i.reconciliationId === id)!;
+        expect(item).toMatchObject({
+          attempt,
+          errorCode: "CHECKOUT_POLICY_UNCONFIGURED",
+          outcome: attempt < MAX_RECONCILIATION_ATTEMPTS ? "RETRY_SCHEDULED" : "FAILED",
+        });
+        if (attempt < MAX_RECONCILIATION_ATTEMPTS) {
+          /* Not due again until its delay passes. */
+          const row = await intent(policyId, version);
+          expect(row.status).toBe("RETRYABLE");
+          advancePast(row.availableAt.toISOString());
+        }
+      }
+      expect(await intent(policyId, version)).toMatchObject({ status: "FAILED", lastErrorCode: "CHECKOUT_POLICY_UNCONFIGURED", attemptCount: MAX_RECONCILIATION_ATTEMPTS });
+      expect((await run(broken)).items.find((i) => i.reconciliationId === id)).toBeUndefined();
+      /* The activation stands; nothing was recorded. */
+      expect((await db.commercialPolicyVersionRow.findUniqueOrThrow({ where: { policyId_policyVersion: { policyId, policyVersion: version } } })).status).toBe("ACTIVE");
+      expect(await openRows(a.record.internalListingId)).toHaveLength(0);
+
+      /* Recovery requires commercial-policy:govern, checked before any read. */
+      const stranger = await fx.readyParticipant(["PROMOTER"]);
+      expect(await rejection(recoverCommercialPolicyReconciliation({ reconciliationId: id, actingAccountId: stranger.accountId, reasonCode: "CONFIG_FIXED", at: next() }, { db })))
+        .toMatchObject({ code: "COMMERCIAL_POLICY_RECONCILIATION_NOT_AUTHORIZED" });
+      expect(await rejection(listCommercialPolicyReconciliations({ actingAccountId: stranger.accountId }, { db })))
+        .toMatchObject({ code: "COMMERCIAL_POLICY_RECONCILIATION_NOT_AUTHORIZED" });
+      const governor = await fx.seedOperator("commercial-policy:govern");
+      const failedView = (await listCommercialPolicyReconciliations({ actingAccountId: governor, statuses: ["FAILED"] }, { db })).find((v) => v.reconciliationId === id);
+      expect(failedView).toMatchObject({ status: "FAILED", lastErrorCode: "CHECKOUT_POLICY_UNCONFIGURED", recoveries: 0 });
+
+      const recovered = await recoverCommercialPolicyReconciliation({ reconciliationId: id, actingAccountId: governor, reasonCode: "CONFIG_FIXED", at: next() }, { db });
+      expect(recovered.status).toBe("RETRYABLE");
+      expect(await db.commercialPolicyReconciliationRecovery.findMany({ where: { reconciliationId: id } })).toEqual([
+        expect.objectContaining({ decidedByAccountId: governor, reasonCode: "CONFIG_FIXED", priorStatus: "FAILED", priorAttemptCount: MAX_RECONCILIATION_ATTEMPTS, priorErrorCode: "CHECKOUT_POLICY_UNCONFIGURED" }),
+      ]);
+      /* Only a FAILED intent is recoverable. */
+      expect(await rejection(recoverCommercialPolicyReconciliation({ reconciliationId: id, actingAccountId: governor, reasonCode: "AGAIN", at: next() }, { db })))
+        .toMatchObject({ code: "COMMERCIAL_POLICY_RECONCILIATION_NOT_RECOVERABLE" });
+
+      const done = await run();
+      expect(done.items.find((i) => i.reconciliationId === id)).toMatchObject({ outcome: "COMPLETED", attempt: 1 });
+      expect(await openRows(a.record.internalListingId)).toHaveLength(1);
+    });
+
+    it("6. an expired claim is reclaimed, and the stale holder cannot write its outcome", async () => {
+      await twoListings();
+      const policyId = await configuredPolicy();
+      const version = await fx.adoptPolicyVersion(STRICTER_ECONOMICS);
+      const id = commercialPolicyReconciliationId(policyId, version);
+      /* A worker claimed it and crashed: PROCESSING with a lease already past. */
+      await db.commercialPolicyReconciliation.update({
+        where: { id },
+        data: { status: "PROCESSING", lockToken: "mon:lock:crashed", leaseExpiresAt: new Date(NOW), attemptCount: 1 },
+      });
+      const out = await run();
+      expect(out.items.find((i) => i.reconciliationId === id)).toMatchObject({ outcome: "COMPLETED", attempt: 2 });
+      /* The crashed worker's token no longer matches anything. */
+      const stale = await db.commercialPolicyReconciliation.updateMany({ where: { id, lockToken: "mon:lock:crashed" }, data: { status: "FAILED" } });
+      expect(stale.count).toBe(0);
+      expect((await intent(policyId, version)).status).toBe("COMPLETED");
+    });
+
+    it("7. R1: a later policy that would price the Listing again does not restore it", async () => {
+      const { a } = await twoListings();
+      await fx.adoptPolicyVersion(STRICTER_ECONOMICS);
+      await run();
+      expect(await openRows(a.record.internalListingId)).toHaveLength(1);
+      const policyId = await configuredPolicy();
+      const lenient = await fx.adoptPolicyVersion(STANDARD_ECONOMICS);
+      const out = await run();
+      expect(out.items.find((i) => i.policyVersion === lenient && i.policyId === policyId)).toMatchObject({ outcome: "COMPLETED", disposition: "SWEPT" });
+      expect(await openRows(a.record.internalListingId)).toHaveLength(1);
+      expect((await commerce(a, "TRANSACTION")).blockers).toEqual(["COMMERCIALLY_UNAVAILABLE"]);
+    });
+
+    it("9. the operator command: status reads, run and recover need the exact phrase, and a non-governor is refused", async () => {
+      const { a } = await twoListings();
+      const policyId = await configuredPolicy();
+      await fx.adoptPolicyVersion(STRICTER_ECONOMICS);
+      const governor = await fx.seedOperator("commercial-policy:govern");
+      const lines: string[] = [];
+      const env = { DATABASE_URL: process.env.DATABASE_URL, MONACADO_CHECKOUT_POLICY_ID: policyId };
+      const cmd = (args: string[]) => reconcileCommand(["--target=local", `--actor=${governor}`, ...args], env, (l) => lines.push(l), { db, now: () => new Date(clock).toISOString() });
+      const last = () => JSON.parse(lines[lines.length - 1]!) as Record<string, unknown>;
+
+      expect(await cmd(["--action=status", "--status=PENDING"])).toBe(0);
+      expect(last()).toMatchObject({ result: "STATUS" });
+      expect((last().reconciliations as Array<{ policyId: string }>).some((r) => r.policyId === policyId)).toBe(true);
+
+      expect(await cmd(["--action=run"])).toBe(0);
+      const dry = last();
+      expect(dry.result).toBe("DRY_RUN");
+      expect(await openRows(a.record.internalListingId)).toHaveLength(0);
+      expect(await cmd(["--action=run", "--execute", "--confirm=wrong"])).toBe(2);
+      expect(await cmd(["--action=run", "--execute", `--confirm=${dry.confirmPhrase as string}`])).toBe(0);
+      expect(last()).toMatchObject({ result: "PROCESSED" });
+      expect(await openRows(a.record.internalListingId)).toHaveLength(1);
+
+      const stranger = await fx.readyParticipant(["PROMOTER"]);
+      const refused = await reconcileCommand(["--target=local", `--actor=${stranger.accountId}`, "--action=status"], env, (l) => lines.push(l), { db });
+      expect(refused).toBe(1);
+      expect(last()).toMatchObject({ result: "REFUSED", refusal: "COMMERCIAL_POLICY_RECONCILIATION_NOT_AUTHORIZED" });
+      expect(lines.join("\n")).not.toContain("DATABASE_URL");
+    });
+
+    it("8. an activation of a policy checkout does not price under is completed without evaluating", async () => {
+      const { a } = await twoListings();
+      await fx.adoptPolicyVersion(STRICTER_ECONOMICS);
+      const elsewhere = { ...process.env, MONACADO_CHECKOUT_POLICY_ID: "mon:cpol:00000000000000000000000000" };
+      const out = await run(elsewhere);
+      for (const i of out.items) expect(i).toMatchObject({ outcome: "COMPLETED", disposition: "NOT_CHECKOUT_POLICY", listingsExamined: 0 });
+      expect(await openRows(a.record.internalListingId)).toHaveLength(0);
     });
   });
 });

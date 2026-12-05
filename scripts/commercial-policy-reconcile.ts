@@ -1,0 +1,189 @@
+/**
+ * `commercial-policy:reconcile` — process, inspect, and recover Commercial
+ * Policy activation reconciliations (Phase 1.46G). SERVER ONLY.
+ *
+ * ```
+ *   npm run commercial-policy:reconcile -- --target=production --actor=<mon:acct:…> --action=status
+ *   npm run commercial-policy:reconcile -- --target=production --actor=<mon:acct:…> --action=run \
+ *     --execute --confirm="RECONCILE commercial-policy BY <mon:acct:…> ON production"
+ *   npm run commercial-policy:reconcile -- --target=production --actor=<mon:acct:…> --action=recover \
+ *     --id=<mon:cprc:…> --reason=<CODE> \
+ *     --execute --confirm="RECOVER <mon:cprc:…> BY <mon:acct:…> ON production"
+ * ```
+ *
+ * The actor must actively hold `commercial-policy:govern` for every action.
+ * `status` only reads. `run` and `recover` write, so they are dry runs unless
+ * `--execute` carries the exact `--confirm=` phrase. `run` evaluates under the
+ * checkout policy named by `MONACADO_CHECKOUT_POLICY_ID` in this command's
+ * environment — the same variable every gate caller reads; without it every
+ * intent is retried as `CHECKOUT_POLICY_UNCONFIGURED`.
+ *
+ * Output: one JSON line. Exit codes: 0 done, 1 refused, 2 usage, 75 failure.
+ */
+
+import "dotenv/config";
+import "../src/server/server-only";
+import {
+  COMMERCIAL_POLICY_RECONCILIATION_STATUSES,
+  CommercialPolicyReconciliationActorNotAuthorizedError,
+  CommercialPolicyReconciliationNotFoundError,
+  CommercialPolicyReconciliationNotRecoverableError,
+  InvalidCommercialPolicyReconciliationInputError,
+  listCommercialPolicyReconciliations,
+  processCommercialPolicyReconciliations,
+  recoverCommercialPolicyReconciliation,
+  type CommercialPolicyReconciliationStatus,
+} from "../src/server/marketplace/commercial-policy-reconciliation-service";
+import {
+  OperatorUsageError,
+  createOperatorClient,
+  evaluateExecution,
+  formatOperatorJson,
+  parseOperatorArgs,
+  parseOperatorTarget,
+  resolveOperatorDatabaseUrl,
+  type OperatorTarget,
+} from "./operator-target";
+import type { OperatorCommandDeps } from "./operator-entitlement";
+
+const ACTIONS = ["status", "run", "recover"] as const;
+type Action = (typeof ACTIONS)[number];
+
+export interface CommercialPolicyReconcileOptions {
+  target: OperatorTarget;
+  actorAccountId: string;
+  action: Action;
+  reconciliationId: string | undefined;
+  reasonCode: string | undefined;
+  statuses: CommercialPolicyReconciliationStatus[];
+  maxItems: number;
+  execute: boolean;
+  confirm: string | undefined;
+}
+
+export function parseCommercialPolicyReconcileOptions(argv: readonly string[]): CommercialPolicyReconcileOptions {
+  const { values, flags } = parseOperatorArgs(argv, {
+    values: ["target", "actor", "action", "id", "reason", "status", "max-items", "confirm"],
+    flags: ["execute"],
+  });
+  const target = parseOperatorTarget(values.target);
+  const actorAccountId = (values.actor ?? "").trim();
+  if (actorAccountId === "") throw new OperatorUsageError("--actor=<accountId> is required");
+  const action = values.action as Action;
+  if (!ACTIONS.includes(action)) throw new OperatorUsageError("--action=status, --action=run, or --action=recover is required");
+  const statuses = (values.status ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s !== "");
+  for (const s of statuses) {
+    if (!(COMMERCIAL_POLICY_RECONCILIATION_STATUSES as readonly string[]).includes(s)) {
+      throw new OperatorUsageError("--status must list reconciliation statuses");
+    }
+  }
+  const maxItems = values["max-items"] === undefined ? 10 : Number(values["max-items"]);
+  if (!Number.isInteger(maxItems) || maxItems < 1 || maxItems > 50) throw new OperatorUsageError("--max-items must be 1–50");
+  if (action === "recover" && (values.id === undefined || values.reason === undefined)) {
+    throw new OperatorUsageError("--action=recover requires --id and --reason");
+  }
+  return {
+    target,
+    actorAccountId,
+    action,
+    reconciliationId: values.id,
+    reasonCode: values.reason,
+    statuses: statuses as CommercialPolicyReconciliationStatus[],
+    maxItems,
+    execute: flags.has("execute"),
+    confirm: values.confirm,
+  };
+}
+
+export function commercialPolicyReconcileConfirmPhrase(options: CommercialPolicyReconcileOptions): string {
+  return options.action === "recover"
+    ? `RECOVER ${options.reconciliationId ?? ""} BY ${options.actorAccountId} ON ${options.target}`
+    : `RECONCILE commercial-policy BY ${options.actorAccountId} ON ${options.target}`;
+}
+
+export async function main(
+  argv: readonly string[] = process.argv.slice(2),
+  env: Record<string, string | undefined> = process.env,
+  out: (line: string) => void = (line) => process.stdout.write(`${line}\n`),
+  deps: OperatorCommandDeps = {},
+): Promise<number> {
+  let options: CommercialPolicyReconcileOptions;
+  let mode: "DRY_RUN" | "EXECUTE";
+  let url: string;
+  try {
+    options = parseCommercialPolicyReconcileOptions(argv);
+    url = resolveOperatorDatabaseUrl(options.target, env);
+    mode =
+      options.action === "status"
+        ? "DRY_RUN"
+        : evaluateExecution({ execute: options.execute, confirm: options.confirm, expectedPhrase: commercialPolicyReconcileConfirmPhrase(options) });
+  } catch (error) {
+    out(formatOperatorJson({ result: "USAGE_ERROR", message: error instanceof OperatorUsageError ? error.message : "usage error" }));
+    return 2;
+  }
+
+  const ownsClient = deps.db === undefined;
+  const db = deps.db ?? createOperatorClient(url);
+  const now = deps.now ?? (() => new Date().toISOString());
+  const base = { command: "commercial-policy:reconcile", target: options.target, action: options.action, mode, actorAccountId: options.actorAccountId };
+  try {
+    if (options.action === "status" || mode === "DRY_RUN") {
+      const reconciliations = await listCommercialPolicyReconciliations(
+        { actingAccountId: options.actorAccountId, statuses: options.statuses },
+        { db },
+      );
+      out(formatOperatorJson({
+        ...base,
+        result: options.action === "status" ? "STATUS" : "DRY_RUN",
+        reconciliations,
+        ...(options.action === "status" ? {} : { confirmPhrase: commercialPolicyReconcileConfirmPhrase(options) }),
+      }));
+      return 0;
+    }
+    if (options.action === "recover") {
+      const recovered = await recoverCommercialPolicyReconciliation(
+        { reconciliationId: options.reconciliationId!, actingAccountId: options.actorAccountId, reasonCode: options.reasonCode!, at: now() },
+        { db },
+      );
+      out(formatOperatorJson({ ...base, result: "RECOVERED", ...recovered }));
+      return 0;
+    }
+    /* run: the worker reads no actor, so the operator's authority is checked first. */
+    await listCommercialPolicyReconciliations({ actingAccountId: options.actorAccountId, limit: 1 }, { db });
+    const run = await processCommercialPolicyReconciliations(
+      { maxItems: options.maxItems },
+      { db, env, clock: () => new Date(now()) },
+    );
+    out(formatOperatorJson({ ...base, result: "PROCESSED", claimed: run.claimed, items: run.items }));
+    return 0;
+  } catch (error) {
+    if (
+      error instanceof CommercialPolicyReconciliationActorNotAuthorizedError ||
+      error instanceof CommercialPolicyReconciliationNotFoundError ||
+      error instanceof CommercialPolicyReconciliationNotRecoverableError ||
+      error instanceof InvalidCommercialPolicyReconciliationInputError
+    ) {
+      out(formatOperatorJson({ ...base, result: "REFUSED", refusal: error.code }));
+      return 1;
+    }
+    out(formatOperatorJson({ ...base, result: "FAILED", error: error instanceof Error ? error.name : "UNKNOWN_ERROR" }));
+    return 75;
+  } finally {
+    if (ownsClient) await db.$disconnect();
+  }
+}
+
+const invokedDirectly = process.argv[1] !== undefined && process.argv[1].includes("commercial-policy-reconcile");
+
+if (invokedDirectly) {
+  void main()
+    .then((code) => {
+      process.exitCode = code;
+    })
+    .catch(() => {
+      process.exitCode = 75;
+    });
+}

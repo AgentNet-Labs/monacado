@@ -639,16 +639,26 @@ export async function evaluateAllPromotedListingsAvailability(
   deps: { db?: Db; policy: MonacadoWholesaleAcquisitionPolicy | null },
 ): Promise<PromotedListingAvailabilityEvaluation[]> {
   const db = deps.db ?? getPrisma();
+  const out: PromotedListingAvailabilityEvaluation[] = [];
+  for (const internalListingId of await listPromotedListingsForAvailability(db)) {
+    out.push(await evaluatePromotedListingAvailability({ internalListingId, at: input.at }, deps));
+  }
+  return out;
+}
+
+/**
+ * The promoted Listings an availability sweep evaluates, oldest first: every
+ * promoted Listing still holding its placement (terminal ones release it).
+ * Phase 1.46G's reconciliation worker iterates this itself, so one Listing's
+ * failure does not stop the rest.
+ */
+export async function listPromotedListingsForAvailability(db: Db): Promise<string[]> {
   const rows = await db.listing.findMany({
     where: { listingType: "PROMOTED", currentPlacementMarker: { not: null } },
     select: { internalListingId: true },
     orderBy: [{ createdAt: "asc" }, { internalListingId: "asc" }],
   });
-  const out: PromotedListingAvailabilityEvaluation[] = [];
-  for (const row of rows) {
-    out.push(await evaluatePromotedListingAvailability({ internalListingId: row.internalListingId, at: input.at }, deps));
-  }
-  return out;
+  return rows.map((row) => row.internalListingId);
 }
 
 // — Writes —

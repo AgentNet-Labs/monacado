@@ -162,7 +162,8 @@ change records it, and the catalog then shows it.
 
 1. ~~**Ruling R1** (§5).~~ **Resolved 2026-12-04**: no policy- or
    operator-driven restoration.
-2. **Wiring the sweep to policy activation.**
+2. ~~**Wiring the sweep to policy activation.**~~ **Delivered by Phase 1.46G**
+   ([`PHASE_1_46G_COMMERCIAL_POLICY_ACTIVATION_RECONCILIATION.md`](PHASE_1_46G_COMMERCIAL_POLICY_ACTIVATION_RECONCILIATION.md)).
    `evaluateAllPromotedListingsAvailability` exists but is not yet called when
    a Commercial Policy version takes effect. Until it is, a policy-created
    conflict becomes durable, with its Seller notice, at the first commitment
