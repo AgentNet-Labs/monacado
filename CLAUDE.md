@@ -153,4 +153,37 @@ npm run build
 npm run validate
 ```
 
-`validate` runs the full chain. Run it before reporting a phase complete.
+`validate` runs the full chain (lint, typecheck, contract checks, all unit
+tests, build). `npm run db:test` runs every database integration suite against
+the persistent local MySQL (it keeps the host awake).
+
+## Testing policy — risk-based (effective 2026-12-04)
+
+Full-suite validation is **not** mandatory after every phase. The objective is
+reliable, fast, incremental development, not maximizing test counts.
+
+1. **During development** run only focused tests covering the changed behavior
+   (`npx vitest run <files>`; DB files with `RUN_DB_TESTS=1`).
+2. **At phase completion** run the relevant unit, contract, and database
+   integration suites, plus `npm run lint`, `npm run typecheck`, and
+   `npm run build`. "Relevant" means the suites that exercise the changed
+   modules, their callers, and any suite asserting shapes or behavior the change
+   touches (grep the changed exports and table names under `test/`).
+3. **Full regression** (`npm run validate` and `npm run db:test`) only for:
+   major architectural changes; security-sensitive changes (authentication,
+   authorization, sessions, secrets, abuse controls); payment, settlement,
+   refund, tax, or commercial-calculation integrity; a migration that changes
+   shared tables other suites write; or **before public launch**.
+4. **Do not rerun a whole suite** merely because a test fixture, a timeout, an
+   exact-shape assertion, or documentation was corrected; rerun the affected
+   file(s) only.
+5. Preserve essential coverage, especially authorization, commercial
+   calculations, concurrency, and audit integrity. Do not delete tests to save
+   time without a reviewed proposal.
+6. **Report** the tests selected, why they were sufficient, failures
+   encountered, and the relevant suites deliberately not run.
+
+A migration-bearing phase still rehearses its migration on a disposable MySQL
+with `--sql-require-primary-key=ON` as the restricted migration user (see
+"Production migration constraints") — that is migration safety, not regression
+testing, and is not relaxed by this policy.
