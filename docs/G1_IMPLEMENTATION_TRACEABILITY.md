@@ -13,6 +13,14 @@
 > `817fad6`);
 > Production `affd0fb` (deployment `dpl_6M8b8CexscbV6GdibdXHJ9ey2H4s`, 52
 > migrations). Stripe is TEST only (`STRIPE_MODES = ["TEST"]`).
+>
+> **Deployment update (2026-12-04).** The accumulated backlog — 1.46A / 1.46A-R,
+> 1.46B, 1.46C, SEC-1, and the Market Eligibility Policy — was deployed to
+> Production at `6cc55d6` (57 migrations; the five new ones applied first). Rows
+> below still marked **LOCAL** for those phases are deployed (VERIFIED in the
+> sense of this table: deployed, not exercised). **Phase 1.46D** (governed
+> capsule projection) follows on `main`; it has no migration. Production
+> remains unpublished (no DNS; Vercel Authentication on).
 
 ## Classification
 
@@ -39,16 +47,17 @@ VERIFIED or LOCAL.
 | Immutable snapshot with policy, Offer, authorization, acceptance binding | §17.4 | **VERIFIED** | `TransactionEconomicSnapshot` (Phase 1.46) | — |
 | Snapshot: Seller-defined vs final price, adjustment, shipping components, economics-model marker | §17.4 | **LOCAL** for the model marker and the Offer-version price (Phase 1.46C: `promotedPricingModel`, retail = `P`); APPROVED for adjustment and shipping components | One retail and one shipping amount | 1.46C (model marker) / T2a |
 | Monacado final-price adjustment act | §15, §17.1 | EXTERNAL (D3) → APPROVED after ruling | — | after D3 |
-| **G1-D1:** no Promoter pricing; promoted Listings inherit price from the governing Offer version; Promoter = `C`, Seller = `W − C`, Monacado = `F − W` | §15–§18 | **LOCAL** (Phase 1.46C, committed locally, not pushed) | Seller `P` on the Offer version; Promoter price refused at UI, route, service, projection, and snapshot; Production still runs the spread model (never exercised) until 1.46C is pushed | 1.46C |
-| **D18:** percentage commission on `W_ref` derived from `P` at authoring; `P`, `W_ref`, policy version, rate, rounding, `C` recorded; `C` frozen; fixed commissions kept; legacy not newly promotable | §18, §19, §20.4; D18-1 … D18-5 | **LOCAL** (Phase 1.46C, committed locally, not pushed) | `deriveOfferReferencePricing`; version columns with CHECK + RESTRICT FK; `OFFER_PRICING_PROVENANCE_MISSING` | 1.46C |
+| **G1-D1:** no Promoter pricing; promoted Listings inherit price from the governing Offer version; Promoter = `C`, Seller = `W − C`, Monacado = `F − W` | §15–§18 | **VERIFIED** (Phase 1.46C, deployed `6cc55d6`) | Seller `P` on the Offer version; Promoter price refused at UI, route, service, and snapshot; since 1.46D promoted capsules project at the governing Offer version's `P` (Listing capsule 2.0.0) | 1.46C / 1.46D |
+| **D18:** percentage commission on `W_ref` derived from `P` at authoring; `P`, `W_ref`, policy version, rate, rounding, `C` recorded; `C` frozen; fixed commissions kept; legacy not newly promotable | §18, §19, §20.4; D18-1 … D18-5 | **VERIFIED** (Phase 1.46C, deployed `6cc55d6`) | `deriveOfferReferencePricing`; version columns with CHECK + RESTRICT FK; `OFFER_PRICING_PROVENANCE_MISSING` | 1.46C |
 | **§20.4 / D12:** actual `W` at commitment under the policy then in force; `C > W` → unavailable + Seller notice; `C` never adjusted | §20.4 | **LOCAL** (Phase 1.46C) for single-line commitments (order placement, `beginCheckout`, promoted-Listing activation); the cart-line commitment is CART-1 | `evaluatePromotedPrice`; `OFFER_COMMERCIAL_CONFLICT` obligation | 1.46C / CART-1 |
+| **Governed capsule projection** (1.46C ruling 4: resolve before launch): Offer and promoted Listing capsules carry the Seller price, never Promoter pricing or private economics (§30); legacy versions never publish; ineligible Listings do not project | §15, §18, §30; D15; D18-5 | **LOCAL** (Phase 1.46D) | Offer capsule `3.0.0`; Listing capsule `2.0.0` priced via `readPromotedListingProjectionInputIn`; historical 2.0.0 / 1.0.0 capsules readable, unknown versions rejected. No publication pipeline for Offer or Listing capsules yet | 1.46D |
 | Seller price locus (Product profile vs Listing) | §15 | EXTERNAL (D2) | Listing | — |
 | Per-party payables recorded at sale | §17.5 | **VERIFIED** (TEST) | `ProceedsObligation` per party, `PENDING` | — |
 | Participant activation prerequisites reachable in Production | §5, §7 | **LOCAL** | 1.46A routes, `/account` steps 1–4, `operator:activation-decide`, `ParticipantReadinessAct`; policy acceptance and verification request made atomic by 1.46A-R | 1.46A-R keeps |
 | Monacado underwriting / commerce approval replaces Stripe readiness | §5, §11 | APPROVED (rule); EXTERNAL (D10 process) | `ParticipantCommerceApproval` exists | 1.46B |
-| Remove payment-readiness gates (activation, Product, Offer, Storefront, promoted Listing, risk flag) | §31.7 | APPROVED; **LOCAL** | Activation gate removed by Phase 1.46A completion; Product, Offer, Storefront, promoted Listing gates and the risk flag removed by Phase 1.46B (local, not pushed); payout refused for all until §31.4 eligibility exists | 1.46A completion (activation) / 1.46B (rest) |
-| Remove 1.46A payment commands, capability, acts, UI step | §31.7 | **LOCAL** | Removed by the 1.46A-R commit (not pushed); DB integration suite not yet re-run (local test database lost) | 1.46A-R |
-| Remove Connect adapter, services, contracts, fixtures | §31.7 | APPROVED; **LOCAL** | Removed by Phase 1.46B (local, not pushed); `PaymentProvider` retained for buyer checkout; legacy tables inert (D11) | 1.46B |
+| Remove payment-readiness gates (activation, Product, Offer, Storefront, promoted Listing, risk flag) | §31.7 | APPROVED; **LOCAL** | Activation gate removed by Phase 1.46A completion; Product, Offer, Storefront, promoted Listing gates and the risk flag removed by Phase 1.46B (deployed `6cc55d6`); payout refused for all until §31.4 eligibility exists | 1.46A completion (activation) / 1.46B (rest) |
+| Remove 1.46A payment commands, capability, acts, UI step | §31.7 | **LOCAL** | Removed by the 1.46A-R commit (deployed `6cc55d6`); DB integration suite re-run before deployment | 1.46A-R |
+| Remove Connect adapter, services, contracts, fixtures | §31.7 | APPROVED; **LOCAL** | Removed by Phase 1.46B (deployed `6cc55d6`); `PaymentProvider` retained for buyer checkout; legacy tables inert (D11) | 1.46B |
 | Drop `ParticipantPaymentAccount*` tables | §31.7 | EXTERNAL (D11) | Production had 0 participants at the Phase 1.46 deployment check, so no rows; re-verify row counts and dependencies before removal | 1.46B or later |
 | Double-entry ledger, accounts, sale / refund / dispute postings | §31.2 | APPROVED | None | T2a |
 | Tax-payable accounts and records | §21.1 | APPROVED | Tax transaction records exist (TEST) | T2a |
@@ -90,6 +99,8 @@ CART-1 and MER-1.
 | **1.46A Revision** | Strip payment registration / sync / onboarding-link commands, `participant:payment-account`, `PAYMENT_*` readiness acts, and the `/account` payment step from the unpushed 1.46A work; keep the rest; update its spec | G1 | none until pushed; migration `20261103120000_add_participant_readiness_act` still applied first |
 | **1.46B** | **G1-D1 pricing** (Promoter price removal, Offer-version Seller price and derived `W`, D1 economics, snapshot model marker); commerce eligibility without provider readiness: activation approval, Product activation basis (new migration for `basisPaymentEnabledSince`), Offer, Storefront, promoted Listing, risk flag; remove Connect adapter and services; rewrite fixtures; snapshot listed-vs-final fields if D3 is ruled | G1, 1.46A-R; D10 for live; D11 for table removal | migration first |
 | **1.46C** | **G1-D1 pricing and D18** (as executed — the pricing part 1.46B did not take): Seller `P` on the Offer version, `W_ref` and frozen `C` with policy provenance, Promoter price removed at every boundary, Seller-priced promoted economics and snapshot model marker, `C > W` Seller notice, legacy versions readable but not newly promotable. Brief: [`PHASE_1_46C_SELLER_PRICE_AND_COMMISSION_BASIS.md`](PHASE_1_46C_SELLER_PRICE_AND_COMMISSION_BASIS.md) | 1.46B; D18 ruling | additive migration `20261205120000_offer_seller_price_and_commission_basis` — **apply to Production before pushing** |
+| **1.46D** | **Governed capsule projection**: Offer capsule `3.0.0` (Seller price, no commission), Listing capsule `2.0.0` (promoted priced by the governing Offer version via the server gate; names Offer and Seller); historical shapes readable. Brief: [`PHASE_1_46D_GOVERNED_CAPSULE_PROJECTION.md`](PHASE_1_46D_GOVERNED_CAPSULE_PROJECTION.md) | 1.46C | none (no migration) |
+| **1.46E** | Durable Unavailable Listing state; idempotent commercial-conflict handling (1.46C ruling 6) | 1.46C | to be scoped |
 | **First TEST promoted sale** | Production Stripe TEST configuration; operator runbook | 1.46B, 1.46C, CART-1 deployed | test data only |
 | **T2a** | Ledger, accounts, sale / refund / dispute / tax / shipping postings, backfill from snapshots, wholesale purchase record | G1 | additive migration |
 | **T2b** | Settlement Policy, frozen schedules, release evaluator, reserves, holdbacks | T2a; D5 values before live | additive |
@@ -118,10 +129,13 @@ It does not wait for T2, shipping, or tax filing work.
 > Eligibility branch). Those remain open; the first TEST promoted sale still
 > needs G1-D1. See `PARTICIPANT_AND_PAYMENT_READINESS.md` §6.
 >
-> **Phase 1.46C (local, committed, not pushed, 2026-12-04)** delivered the G1-D1 pricing
+> **Phase 1.46C (deployed at `6cc55d6`, 2026-12-04)** delivered the G1-D1 pricing
 > work and D18. See
 > [`PHASE_1_46C_SELLER_PRICE_AND_COMMISSION_BASIS.md`](PHASE_1_46C_SELLER_PRICE_AND_COMMISSION_BASIS.md).
-> The US-eligibility facts remain with the Market Eligibility branch. It proves checkout,
+> The US-eligibility facts remain with the Market Eligibility branch.
+>
+> **Phase 1.46D** resolved 1.46C's temporary capsule refusal (ruling 4). See
+> [`PHASE_1_46D_GOVERNED_CAPSULE_PROJECTION.md`](PHASE_1_46D_GOVERNED_CAPSULE_PROJECTION.md). It proves checkout,
 payment confirmation, the snapshot, and `PENDING` obligations. It is **not** a
 reconciled, released, or disbursed transaction (Contract §32), and no custody,
 check, or clearing event is simulated.
@@ -130,7 +144,7 @@ check, or clearing event is simulated.
 
 ## G1-D1 implementation impact (Promoter pricing authority)
 
-Discovery against `48019a2`. **Implemented by Phase 1.46C** (local; see its
+Discovery against `48019a2`. **Implemented by Phase 1.46C** (deployed `6cc55d6`; see its
 brief) — read the rest of this section as the discovery record. Two points
 differ from it as executed: the Offer records `W_ref` and its policy version as
 **provenance for `C`** (D18, ruled after this discovery) while `W` itself is
@@ -274,7 +288,7 @@ Contract §8.1–§8.4, §15, §17.1, §17.3, §18–§20.9, §28 (G1-M, 2026-11
 
 | Requirement | Contract | Implemented today | Phase |
 | --- | --- | --- | --- |
-| Commission fixed per Offer version, never follows `W` | §18, §20.4 | **Local (1.46C)** — `C` frozen on the version, computed on `W_ref` (D18); the deployed Production path still applies the rate per sale until 1.46C is pushed | 1.46C |
+| Commission fixed per Offer version, never follows `W` | §18, §20.4 | **Yes (1.46C, deployed `6cc55d6`)** — `C` frozen on the version, computed on `W_ref` (D18) | 1.46C |
 | `C > W` resolved only by a new Offer version; no restore over unrelated blocks | §20.4 | **No** | CART-1 |
 | Multi-item, multi-Seller, multi-Promoter, multi-quantity cart; one payment | §20.8 | **No** — Order binds one Listing; Stripe sends one `quantity: 1` line named "Monacado order" (`stripe-buyer-payment-adapter.ts:94, 261-271`) | CART-1 |
 | Commitment lots; LIFO reductions | §20.3 | **No** | CART-1 |
@@ -384,7 +398,7 @@ Contract §8.1–§8.4, §15, §17.1, §17.3, §18–§20.9, §28 (G1-M, 2026-11
 
 1. **Stripe shipping allow-list:** `DEFAULT_SHIPPING_COUNTRIES` includes CA, GB, IE, AU and NZ, which contradicts §8.1. Fix in CART-1. This is code-only and non-migration, but it changes Production behavior when pushed.
 2. **Billing country:** it is unrestricted. A US billing check is needed (CART-1).
-3. **Commission basis:** commission is computed on the per-sale `W`. That conflicts with §18 as amended. **Resolved locally by Phase 1.46C** (frozen `C` on `W_ref`, D18); Production unchanged until pushed.
+3. **Commission basis:** commission is computed on the per-sale `W`. That conflicts with §18 as amended. **Resolved by Phase 1.46C** (frozen `C` on `W_ref`, D18), deployed at `6cc55d6`.
 4. **One-row-per-Order uniques:** the single-line Order, the snapshot and the evidence uniques conflict with §20.8 (CART-1).
 5. **Single Stripe line:** the single "Monacado order" Stripe line and the single tax line conflict with per-line attribution (CART-1).
 6. **Risk outcomes:** `RISK_DECISIONS = ["ALLOW","DENY"]` lacks `VERIFY` / `REVIEW`, and decisions are not persisted (MER-1b).

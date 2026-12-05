@@ -1580,11 +1580,12 @@ describeDb("Listing persistence (Phase 0M.7)", () => {
     expect(serialized).not.toContain("pricedAt");
   });
 
-  it("46. a persisted PROMOTED version is never projected — no Promoter price is ever published (1.46C, G1-D1)", async () => {
-    /* Before 1.46C this published the Promoter's retail (and no Offer
-       reference, 0M.4B). A promoted Listing now sells at the Seller-defined
-       price, which the pure projection is never given, so every promoted
-       version — this legacy one included — is refused outright. */
+  it("46. a persisted LEGACY promoted version is never projected — no Promoter price is ever published (1.46C/D, G1-D1)", async () => {
+    /* Before 1.46C this published the Promoter's retail. Since 1.46D a promoted
+       capsule is priced only by the server gate's governing Offer version, and a
+       legacy 0M.7 placement — bound to a wholesale Offer version with no P —
+       never projects (D18-5). Package-promoted projection is proven against
+       the real gate in offer-capsule-projection-1-46d.integration. */
     const { snapshot } = await seedPromoted();
     await forceActive(snapshot.record.internalListingId);
     const persisted = await getCurrentSourceVersion(snapshot.record.internalListingId, { db });

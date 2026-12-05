@@ -100,8 +100,10 @@ export const MONACADO_TERMS: readonly OntologyTerm[] = [
   // terms rather than a reuse that would quietly change their meaning.
   { term: "commercialState", iri: `${MON_NS}commercialState`, kind: "property", source: "monacado", description: "Public commercial state of the Offer, derived from authoritative lifecycle and availability." },
   { term: "price", iri: `${MON_NS}price`, kind: "property", source: "monacado", description: "Container for the Offer's public price terms." },
-  { term: "priceType", iri: `${MON_NS}priceType`, kind: "property", source: "monacado", description: "FREE or PAID." },
-  { term: "wholesalePriceMinorUnits", iri: `${MON_NS}wholesalePriceMinorUnits`, kind: "property", source: "monacado", description: "Wholesale price — what the creator is owed — as a positive integer in minor currency units. Not the buyer-facing retail price, which a Promoter sets on a Listing." },
+  { term: "priceType", iri: `${MON_NS}priceType`, kind: "property", source: "monacado", description: "SELLER_DEFINED (Offer capsule 3.0.0); FREE or PAID in the historical 2.0.0 shape." },
+  { term: "wholesalePriceMinorUnits", iri: `${MON_NS}wholesalePriceMinorUnits`, kind: "property", source: "monacado", description: "Historical (Offer capsule 2.0.0): the Seller-entered wholesale price as a positive integer in minor currency units. Superseded by sellerPriceMinorUnits (G1-D1); no 3.0.0 capsule carries it." },
+  { term: "sellerPriceMinorUnits", iri: `${MON_NS}sellerPriceMinorUnits`, kind: "property", source: "monacado", description: "Offer capsule 3.0.0: the Seller-defined price P of the Offer version, a positive integer in minor currency units. The Seller's commercial term — not Monacado's final Buyer price, which a Listing states." },
+  { term: "sellerPriceCurrency", iri: `${MON_NS}sellerPriceCurrency`, kind: "property", source: "monacado", description: "ISO 4217 currency of the Seller-defined price." },
   { term: "wholesalePriceCurrency", iri: `${MON_NS}wholesalePriceCurrency`, kind: "property", source: "monacado", description: "Currency of the wholesale price." },
   { term: "commission", iri: `${MON_NS}commission`, kind: "property", source: "monacado", description: "Container for the seller-offered promoter commission terms." },
   { term: "commissionMethod", iri: `${MON_NS}commissionMethod`, kind: "property", source: "monacado", description: "PERCENT_OF_WHOLESALE or FIXED_AMOUNT. The commission basis is always the wholesale price." },
@@ -141,6 +143,13 @@ export const MONACADO_TERMS: readonly OntologyTerm[] = [
   { term: "sale", iri: `${MON_NS}sale`, kind: "property", source: "monacado", description: "Container for a seller-direct Listing's scheduled sale: the sale price and the interval it applies over." },
   { term: "offeredProduct", iri: `${MON_NS}offeredProduct`, kind: "property", source: "monacado", description: "The Product Node this Listing sells. Distinct from schema:itemOffered, which names an Offer's Product." },
   { term: "listedInStorefront", iri: `${MON_NS}listedInStorefront`, kind: "property", source: "monacado", description: "The Storefront Node this Listing appears in." },
+  // Phase 1.46D — Listing capsule 2.0.0: a promoted Listing presents the
+  // Seller-defined price of its governing Offer version, says so, and names the
+  // Offer and the Seller beside the Promoter that operates it.
+  { term: "priceBasis", iri: `${MON_NS}priceBasis`, kind: "property", source: "monacado", description: "What a promoted Listing's price is: SELLER_DEFINED_OFFER_PRICE — the Seller-defined price of the governing Offer version, never a Promoter-set price." },
+  { term: "governingOfferVersion", iri: `${MON_NS}governingOfferVersion`, kind: "property", source: "monacado", description: "The exact Offer version whose Seller-defined price a promoted Listing presents." },
+  { term: "pricedByOffer", iri: `${MON_NS}pricedByOffer`, kind: "property", source: "monacado", description: "The Offer Node whose Seller-defined price a promoted Listing presents." },
+  { term: "sellerAuthority", iri: `${MON_NS}sellerAuthority`, kind: "property", source: "monacado", description: "The Seller's approved public authority Node behind a promoted Listing — the author of its price." },
 ];
 
 export const ALL_TERMS: readonly OntologyTerm[] = [

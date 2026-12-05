@@ -1,7 +1,14 @@
-# Offer Capsule Projection Shape (Phase 0M.2B, corrected by 0M.2C)
+# Offer Capsule Projection Shape (Phase 0M.2B, corrected by 0M.2C; 3.0.0 since Phase 1.46D)
 
 > **G1-D1 (2026-11-05).** References to a Promoter retail price or spread are
 > superseded (Contract §15, §18).
+
+> **Phase 1.46D — current shape is Offer capsule `3.0.0`.** The capsule
+> publishes the Seller-defined price `P` and nothing derived from it; it no
+> longer publishes a wholesale price or commission terms. See **§6b**, which
+> supersedes §4's `price`/`commission` bullets, §6's wholesale/commission
+> subsection, and §6a's version pin. §6 and §6a remain as the record of the
+> historical `2.0.0` shape, which stays readable (§6b).
 
 Status: **binding** for the Offer projection. Subordinate to
 [`TRANSACTIONAL_TRUTH_AND_CAPSULE_PROJECTION_ADR.md`](TRANSACTIONAL_TRUTH_AND_CAPSULE_PROJECTION_ADR.md)
@@ -254,6 +261,65 @@ invalid context, a mismatched binding, or an ineligible Offer produces a bounded
 `OfferProjectionError` — never a best-effort capsule. A source that cannot be
 projected is one someone must fix at the source.
 
+## 6b. Offer capsule 3.0.0 — the Seller-defined price (Phase 1.46D)
+
+**Authority:** Contract §15, §18, §30 (private economics are not public
+AgentNet truth); G1-D1; D18-1 … D18-5; the Phase 1.46C ruling that the capsule
+refusal must be resolved before launch.
+
+Since Phase 1.46C every new Offer version records the Seller-defined price `P`;
+`W_ref`, the policy identity, and the frozen commission `C` are recorded with it
+as **provenance for `C`** and are private. Phase 1.46D revises the shape so a
+compliant version projects again:
+
+```
+data: {
+  commercialState,                       // unchanged (§5)
+  price: { priceType: "SELLER_DEFINED",
+           sellerPriceMinorUnits,        // P, integer minor units
+           sellerPriceCurrency },        // structural currency
+  promotable: boolean,                   // whether the Seller offers promotion
+  validFrom?, validThrough?,             // SCHEDULED_PROMOTION window only
+  relationships: { itemOffered, offeredBy }
+}
+```
+
+- **No `commission` member.** With `P` public, a commission rate plus its
+  calculated amount would let any reader recover `W_ref`, the Monacado
+  reference margin, and the Seller's net — all private (§30). Promoters see
+  their commission on the authenticated Offer package, read from the relational
+  record; that is not a projection. Two versions differing only in commission
+  terms therefore produce the **same** public claim set and hash.
+- **No `W_ref`, policy identity or version, rounding basis, `C`, Seller
+  proceeds, or Monacado retained amount** — schema-refused, not merely omitted.
+- **F = P** (D3 open): the published price is the Seller's price; no Monacado
+  adjustment exists to publish.
+- **Pricing provenance** is the capsule's existing `metadata.provenance`: the
+  exact `offerSourceRecordId` and `sourceRecordVersion` whose recorded `P` this
+  is, plus `generatorVersion` = the mapping version.
+
+**Eligibility to project** (in order): the context and source version parse;
+the bindings match; the recorded `offerLifecycle` is eligible (§5); the version
+**has compliant Seller pricing** (`SELLER_DEFINED` with its recorded reference
+pricing) — otherwise `UNSUPPORTED_PRICE_MODEL`. A legacy `PAID` or `FREE`
+version is **never** projected as `3.0.0`; its `wholesalePriceMinorUnits` is
+never reinterpreted as `P` (D18-5), and nothing is converted.
+
+**Versions.**
+
+| | value | rule |
+| --- | --- | --- |
+| capsule version | exactly `3.0.0` | `< 3` → `STALE_CAPSULE_MAJOR_VERSION` (2.0.0 included); `4.x`, `3.1.0`, `3.0.1` → `UNSUPPORTED_CAPSULE_VERSION` |
+| mapping version | exactly `offer-projection/3.0.0` | anything else → `UNSUPPORTED_MAPPING_VERSION` |
+
+**Historical readability.** `validateOfferCapsuleProjection` dispatches on
+`metadata.version`: `3.0.0` → the current schema; `2.0.0` → the preserved
+historical wholesale schema (`LegacyOfferCapsuleProjectionV2`), reported as
+`version: "2.0.0"`; **any other version is rejected explicitly**
+("unsupported Offer capsule version"), never read best-effort. A capsule is
+never read under a shape it does not claim (2.0.0 data labelled 3.0.0 fails, and
+vice versa). No Offer capsule was ever published, so nothing is republished.
+
 ## 7. Provenance is represented, not created
 
 The projection restates facts the database already holds:
@@ -313,6 +379,10 @@ extension bags; and Product descriptive content.
 > every level.
 
 ## 10. Ontology additions
+
+> **Phase 1.46D** adds `sellerPriceMinorUnits` and `sellerPriceCurrency`;
+> `priceType` and `wholesalePriceMinorUnits` are retained to keep 2.0.0
+> capsules interpretable.
 
 Fifteen terms, the minimum the shape requires — five reused from schema.org
 (`Offer`, `itemOffered`, `priceCurrency`, `validFrom`, `validThrough`) and ten

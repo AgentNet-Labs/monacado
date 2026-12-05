@@ -75,6 +75,8 @@ export const COMMERCE_CONTEXT = {
   price: "mon:price",
   priceType: "mon:priceType",
   wholesalePriceMinorUnits: "mon:wholesalePriceMinorUnits",
+  sellerPriceMinorUnits: "mon:sellerPriceMinorUnits",
+  sellerPriceCurrency: "mon:sellerPriceCurrency",
   wholesalePriceCurrency: "mon:wholesalePriceCurrency",
   commission: "mon:commission",
   commissionMethod: "mon:commissionMethod",
@@ -98,6 +100,10 @@ export const COMMERCE_CONTEXT = {
   sale: "mon:sale",
   offeredProduct: { "@id": "mon:offeredProduct", "@type": "@id" },
   listedInStorefront: { "@id": "mon:listedInStorefront", "@type": "@id" },
+  priceBasis: "mon:priceBasis",
+  governingOfferVersion: "mon:governingOfferVersion",
+  pricedByOffer: { "@id": "mon:pricedByOffer", "@type": "@id" },
+  sellerAuthority: { "@id": "mon:sellerAuthority", "@type": "@id" },
 } as const;
 
 /** Reference IRI a capsule places in `@context` (design target). */

@@ -1,5 +1,8 @@
 /**
- * Listing Capsule Projection Shape tests (Phase 0M.4B).
+ * Listing Capsule Projection Shape tests (Phase 0M.4B; Listing capsule 2.0.0
+ * since Phase 1.46D — a promoted Listing projects at the governing Offer
+ * version's Seller-defined price supplied by the server gate, never at its own
+ * legacy Promoter retail; see the "Phase 1.46D" block at the end).
  *
  * Offline: no database, no network, no clock. Every instant is supplied.
  *
@@ -16,8 +19,12 @@ import { z } from "zod";
 import { canonicalJsonString } from "../src/contracts/integrity/canonical-json";
 import { FORBIDDEN_INTERNAL_ID_PREFIXES } from "../src/contracts/capsule/internal-identifiers";
 import {
+  LEGACY_LISTING_CAPSULE_SHAPE_VERSION,
+  LISTING_CAPSULE_SHAPE_VERSION,
   LISTING_TYPE,
+  LegacyListingCapsuleProjectionV1,
   ListingCapsuleDataBase,
+  PUBLIC_PROMOTED_RELATIONSHIP_FIELDS,
   ListingCapsuleProjection,
   NEVER_IN_LISTING_CAPSULE,
   PUBLIC_LISTING_CAPSULE_FIELDS,
@@ -46,8 +53,10 @@ import {
   type ListingSourceVersion,
 } from "../src/contracts/marketplace/listing-source";
 import {
+  syntheticLegacyPromotedListingSourceVersion,
   syntheticListingProjectionContext,
   syntheticListingSourceVersion,
+  syntheticPromotedListingProjectionContext,
   syntheticPromotedListingSourceVersion,
 } from "../src/contracts/fixtures/synthetic-listing";
 
@@ -95,6 +104,22 @@ const upstream = (overrides: Record<string, unknown> = {}) =>
     upstream: { ...syntheticListingProjectionContext().upstream, ...overrides },
   });
 
+/** The server gate's result: the governing Offer version's P = 99.00 (fixture). */
+const promotedContext = (overrides: Partial<ProjectionContext> = {}): ProjectionContext => ({
+  ...syntheticPromotedListingProjectionContext(),
+  ...overrides,
+});
+
+const expectRefused = (fn: () => unknown, code = "NOT_PROJECTION_ELIGIBLE"): void => {
+  try {
+    fn();
+    throw new Error("expected a projection error");
+  } catch (error) {
+    expect(error).toBeInstanceOf(ListingProjectionError);
+    expect((error as ListingProjectionError).code).toBe(code);
+  }
+};
+
 const project = (
   sourceVersion: ListingSourceVersion = seller(),
   ctx: ProjectionContext = context(),
@@ -119,19 +144,22 @@ describe("1/2. both Listing types project", () => {
     expect(capsule.data.listingType).toBe("SELLER_DIRECT");
   });
 
-  it("2. a promoted source version is REFUSED — no promoted capsule may carry a Promoter price (Phase 1.46C, G1-D1)", () => {
-    /* Before 1.46C this published the Promoter's retail. A promoted Listing now
-       sells at the governing Offer version's Seller-defined price, which this
-       pure projection is never given — so every promoted shape is refused,
-       legacy included, until a governed shape revision binds the Seller price. */
-    try {
-      project(promoted());
-      throw new Error("expected a projection error");
-    } catch (error) {
-      expect(error).toBeInstanceOf(ListingProjectionError);
-      expect((error as ListingProjectionError).code).toBe("NOT_PROJECTION_ELIGIBLE");
-      expect((error as ListingProjectionError).reason).toBe("NOT_BUYER_ACTIVE");
-    }
+  it("2. a promoted source version projects at the governing Offer's Seller price (Phase 1.46D)", () => {
+    const capsule = project(promoted(), promotedContext());
+    const validation = validateListingCapsuleProjection(capsule);
+    expect(validation.ok, validation.errors?.join("; ")).toBe(true);
+    expect(validation.version).toBe("2.0.0");
+    expect(capsule.data.listingType).toBe("PROMOTED");
+    expect(capsule.data.price).toEqual({
+      basePrice: 9_900,
+      priceCurrency: "USD",
+      priceBasis: "SELLER_DEFINED_OFFER_PRICE",
+      governingOfferVersion: "4",
+    });
+  });
+
+  it("2b. without the server gate's price a promoted Listing is refused (Phase 1.46C/D)", () => {
+    expectRefused(() => project(promoted()));
   });
 
   it("carries exactly the four ANS top-level members", () => {
@@ -147,10 +175,13 @@ describe("1/2. both Listing types project", () => {
   });
 
   it("pins the capsule and mapping versions", () => {
-    expect(SUPPORTED_LISTING_CAPSULE_VERSION).toBe("1.0.0");
-    expect(LISTING_PROJECTION_MAPPING_VERSION).toBe("listing-projection/1.0.0");
+    expect(SUPPORTED_LISTING_CAPSULE_VERSION).toBe("2.0.0");
+    expect(LISTING_CAPSULE_SHAPE_VERSION).toBe("2.0.0");
+    expect(LISTING_PROJECTION_MAPPING_VERSION).toBe("listing-projection/2.0.0");
     for (const [field, value] of [
-      ["capsuleVersion", "2.0.0"],
+      ["capsuleVersion", "1.0.0"],
+      ["capsuleVersion", "2.1.0"],
+      ["mappingVersion", "listing-projection/1.0.0"],
       ["mappingVersion", "listing-projection/9.9.9"],
     ] as const) {
       try {
@@ -209,7 +240,7 @@ describe("3-5. mapping is deterministic and order-independent", () => {
     expect(ok.matches).toBe(true);
     expect(ok.storedContentHashConsistent).toBe(true);
 
-    const tampered = { ...capsule, data: { ...capsule.data, listingType: "PROMOTED" as const } };
+    const tampered = { ...capsule, data: { ...capsule.data, listingType: "PROMOTED" as const } } as never;
     const bad = verifyListingCapsuleProjection({
       sourceVersion: seller(),
       context: context(),
@@ -398,26 +429,24 @@ describe("1-11. public price semantics are self-describing across time", () => {
 
   it("3/4/5. sale price, start, and end are public only for SELLER_DIRECT", () => {
     // The promoted price schema has no member for any of them.
-    expect([...PUBLIC_PROMOTED_PRICE_FIELDS]).toEqual(["basePrice", "priceCurrency"]);
+    expect([...PUBLIC_PROMOTED_PRICE_FIELDS]).toEqual(["basePrice", "priceCurrency", "priceBasis", "governingOfferVersion"]);
     expect(
       PublicPromotedPrice.safeParse({
         basePrice: 100,
         priceCurrency: "USD",
+        priceBasis: "SELLER_DEFINED_OFFER_PRICE",
+        governingOfferVersion: "1",
         sale: { salePrice: 50, validFrom: "2026-01-01T00:00:00.000Z", validThrough: "2026-02-01T00:00:00.000Z" },
       }).success,
     ).toBe(false);
   });
 
-  it("6/7. a promoted Listing publishes NO Promoter price — it is refused before any price is mapped (1.46C)", () => {
-    /* The fixture's legacy placement carries a Promoter retail of 12500. */
-    expect(() => project(promoted())).toThrow(ListingProjectionError);
-    let published: unknown = null;
-    try {
-      published = project(promoted());
-    } catch {
-      /* refused */
-    }
-    expect(published).toBeNull();
+  it("6/7. a promoted Listing publishes the Seller's Offer price — never the Promoter retail planted on it (1.46D)", () => {
+    /* The fixture's placement carries a legacy Promoter retail of 12500. */
+    const capsule = project(promoted(), promotedContext());
+    expect(capsule.data.price.basePrice).toBe(9_900);
+    expect(JSON.stringify(capsule)).not.toContain("12500");
+    expect(Object.keys(capsule.data.price)).not.toContain("sale");
   });
 
   it("8. the helper uses the ordinary price before the sale", () => {
@@ -465,7 +494,12 @@ describe("1-11. public price semantics are self-describing across time", () => {
   });
 
   it("the helper reports no active sale for a promoted price", () => {
-    const price = PublicPromotedPrice.parse({ basePrice: 12_500, priceCurrency: "USD" });
+    const price = PublicPromotedPrice.parse({
+      basePrice: 12_500,
+      priceCurrency: "USD",
+      priceBasis: "SELLER_DEFINED_OFFER_PRICE",
+      governingOfferVersion: "2",
+    });
     expect(
       effectivePublicListingPrice({ price, now: "2026-03-03T00:00:00.000Z" }),
     ).toEqual({ effectivePriceMinorUnits: 12_500, priceCurrency: "USD", saleActive: false });
@@ -641,10 +675,10 @@ describe("23-38. no private economics, checkout amounts, or operational data", (
     }
   });
 
-  it("carries no Offer relationship at all", () => {
-    /* Deliberate: the Offer capsule publishes its own wholesale price, so a
-       reference here would let a consumer subtract it from this retail price and
-       recover the promoter's spread — a figure that is explicitly not public. */
+  it("a seller-direct capsule carries no Offer relationship at all", () => {
+    /* Unchanged for seller-direct. A promoted capsule names its Offer since
+       1.46D (see the Phase 1.46D block): the Offer capsule 3.0.0 publishes only
+       the same Seller price, and the spread is identically zero. */
     expect(Object.keys(project(seller()).data.relationships)).toEqual([
       "offeredProduct",
       "listedInStorefront",
@@ -882,5 +916,126 @@ describe("the public allow-list is the privacy boundary", () => {
       recordedAt: "provenance only (acquiredAt)",
     };
     expect(Object.keys(disposition).sort()).toEqual(Object.keys(seller()).sort());
+  });
+});
+
+// — Phase 1.46D — governed promoted projection —
+
+describe("Phase 1.46D — a promoted capsule is priced only by the governing Offer version", () => {
+  it("names the Offer, the Seller, and the Promoter operating the Listing", () => {
+    const capsule = project(promoted(), promotedContext());
+    expect(Object.keys(capsule.data.relationships)).toEqual([...PUBLIC_PROMOTED_RELATIONSHIP_FIELDS]);
+    const commerce = syntheticPromotedListingProjectionContext().promotedCommerce!;
+    expect(capsule.data.relationships).toMatchObject({
+      operatedBy: syntheticListingProjectionContext().controllerBinding.controllerAuthorityNode,
+      pricedByOffer: commerce.offerBinding.offerNode,
+      sellerAuthority: commerce.sellerBinding.sellerAuthorityNode,
+    });
+  });
+
+  it("the placement's own retail never moves the capsule: any legacy value, or none, yields the same artifact", () => {
+    const baseline = project(promoted(), promotedContext());
+    for (const retail of [null, { retailPriceMinorUnits: 1, retailPriceCurrency: "USD" }, { retailPriceMinorUnits: 999_999, retailPriceCurrency: "EUR" }]) {
+      const other = project(
+        promoted({ placement: { listingType: "PROMOTED", termsBasis: "PROMOTION_PACKAGE", retail } as never }),
+        promotedContext(),
+      );
+      expect(other.metadata.contentHash).toBe(baseline.metadata.contentHash);
+    }
+  });
+
+  it("a different governing price or Offer version is a different capsule", () => {
+    const baseline = project(promoted(), promotedContext()).metadata.contentHash;
+    const commerce = syntheticPromotedListingProjectionContext().promotedCommerce!;
+    for (const change of [{ sellerPriceMinorUnits: 9_000 }, { governingOfferVersion: "5" }]) {
+      const ctx = promotedContext({ promotedCommerce: { ...commerce, ...change } });
+      expect(project(promoted(), ctx).metadata.contentHash).not.toBe(baseline);
+    }
+  });
+
+  it("a legacy 0M.7 promoted placement never projects, even with a gate result", () => {
+    expectRefused(() => project(syntheticLegacyPromotedListingSourceVersion(), promotedContext()));
+    expectRefused(() => project(syntheticLegacyPromotedListingSourceVersion(), context()));
+  });
+
+  it("promoted pricing on a seller-direct Listing, or a Seller who operates the Listing, is a binding mismatch", () => {
+    expectRefused(() => project(seller(), promotedContext()), "PROMOTED_COMMERCE_BINDING_MISMATCH");
+    const commerce = syntheticPromotedListingProjectionContext().promotedCommerce!;
+    const selfPromoted = promotedContext({
+      promotedCommerce: {
+        ...commerce,
+        sellerBinding: { ...commerce.sellerBinding, sellerParticipantId: promoted().controllingParticipantId },
+      },
+    });
+    expectRefused(() => project(promoted(), selfPromoted), "PROMOTED_COMMERCE_BINDING_MISMATCH");
+  });
+
+  it("every upstream block still refuses a gate-priced promoted Listing as purchasable", () => {
+    const blocks: Array<Record<string, unknown>> = [
+      { productAvailability: "unavailable" },
+      { storefrontLifecycle: "SUSPENDED" },
+      { storefrontVisibility: "PRIVATE" },
+      { storefrontGoLiveApproval: "NOT_APPROVED" },
+      { controllingParticipantStatus: "SUSPENDED" },
+      { controllingRoleStatus: "REVOKED" },
+    ];
+    for (const block of blocks) {
+      const ctx = promotedContext({ upstream: { ...syntheticListingProjectionContext().upstream, ...block } as never });
+      expectRefused(() => project(promoted(), ctx));
+    }
+    expectRefused(() => project(promoted({ lifecycle: "WITHDRAWN" }), promotedContext()));
+  });
+
+  it("the gate result carries no economics, and the capsule publishes none", () => {
+    expect(
+      ListingProjectionContext.safeParse({
+        ...promotedContext(),
+        promotedCommerce: { ...promotedContext().promotedCommerce!, sellerFundedCommissionMinorUnits: 100 },
+      }).success,
+    ).toBe(false);
+    const serialized = JSON.stringify(project(promoted(), promotedContext())).toLowerCase();
+    for (const hidden of ["wholesale", "commission", "proceeds", "spread", "retained", "policyid", "policyversion", "reference"]) {
+      expect(serialized, hidden).not.toContain(hidden);
+    }
+  });
+
+  it("a historical 1.0.0 Promoter-priced capsule stays readable as exactly what it is, and never as 2.0.0", () => {
+    const current = project(promoted(), promotedContext());
+    const historical = {
+      ...current,
+      metadata: { ...current.metadata, version: LEGACY_LISTING_CAPSULE_SHAPE_VERSION },
+      data: {
+        listingType: "PROMOTED",
+        price: { basePrice: 12_500, priceCurrency: "USD" },
+        relationships: {
+          offeredProduct: current.data.relationships.offeredProduct,
+          listedInStorefront: current.data.relationships.listedInStorefront,
+          operatedBy: current.data.relationships.operatedBy,
+        },
+      },
+    };
+    const read = validateListingCapsuleProjection(historical);
+    expect(read.ok, read.errors?.join("; ")).toBe(true);
+    expect(read.version).toBe("1.0.0");
+    expect(LegacyListingCapsuleProjectionV1.safeParse(historical).success).toBe(true);
+    expect(validateListingCapsuleProjection({ ...historical, metadata: { ...historical.metadata, version: "2.0.0" } }).ok).toBe(false);
+    expect(validateListingCapsuleProjection({ ...current, metadata: { ...current.metadata, version: "1.0.0" } }).ok).toBe(false);
+  });
+
+  it("an unknown capsule version is rejected explicitly", () => {
+    const current = project();
+    for (const version of ["0.9.0", "1.1.0", "2.0.1", "3.0.0"]) {
+      const result = validateListingCapsuleProjection({ ...current, metadata: { ...current.metadata, version } });
+      expect(result.ok).toBe(false);
+      expect(result.errors?.[0]).toContain("unsupported Listing capsule version");
+    }
+  });
+
+  it("is deterministic and verifies against its own re-derivation", () => {
+    const capsule = project(promoted(), promotedContext());
+    expect(JSON.stringify(project(promoted(), promotedContext()))).toBe(JSON.stringify(capsule));
+    expect(
+      verifyListingCapsuleProjection({ sourceVersion: promoted(), context: promotedContext(), capsule }).matches,
+    ).toBe(true);
   });
 });

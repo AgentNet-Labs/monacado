@@ -1,10 +1,9 @@
 # Phase 1.46C — Seller-defined price and the commission basis
 
-> **Status: implemented and committed locally** on `main` (parent `d71bdd8`), with the
-> local migration applied to the persistent local database. **Not pushed. No
-> Production migration, deployment, DNS, or Vercel change.** The migration is
-> additive and must be applied to Production *before* the application commit is
-> pushed (CLAUDE.md, "Migration-bearing releases").
+> **Status: deployed.** Committed as `5601295` (parent `d71bdd8`) and deployed
+> to Production at `6cc55d6` on 2026-12-04, its migration applied to Production
+> first. Production remains unpublished (no DNS; Vercel Authentication on).
+> §8.1 (the capsule refusal) was resolved by Phase 1.46D.
 >
 > **Authority.** [`MONACADO_PROJECT_CONTRACT.md`](MONACADO_PROJECT_CONTRACT.md)
 > §15, §17–§18, §19, §20.4; the **G1-D1** ruling (Promoter pricing authority);
@@ -152,9 +151,11 @@ local database (`migrate status`: up to date).
 
 ## 8. Known limits (fix later, not in scope)
 
-1. **No public promoted Listing capsule** and no Offer capsule for a
+1. ~~**No public promoted Listing capsule** and no Offer capsule for a
    Seller-defined version until a governed **Capsule Projection Shape**
-   revision binds the Seller price. Nothing publishes either today.
+   revision binds the Seller price.~~ **Resolved by Phase 1.46D** (Offer
+   capsule `3.0.0`, Listing capsule `2.0.0`;
+   [`PHASE_1_46D_GOVERNED_CAPSULE_PROJECTION.md`](PHASE_1_46D_GOVERNED_CAPSULE_PROJECTION.md)).
 2. **No "Unavailable" Listing state.** A `C > W` conflict is a gate refusal, and the
    Listing is not marked. CART-1 adds the Listing state (Contract §20.4, CART-1 scope).
 3. The obligation is the notice. There is **no email delivery** for

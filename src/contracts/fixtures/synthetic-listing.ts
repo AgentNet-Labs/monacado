@@ -32,12 +32,15 @@ const PARTICIPANT = body("0M4BPART");
 const ACTOR = body("0M4BACTOR");
 const OFFER = body("0M4BOFFER");
 const OFFER_SREC = body("0M4BOFFERSREC");
+const SELLER = body("146DSE11ER");
 
 const LISTING_NODE = body("0M4BNODELSTNG");
 const PRODUCT_NODE = body("0M4BNODEPRDCT");
 const STOREFRONT_NODE = body("0M4BNODESTFRNT");
 const AUTHORITY_NODE = body("0M4BNODEAUTH");
 const CAPSULE = body("0M4BCAPSULELSTNG");
+const OFFER_NODE = body("146DN0DE0FFER");
+const SELLER_NODE = body("146DN0DESE11ER");
 
 /** A seller-direct Listing running a temporary sale. */
 export function syntheticListingSourceVersion(): ListingSourceVersion {
@@ -69,8 +72,42 @@ export function syntheticListingSourceVersion(): ListingSourceVersion {
   };
 }
 
-/** A promoted Listing bound to an accepted Offer source version. */
+/**
+ * A package-based promoted Listing (Phase 1.45 shape) carrying a LEGACY
+ * Promoter-entered retail of 125.00 — planted so a projection can be shown never
+ * to read it (G1-D1, Phase 1.46C/D).
+ */
 export function syntheticPromotedListingSourceVersion(): ListingSourceVersion {
+  return {
+    ...syntheticListingSourceVersion(),
+    placement: {
+      listingType: "PROMOTED",
+      termsBasis: "PROMOTION_PACKAGE",
+      retail: { retailPriceMinorUnits: 12_500, retailPriceCurrency: "USD" },
+    },
+  };
+}
+
+/**
+ * The server gate's result for that Listing (Phase 1.46D): the governing Offer
+ * version's Seller-defined price, 99.00, and the Offer and Seller it binds. The
+ * Seller is a different participant from the Promoter operating the Listing.
+ */
+export function syntheticPromotedListingProjectionContext(): ListingProjectionContext {
+  return {
+    ...syntheticListingProjectionContext(),
+    promotedCommerce: {
+      governingOfferVersion: "4",
+      sellerPriceMinorUnits: 9_900,
+      sellerPriceCurrency: "USD",
+      offerBinding: { offerNode: `an:node:${OFFER_NODE}`, internalOfferId: `mon:offer:${OFFER}` },
+      sellerBinding: { sellerAuthorityNode: `an:node:${SELLER_NODE}`, sellerParticipantId: `mon:mpart:${SELLER}` },
+    },
+  };
+}
+
+/** A LEGACY 0M.7 promoted Listing bound to an accepted wholesale Offer version — history only. */
+export function syntheticLegacyPromotedListingSourceVersion(): ListingSourceVersion {
   return {
     ...syntheticListingSourceVersion(),
     placement: {

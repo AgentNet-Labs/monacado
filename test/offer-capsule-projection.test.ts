@@ -1,5 +1,8 @@
 /**
- * Offer Capsule Projection tests (Phase 0M.2B).
+ * Offer Capsule Projection tests (Phase 0M.2B; Offer capsule 3.0.0 since
+ * Phase 1.46D — the fixture is a compliant Seller-priced version, and §12, §13,
+ * §15, and §25 prove the 3.0.0 price, the withheld commission, the legacy
+ * refusal, and the version rules, including historical 2.0.0 readability).
  *
  * NO DATABASE, NO NETWORK, NO CLOCK. The mapper is a pure function of one
  * identified source version plus one validated context; every instant in this
@@ -20,6 +23,9 @@ import {
 } from "../src/contracts/marketplace/offer-source";
 import {
   FORBIDDEN_INTERNAL_ID_PREFIXES,
+  LEGACY_OFFER_CAPSULE_SHAPE_VERSION,
+  LegacyOfferCapsuleProjectionV2,
+  OFFER_CAPSULE_SHAPE_VERSION,
   OFFER_TYPE,
   OfferCapsuleData,
   OfferCapsuleProjection,
@@ -30,6 +36,7 @@ import {
 } from "../src/contracts/marketplace/offer.capsule";
 import {
   CORRECTED_OFFER_CAPSULE_MAJOR,
+  SELLER_PRICED_OFFER_CAPSULE_MAJOR,
   SUPPORTED_OFFER_CAPSULE_VERSION,
   OFFER_PROJECTION_MAPPING_VERSION,
   OfferProjectionContext,
@@ -56,12 +63,36 @@ const PRODUCT_NODE = `an:node:${opaque(2)}`;
 const AUTHORITY_NODE = `an:node:${opaque(3)}`;
 const CAPSULE_ID = `an:capsule:${opaque(4)}`;
 
+/** A compliant Seller-priced version (Phase 1.46C): P = 100.00 USD. */
+const SELLER_PRICE = { type: "SELLER_DEFINED", sellerPriceMinorUnits: 10_000, sellerPriceCurrency: "USD" } as const;
+const SELLER_TERMS = { price: SELLER_PRICE, promotion: { type: "NOT_PROMOTABLE" } } as const;
+/** W_ref under 7.5% + 1.00: 10 000 − (750 + 100) = 9 150. Never public. */
+const REFERENCE_PRICING = {
+  referenceWholesaleMinorUnits: 9_150,
+  commercialPolicyId: "mon-standard-wholesale",
+  commercialPolicyVersion: "7",
+  roundingBasis: "HALF_UP_TO_MINOR_UNIT",
+} as const;
+/** A legacy wholesale-priced version — readable history, never published as 3.0.0. */
 const PAID_TERMS = {
   price: { type: "PAID", wholesalePriceMinorUnits: 10_000, wholesalePriceCurrency: "USD" },
   promotion: { type: "NOT_PROMOTABLE" },
 } as const;
 
+const PCT_15 = { type: "PROMOTABLE", commission: { method: "PERCENT_OF_WHOLESALE", commissionBasisPoints: 1_500 } } as const;
+const FIXED_25 = {
+  type: "PROMOTABLE",
+  commission: { method: "FIXED_AMOUNT", fixedCommissionMinorUnits: 2_500, fixedCommissionCurrency: "USD" },
+} as const;
+
 function sourceVersion(overrides: Record<string, unknown> = {}): OfferSourceVersion {
+  const terms = (overrides.terms ?? SELLER_TERMS) as { price: { type: string } };
+  const referencePricing =
+    "referencePricing" in overrides
+      ? (overrides.referencePricing as typeof REFERENCE_PRICING | null)
+      : terms.price.type === "SELLER_DEFINED"
+        ? REFERENCE_PRICING
+        : null;
   return OfferSourceVersion.parse({
     offerSourceRecordId: OFFER_SREC_ID,
     sourceRecordVersion: "3",
@@ -73,11 +104,11 @@ function sourceVersion(overrides: Record<string, unknown> = {}): OfferSourceVers
     internalProductId: PRODUCT_ID,
     sellerParticipantId: SELLER_PARTICIPANT_ID,
     termsKind: "STANDING",
-    terms: PAID_TERMS,
-    referencePricing: null,
+    terms: SELLER_TERMS,
+    referencePricing,
     promotionWindow: null,
     basisStandingVersion: null,
-    economics: calculateOfferEconomics((overrides.terms ?? PAID_TERMS) as never),
+    economics: calculateOfferEconomics(terms as never, referencePricing as never),
     authorizedBySellerParticipantId: SELLER_PARTICIPANT_ID,
     authorizedByActorId: ACTOR_ID,
     recordedAt: "2026-08-01T12:00:00.000Z",
@@ -95,7 +126,7 @@ function projectionContext(overrides: Record<string, unknown> = {}): OfferProjec
     },
     sourceVersionBinding: { offerSourceRecordId: OFFER_SREC_ID, sourceRecordVersion: "3" },
     capsuleId: CAPSULE_ID,
-    capsuleVersion: "2.0.0",
+    capsuleVersion: "3.0.0",
     mappingVersion: OFFER_PROJECTION_MAPPING_VERSION,
     generatedAt: "2026-08-02T09:00:00.000Z",
     nodePolicy: { ref: "mon:policy:node/offer", version: "1" },
@@ -449,55 +480,75 @@ describe("7–11. eligibility maps the recorded lifecycle correctly (Phase 1.42)
   });
 });
 
-// — 12 —
+// — 12 (Phase 1.46D) —
 
-describe("12. a FREE projection carries no amount or currency", () => {
-  const free = {
-    terms: { price: { type: "FREE" }, promotion: { type: "NOT_PROMOTABLE" } },
-  };
-
-  it("emits only the price type", () => {
-    expect(project(free).data.price).toEqual({ priceType: "FREE" });
+describe("12. a version without an authoritative Seller price does not publish", () => {
+  it("a legacy PAID (wholesale) version is refused — its wholesale is never read as P", () => {
+    expectProjectionError(() => project({ terms: PAID_TERMS }), "UNSUPPORTED_PRICE_MODEL");
+    expectProjectionError(
+      () => project({ terms: { price: PAID_TERMS.price, promotion: PCT_15 } }),
+      "UNSUPPORTED_PRICE_MODEL",
+    );
   });
 
-  it("has no field for an amount or currency", () => {
-    const capsule = project(free);
-    expect(Object.keys(capsule.data.price)).toEqual(["priceType"]);
-    expect(
-      OfferCapsuleData.safeParse({
-        ...capsule.data,
-        price: { priceType: "FREE", wholesalePriceMinorUnits: 100 },
-      }).success,
-    ).toBe(false);
+  it("a legacy FREE version is refused", () => {
+    expectProjectionError(
+      () => project({ terms: { price: { type: "FREE" }, promotion: { type: "NOT_PROMOTABLE" } } }),
+      "UNSUPPORTED_PRICE_MODEL",
+    );
   });
 
-  it("a FREE Offer is never promotable in the projection", () => {
-    expect(project(free).data.promotable).toBe(false);
-    expect(project(free).data.commission).toBeUndefined();
+  it("a Seller-defined version without its reference pricing cannot even be a source version", () => {
+    expect(() => sourceVersion({ referencePricing: null })).toThrow();
+  });
+
+  it("the refusal precedes nothing it could leak: lifecycle and bindings still fail first", () => {
+    expectProjectionError(
+      () => project({ terms: PAID_TERMS }, { offerLifecycle: "DRAFT" }),
+      "NOT_PROJECTION_ELIGIBLE",
+    );
   });
 });
 
-// — 13 —
+// — 13 (Phase 1.46D) —
 
-describe("13. a PAID projection preserves minor units and currency", () => {
-  it("carries the exact integer amount and currency", () => {
+describe("13. a Seller-priced projection publishes P in minor units with its currency", () => {
+  it("carries the exact Seller-defined price and currency", () => {
     expect(project().data.price).toEqual({
-      priceType: "PAID",
-      wholesalePriceMinorUnits: 10_000,
-      wholesalePriceCurrency: "USD",
+      priceType: "SELLER_DEFINED",
+      sellerPriceMinorUnits: 10_000,
+      sellerPriceCurrency: "USD",
     });
   });
 
   it("never converts money to a decimal", () => {
     const serialized = JSON.stringify(project());
-    expect(serialized).toContain('"wholesalePriceMinorUnits":10000');
+    expect(serialized).toContain('"sellerPriceMinorUnits":10000');
     expect(serialized).not.toContain("100.00");
     expect(
       OfferCapsuleData.safeParse({
         ...project().data,
-        price: { priceType: "PAID", wholesalePriceMinorUnits: 99.99, wholesalePriceCurrency: "USD" },
+        price: { priceType: "SELLER_DEFINED", sellerPriceMinorUnits: 99.99, sellerPriceCurrency: "USD" },
       }).success,
     ).toBe(false);
+  });
+
+  it("the 3.0.0 price has no wholesale, FREE, or PAID form", () => {
+    const data = project().data;
+    for (const price of [
+      { priceType: "FREE" },
+      { priceType: "PAID", wholesalePriceMinorUnits: 10_000, wholesalePriceCurrency: "USD" },
+      { ...data.price, wholesalePriceMinorUnits: 9_150 },
+    ]) {
+      expect(OfferCapsuleData.safeParse({ ...data, price }).success).toBe(false);
+    }
+  });
+
+  it("publishes nothing derived from P: no reference wholesale, no policy, no rounding basis", () => {
+    const serialized = JSON.stringify(project({ terms: { price: SELLER_PRICE, promotion: PCT_15 } }));
+    for (const hidden of ["9150", "referenceWholesale", "mon-standard-wholesale", "commercialPolicy", "HALF_UP", "roundingBasis"]) {
+      expect(serialized, hidden).not.toContain(hidden);
+    }
   });
 });
 
@@ -557,203 +608,46 @@ describe("14. a validity interval comes only from a promotion window (Phase 1.42
   });
 });
 
-// — 15 —
+// — 15 (Phase 1.46D) —
 
-describe("15. promotion and commission mapping preserves source truth", () => {
-  const percentage = {
-    terms: {
-      price: PAID_TERMS.price,
-      promotion: { type: "PROMOTABLE", commission: { method: "PERCENT_OF_WHOLESALE", commissionBasisPoints: 1_500 } },
-    },
-  };
-  const fixed = {
-    terms: {
-      price: PAID_TERMS.price,
-      promotion: {
-        type: "PROMOTABLE",
-        commission: { method: "FIXED_AMOUNT", fixedCommissionMinorUnits: 2_500, fixedCommissionCurrency: "USD" },
-      },
-    },
-  };
-
-  it("maps a percentage commission in basis points", () => {
-    const capsule = project(percentage);
-    expect(capsule.data.promotable).toBe(true);
-    expect(capsule.data.commission).toEqual({
-      commissionMethod: "PERCENT_OF_WHOLESALE",
-      commissionBasisPoints: 1_500,
-      calculatedCommissionMinorUnits: 1_500,
-    });
-  });
-
-  it("a non-promotable Offer publishes no commission", () => {
-    expect(project().data.promotable).toBe(false);
-    expect(project().data.commission).toBeUndefined();
-  });
-
-  it("the published shape re-enforces the source rules", () => {
-    const data = project(fixed).data;
-    expect(OfferCapsuleData.safeParse({ ...data, promotable: false }).success).toBe(false);
-    expect(
-      OfferCapsuleData.safeParse({
-        ...data,
-        commission: {
-          commissionMethod: "FIXED_AMOUNT",
-          fixedCommissionMinorUnits: 10_001,
-          fixedCommissionCurrency: "USD",
-          calculatedCommissionMinorUnits: 10_001,
-        },
-      }).success,
-    ).toBe(false);
-    expect(
-      OfferCapsuleData.safeParse({
-        ...data,
-        commission: {
-          commissionMethod: "PERCENT_OF_WHOLESALE",
-          commissionBasisPoints: 10_001,
-          calculatedCommissionMinorUnits: 10_001,
-        },
-      }).success,
-    ).toBe(false);
-  });
-});
-
-// — 15b —
-
-describe("15b. a fixed commission publishes its own currency", () => {
-  const fixedUsd = {
-    terms: {
-      price: PAID_TERMS.price, // 10 000 USD
-      promotion: {
-        type: "PROMOTABLE",
-        commission: { method: "FIXED_AMOUNT", fixedCommissionMinorUnits: 2_500, fixedCommissionCurrency: "USD" },
-      },
-    },
-  };
-  const fixedEur = {
-    terms: {
-      price: { type: "PAID", wholesalePriceMinorUnits: 8_000, wholesalePriceCurrency: "EUR" },
-      promotion: {
-        type: "PROMOTABLE",
-        commission: { method: "FIXED_AMOUNT", fixedCommissionMinorUnits: 800, fixedCommissionCurrency: "EUR" },
-      },
-    },
-  };
-
-  it("1. emits the currency alongside the amount", () => {
-    /* A monetary amount published without a currency is not a monetary amount. */
-    expect(project(fixedUsd).data.commission).toEqual({
-      commissionMethod: "FIXED_AMOUNT",
-      fixedCommissionMinorUnits: 2_500,
-      fixedCommissionCurrency: "USD",
-      calculatedCommissionMinorUnits: 2_500,
-    });
-  });
-
-  it("2. the emitted currency is the authoritative source currency", () => {
-    const source = sourceVersion(fixedEur);
-    const capsule = projectOfferCapsule({
-      sourceVersion: source,
-      context: projectionContext(),
-    });
-    const sourcePromotion = source.terms.promotion;
-    const sourceCommission =
-      sourcePromotion.type === "PROMOTABLE" ? sourcePromotion.commission : undefined;
-    expect(sourceCommission?.method).toBe("FIXED_AMOUNT");
-    expect(capsule.data.commission).toEqual({
-      commissionMethod: "FIXED_AMOUNT",
-      fixedCommissionMinorUnits: 800,
-      fixedCommissionCurrency: "EUR",
-      calculatedCommissionMinorUnits: 800,
-    });
-    /* Taken from the source commission itself — and it agrees with the wholesale price. */
-    expect(capsule.data.commission).toHaveProperty("fixedCommissionCurrency", "EUR");
-    expect(capsule.data.price).toHaveProperty("wholesalePriceCurrency", "EUR");
-  });
-
-  it("3. a percentage commission emits no currency", () => {
-    const capsule = project({
-      terms: {
-        price: PAID_TERMS.price,
-        promotion: { type: "PROMOTABLE", commission: { method: "PERCENT_OF_WHOLESALE", commissionBasisPoints: 1_500 } },
-      },
-    });
-    expect(Object.keys(capsule.data.commission!).sort()).toEqual([
-      "calculatedCommissionMinorUnits",
-      "commissionBasisPoints",
-      "commissionMethod",
-    ]);
-    expect(
-      OfferCapsuleData.safeParse({
-        ...capsule.data,
-        commission: {
-          commissionMethod: "PERCENT_OF_WHOLESALE",
-          commissionBasisPoints: 1_500,
-          calculatedCommissionMinorUnits: 1_500,
-          fixedCommissionCurrency: "USD",
-        },
-      }).success,
-    ).toBe(false);
-  });
-
-  it("4. FREE and NOT_PROMOTABLE projections emit no commission currency", () => {
-    const free = project({
-      terms: { price: { type: "FREE" }, promotion: { type: "NOT_PROMOTABLE" } },
-    });
-    expect(free.data.commission).toBeUndefined();
-    expect(JSON.stringify(free)).not.toContain("fixedCommissionCurrency");
-
-    const notPromotable = project();
-    expect(notPromotable.data.commission).toBeUndefined();
-    expect(JSON.stringify(notPromotable)).not.toContain("fixedCommissionCurrency");
-  });
-
-  it("5. the currency cannot be changed independently of the source", () => {
-    /* Hand-assembling a capsule whose commission is denominated differently from
-       its price is refused by the published shape itself. */
-    const data = project(fixedUsd).data;
-    expect(
-      OfferCapsuleData.safeParse({
-        ...data,
-        commission: {
-          commissionMethod: "FIXED_AMOUNT",
-          fixedCommissionMinorUnits: 2_500,
-          fixedCommissionCurrency: "EUR",
-          calculatedCommissionMinorUnits: 2_500,
-        },
-      }).success,
-    ).toBe(false);
-    /* …and the mapper cannot produce one, because the source refuses it first. */
-    expect(() =>
-      sourceVersion({
-        terms: {
-          price: PAID_TERMS.price,
-          promotion: {
-            type: "PROMOTABLE",
-            commission: { method: "FIXED_AMOUNT", fixedCommissionMinorUnits: 2_500, fixedCommissionCurrency: "EUR" },
-          },
-        },
-      }),
-    ).toThrow();
-  });
-
-  it("6. the added field moves no database or authority boundary", () => {
-    const capsule = project(fixedUsd);
-    /* Still a projection: no internal identifier, no authority claim, no
-       publication state, and the source model gained no field. */
-    expect(findInternalIdentifiers(capsule)).toEqual([]);
-    expect(Object.keys(capsule.metadata)).not.toContain("publishedBy");
-    expect(OfferSourceVersion.safeParse({ ...sourceVersion(), fixedCommissionCurrency: "USD" }).success)
-      .toBe(false);
-    for (const financial of ["earnedCommission", "settlement", "payout"]) {
-      expect(OfferCapsuleData.safeParse({ ...capsule.data, [financial]: 1 }).success).toBe(false);
+describe("15. promotability is published; commission terms are not (Contract §30)", () => {
+  it("a promotable version says so, and carries no commission", () => {
+    for (const promotion of [PCT_15, FIXED_25]) {
+      const capsule = project({ terms: { price: SELLER_PRICE, promotion } });
+      expect(capsule.data.promotable).toBe(true);
+      expect(Object.keys(capsule.data)).not.toContain("commission");
     }
   });
 
-  it("changing the fixed-commission currency changes the hash", () => {
-    expect(project(fixedUsd).metadata.contentHash).not.toBe(
-      project(fixedEur).metadata.contentHash,
-    );
+  it("a non-promotable version says so", () => {
+    expect(project().data.promotable).toBe(false);
+  });
+
+  it("no rate, method, or amount reaches the capsule — W_ref would be recoverable from rate and amount", () => {
+    /* 15% of W_ref 9 150 = 1 373 (half-up); a fixed 2 500. Neither appears. */
+    for (const promotion of [PCT_15, FIXED_25]) {
+      const serialized = JSON.stringify(project({ terms: { price: SELLER_PRICE, promotion } }));
+      for (const hidden of ["commission", "Commission", "1500", "1373", "2500", "PERCENT_OF_WHOLESALE", "FIXED_AMOUNT"]) {
+        expect(serialized, hidden).not.toContain(hidden);
+      }
+    }
+  });
+
+  it("the shape refuses a commission member, so none can be hand-assembled", () => {
+    const data = project({ terms: { price: SELLER_PRICE, promotion: PCT_15 } }).data;
+    expect(
+      OfferCapsuleData.safeParse({
+        ...data,
+        commission: { commissionMethod: "PERCENT_OF_WHOLESALE", commissionBasisPoints: 1_500, calculatedCommissionMinorUnits: 1_373 },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("two versions differing only in commission terms produce the same public claim set", () => {
+    const a = project({ terms: { price: SELLER_PRICE, promotion: PCT_15 } });
+    const b = project({ terms: { price: SELLER_PRICE, promotion: FIXED_25 } });
+    expect(a.data).toEqual(b.data);
+    expect(a.metadata.contentHash).toBe(b.metadata.contentHash);
   });
 });
 
@@ -956,7 +850,7 @@ describe("21. the same inputs produce an identical capsule and hash", () => {
         nodePolicy: { ref: "mon:policy:node/offer", version: "1" },
         generatedAt: "2026-08-02T09:00:00.000Z",
         mappingVersion: OFFER_PROJECTION_MAPPING_VERSION,
-        capsuleVersion: "2.0.0",
+        capsuleVersion: "3.0.0",
         capsuleId: CAPSULE_ID,
         sourceVersionBinding: { sourceRecordVersion: "3", offerSourceRecordId: OFFER_SREC_ID },
         authorityBinding: {
@@ -981,23 +875,13 @@ describe("22. a material public change changes the hash", () => {
       project({}, { offerLifecycle: "PAUSED" }),
       project({}, { offerLifecycle: "ENDED" }),
       project({
-        terms: {
-          price: { type: "PAID", wholesalePriceMinorUnits: 12_000, wholesalePriceCurrency: "USD" },
-          promotion: { type: "NOT_PROMOTABLE" },
-        },
+        terms: { price: { ...SELLER_PRICE, sellerPriceMinorUnits: 12_000 }, promotion: { type: "NOT_PROMOTABLE" } },
+        referencePricing: { ...REFERENCE_PRICING, referenceWholesaleMinorUnits: 11_000 },
       }),
       project({
-        terms: {
-          price: { type: "PAID", wholesalePriceMinorUnits: 10_000, wholesalePriceCurrency: "EUR" },
-          promotion: { type: "NOT_PROMOTABLE" },
-        },
+        terms: { price: { ...SELLER_PRICE, sellerPriceCurrency: "EUR" }, promotion: { type: "NOT_PROMOTABLE" } },
       }),
-      project({
-        terms: {
-          price: PAID_TERMS.price,
-          promotion: { type: "PROMOTABLE", commission: { method: "PERCENT_OF_WHOLESALE", commissionBasisPoints: 500 } },
-        },
-      }),
+      project({ terms: { price: SELLER_PRICE, promotion: PCT_15 } }),
       project(promotionSource()),
       project({}, { generatedAt: "2026-08-02T10:00:00.000Z" }),
     ];
@@ -1141,66 +1025,25 @@ describe("24. unknown keys and enum values fail", () => {
   });
 });
 
-// — 25 (Phase 0M.2C) —
+// — 25 (Phase 0M.2C; Phase 1.46D) —
 
-describe("25. the corrected capsule publishes wholesale economics", () => {
-  const percent = {
-    terms: {
-      price: PAID_TERMS.price,
-      promotion: {
-        type: "PROMOTABLE",
-        commission: { method: "PERCENT_OF_WHOLESALE", commissionBasisPoints: 2_000 },
+describe("25. Offer capsule 3.0.0 versioning, and historical 2.0.0 readability", () => {
+  const percent = { terms: { price: SELLER_PRICE, promotion: PCT_15 } };
+
+  /** A capsule as the pre-1.46D mapper produced it: 2.0.0, wholesale-priced. */
+  function historicalV2Capsule() {
+    const current = project();
+    return {
+      ...current,
+      metadata: { ...current.metadata, version: LEGACY_OFFER_CAPSULE_SHAPE_VERSION },
+      data: {
+        ...current.data,
+        price: { priceType: "PAID", wholesalePriceMinorUnits: 10_000, wholesalePriceCurrency: "USD" },
+        promotable: true,
+        commission: { commissionMethod: "PERCENT_OF_WHOLESALE", commissionBasisPoints: 2_000, calculatedCommissionMinorUnits: 2_000 },
       },
-    },
-  };
-  const fixed = {
-    terms: {
-      price: PAID_TERMS.price,
-      promotion: {
-        type: "PROMOTABLE",
-        commission: {
-          method: "FIXED_AMOUNT",
-          fixedCommissionMinorUnits: 2_500,
-          fixedCommissionCurrency: "USD",
-        },
-      },
-    },
-  };
-
-  it("exposes the wholesale price, not a generic price", () => {
-    expect(project().data.price).toEqual({
-      priceType: "PAID",
-      wholesalePriceMinorUnits: 10_000,
-      wholesalePriceCurrency: "USD",
-    });
-  });
-
-  it("exposes PERCENT_OF_WHOLESALE with its exact calculated commission", () => {
-    expect(project(percent).data.commission).toEqual({
-      commissionMethod: "PERCENT_OF_WHOLESALE",
-      commissionBasisPoints: 2_000,
-      calculatedCommissionMinorUnits: 2_000,
-    });
-  });
-
-  it("exposes FIXED_AMOUNT with its currency and exact calculated commission", () => {
-    expect(project(fixed).data.commission).toEqual({
-      commissionMethod: "FIXED_AMOUNT",
-      fixedCommissionMinorUnits: 2_500,
-      fixedCommissionCurrency: "USD",
-      calculatedCommissionMinorUnits: 2_500,
-    });
-  });
-
-  it("the published commission always equals the authoritative calculation", () => {
-    for (const variant of [percent, fixed]) {
-      const capsule = project(variant);
-      const expected = calculateOfferEconomics(variant.terms as never);
-      expect(capsule.data.commission?.calculatedCommissionMinorUnits).toBe(
-        expected.calculatedCommissionMinorUnits,
-      );
-    }
-  });
+    };
+  }
 
   it("excludes promoter retail price, price floors, and MSRP", () => {
     const data = project(percent).data;
@@ -1212,9 +1055,7 @@ describe("25. the corrected capsule publishes wholesale economics", () => {
       "creatorPriceFloor",
       "msrp",
     ]) {
-      expect(OfferCapsuleData.safeParse({ ...data, [forbidden]: 1 }).success, forbidden).toBe(
-        false,
-      );
+      expect(OfferCapsuleData.safeParse({ ...data, [forbidden]: 1 }).success, forbidden).toBe(false);
     }
     expect(JSON.stringify(project(percent))).not.toContain("etailPrice");
   });
@@ -1228,103 +1069,82 @@ describe("25. the corrected capsule publishes wholesale economics", () => {
       "creatorGrossProceeds",
       "platformFee",
       "processingFee",
+      "finalRetailPrice",
     ]) {
-      expect(OfferCapsuleData.safeParse({ ...data, [forbidden]: 1 }).success, forbidden).toBe(
-        false,
-      );
+      expect(OfferCapsuleData.safeParse({ ...data, [forbidden]: 1 }).success, forbidden).toBe(false);
     }
-    /* What a creator nets is between the creator and Monacado. */
     expect(JSON.stringify(project(percent))).not.toContain("GrossProceeds");
   });
 
   it("rejects the pre-correction generic-price semantics", () => {
-    const data = project().data;
     expect(
       OfferCapsuleData.safeParse({
-        ...data,
+        ...project().data,
         price: { priceType: "PAID", priceMinorUnits: 10_000, priceCurrency: "USD" },
-      }).success,
-    ).toBe(false);
-    expect(
-      OfferCapsuleData.safeParse({
-        ...data,
-        commission: { commissionType: "PERCENTAGE", commissionBasisPoints: 2_000 },
       }).success,
     ).toBe(false);
   });
 
   it("emits the supported capsule and mapping version pair", () => {
     expect(CORRECTED_OFFER_CAPSULE_MAJOR).toBe(2);
-    expect(SUPPORTED_OFFER_CAPSULE_VERSION).toBe("2.0.0");
-    expect(OFFER_PROJECTION_MAPPING_VERSION).toBe("offer-projection/2.0.0");
+    expect(SELLER_PRICED_OFFER_CAPSULE_MAJOR).toBe(3);
+    expect(SUPPORTED_OFFER_CAPSULE_VERSION).toBe("3.0.0");
+    expect(OFFER_CAPSULE_SHAPE_VERSION).toBe("3.0.0");
+    expect(OFFER_PROJECTION_MAPPING_VERSION).toBe("offer-projection/3.0.0");
     expect(project().metadata.version).toBe(SUPPORTED_OFFER_CAPSULE_VERSION);
     expect(project().metadata.provenance.generatorVersion).toBe(OFFER_PROJECTION_MAPPING_VERSION);
   });
 
-  it("a pre-correction major version is refused as stale", () => {
-    /* `1.x` means "what a buyer pays"; `2.x` means "what the creator is owed".
-       The same number cannot mean both. */
-    for (const capsuleVersion of ["1.0.0", "1.9.9", "0.1.0"]) {
-      expectProjectionError(
-        () => project({}, { capsuleVersion }),
-        "STALE_CAPSULE_MAJOR_VERSION",
-      );
+  it("any pre-Seller-price major — including the historical 2.0.0 — is refused as stale", () => {
+    for (const capsuleVersion of ["2.0.0", "2.9.9", "1.0.0", "0.1.0"]) {
+      expectProjectionError(() => project({}, { capsuleVersion }), "STALE_CAPSULE_MAJOR_VERSION");
     }
   });
 
-  it("a future major version is refused as unsupported", () => {
-    for (const capsuleVersion of ["3.0.0", "4.2.1"]) {
-      expectProjectionError(
-        () => project({}, { capsuleVersion }),
-        "UNSUPPORTED_CAPSULE_VERSION",
-      );
-    }
-  });
-
-  it("an unreviewed 2.x minor or patch is refused, not accepted implicitly", () => {
-    /* A future 2.1.0 would carry claims this mapper cannot produce; accepting it
-       would let a caller label output as a shape it is not. */
-    for (const capsuleVersion of ["2.1.0", "2.0.1"]) {
-      expectProjectionError(
-        () => project({}, { capsuleVersion }),
-        "UNSUPPORTED_CAPSULE_VERSION",
-      );
+  it("a future major, or an unreviewed 3.x minor or patch, is refused as unsupported", () => {
+    for (const capsuleVersion of ["4.0.0", "3.1.0", "3.0.1"]) {
+      expectProjectionError(() => project({}, { capsuleVersion }), "UNSUPPORTED_CAPSULE_VERSION");
     }
   });
 
   it("a wrong mapping version is refused", () => {
-    for (const mappingVersion of ["offer-projection/1.0.0", "offer-projection/2.1.0", "custom"]) {
-      expectProjectionError(
-        () => project({}, { mappingVersion }),
-        "UNSUPPORTED_MAPPING_VERSION",
-      );
+    for (const mappingVersion of ["offer-projection/2.0.0", "offer-projection/3.1.0", "custom"]) {
+      expectProjectionError(() => project({}, { mappingVersion }), "UNSUPPORTED_MAPPING_VERSION");
     }
   });
 
-  it("identical corrected inputs produce an identical capsule and hash", () => {
-    expect(JSON.stringify(project(percent))).toBe(JSON.stringify(project(percent)));
-    expect(project(percent).metadata.contentHash).toBe(project(percent).metadata.contentHash);
+  it("a historical 2.0.0 capsule stays readable as exactly what it is", () => {
+    const result = validateOfferCapsuleProjection(historicalV2Capsule());
+    expect(result.ok, result.errors?.join("; ")).toBe(true);
+    expect(result.version).toBe("2.0.0");
+    expect(LegacyOfferCapsuleProjectionV2.safeParse(historicalV2Capsule()).success).toBe(true);
   });
 
-  it("a wholesale or commission change changes the hash", () => {
-    const baseline = project(percent).metadata.contentHash;
+  it("a capsule is never read under a shape it does not claim", () => {
+    /* 2.0.0 data labelled 3.0.0, and 3.0.0 data labelled 2.0.0, both fail. */
+    const v2 = historicalV2Capsule();
+    expect(validateOfferCapsuleProjection({ ...v2, metadata: { ...v2.metadata, version: "3.0.0" } }).ok).toBe(false);
+    const v3 = project();
+    expect(validateOfferCapsuleProjection({ ...v3, metadata: { ...v3.metadata, version: "2.0.0" } }).ok).toBe(false);
+    expect(OfferCapsuleProjection.safeParse({ ...v3, metadata: { ...v3.metadata, version: "2.0.0" } }).success).toBe(false);
+  });
+
+  it("an unknown version is rejected explicitly, never read best-effort", () => {
+    const v3 = project();
+    for (const version of ["1.0.0", "2.1.0", "3.0.1", "4.0.0"]) {
+      const result = validateOfferCapsuleProjection({ ...v3, metadata: { ...v3.metadata, version } });
+      expect(result.ok).toBe(false);
+      expect(result.errors?.[0]).toContain("unsupported Offer capsule version");
+    }
+    expect(validateOfferCapsuleProjection(project()).version).toBe("3.0.0");
+  });
+
+  it("identical inputs produce an identical capsule and hash; a price change changes it", () => {
+    expect(JSON.stringify(project(percent))).toBe(JSON.stringify(project(percent)));
     const repriced = project({
-      terms: {
-        price: { type: "PAID", wholesalePriceMinorUnits: 12_000, wholesalePriceCurrency: "USD" },
-        promotion: percent.terms.promotion,
-      },
+      terms: { price: { ...SELLER_PRICE, sellerPriceMinorUnits: 12_000 }, promotion: PCT_15 },
+      referencePricing: { ...REFERENCE_PRICING, referenceWholesaleMinorUnits: 11_000 },
     });
-    const reRated = project({
-      terms: {
-        price: PAID_TERMS.price,
-        promotion: {
-          type: "PROMOTABLE",
-          commission: { method: "PERCENT_OF_WHOLESALE", commissionBasisPoints: 3_000 },
-        },
-      },
-    });
-    expect(repriced.metadata.contentHash).not.toBe(baseline);
-    expect(reRated.metadata.contentHash).not.toBe(baseline);
-    expect(repriced.metadata.contentHash).not.toBe(reRated.metadata.contentHash);
+    expect(repriced.metadata.contentHash).not.toBe(project(percent).metadata.contentHash);
   });
 });

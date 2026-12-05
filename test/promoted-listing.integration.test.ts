@@ -47,6 +47,7 @@ import {
   activatePromotedListing,
   createPromotedListingDraft,
   readPromotedListingCommerceIn,
+  readPromotedListingProjectionInputIn,
   readPromoterListingsForProductIn,
   resolvePromotedListingPolicy,
   withdrawPromotedListing,
@@ -59,7 +60,21 @@ import {
   handleWithdrawPromotedListingRequest,
   type PromotedListingRouteResult,
 } from "../src/server/marketplace/promoted-listing-route-handler";
-import { createPromotedListing, insertFirstVersion, type ListingSnapshot } from "../src/server/marketplace/listing-service";
+import {
+  createPromotedListing,
+  getCurrentSourceVersion,
+  insertFirstVersion,
+  type ListingSnapshot,
+} from "../src/server/marketplace/listing-service";
+import {
+  LISTING_PROJECTION_MAPPING_VERSION,
+  ListingProjectionError,
+  SUPPORTED_LISTING_CAPSULE_VERSION,
+  listingSourceRecordToCapsuleProjection,
+  type ListingProjectionContext,
+} from "../src/contracts/marketplace/listing.projection";
+import { validateListingCapsuleProjection } from "../src/contracts/marketplace/listing.capsule";
+import { suspendProduct } from "../src/server/marketplace/product-suspension-service";
 import { cryptoListingIdProvider } from "../src/server/marketplace/listing-ids";
 import {
   ListingAlreadyExistsError,
@@ -953,6 +968,244 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
       expect(json).not.toContain(s.item.seller.participantId);
       expect(json).not.toContain(s.authorizationRef);
       expect(json).not.toMatch(/participantId|accountId|authorizationId|acceptance|wholesale|retained|sellerProceeds|retail/i);
+    });
+  });
+
+  // — Phase 1.46D — governed capsule projection, against the real gate —
+
+  describe("Phase 1.46D — a promoted capsule is priced only by the governing Offer version", () => {
+    const NODE = {
+      listing: `an:node:${"1".repeat(26)}`,
+      product: `an:node:${"2".repeat(26)}`,
+      storefront: `an:node:${"3".repeat(26)}`,
+      promoter: `an:node:${"4".repeat(26)}`,
+      offer: `an:node:${"5".repeat(26)}`,
+      seller: `an:node:${"6".repeat(26)}`,
+    };
+
+    /**
+     * What a publication caller does: resolve the gate's input, read the exact
+     * current source version, and bind Registrar Nodes (synthetic here). The
+     * upstream facts are the healthy ones; the gate is what decides.
+     */
+    async function projection(snapshot: ListingSnapshot, at = next(), policy: Policy | null = POLICY) {
+      const input = await db.$transaction((tx) =>
+        readPromotedListingProjectionInputIn(tx, { internalListingId: snapshot.record.internalListingId, at, policy }),
+      );
+      const sourceVersion = await getCurrentSourceVersion(snapshot.record.internalListingId, { db });
+      const context: ListingProjectionContext = {
+        listingBinding: { listingNode: NODE.listing, internalListingId: sourceVersion.internalListingId },
+        productBinding: { productNode: NODE.product, internalProductId: sourceVersion.internalProductId },
+        storefrontBinding: { storefrontNode: NODE.storefront, storefrontId: sourceVersion.storefrontId },
+        controllerBinding: { controllerAuthorityNode: NODE.promoter, controllingParticipantId: sourceVersion.controllingParticipantId },
+        sourceVersionBinding: {
+          listingSourceRecordId: sourceVersion.listingSourceRecordId,
+          sourceRecordVersion: sourceVersion.sourceRecordVersion,
+        },
+        upstream: {
+          productAvailability: "available",
+          storefrontLifecycle: "ACTIVE",
+          storefrontVisibility: "PUBLIC",
+          storefrontGoLiveApproval: "APPROVED",
+          controllingParticipantStatus: "ACTIVE",
+          controllingRoleStatus: "ACTIVE",
+        },
+        ...(input === null
+          ? {}
+          : {
+              promotedCommerce: {
+                governingOfferVersion: input.governingOfferVersion,
+                sellerPriceMinorUnits: input.sellerPriceMinorUnits,
+                sellerPriceCurrency: input.sellerPriceCurrency,
+                offerBinding: { offerNode: NODE.offer, internalOfferId: input.internalOfferId },
+                sellerBinding: { sellerAuthorityNode: NODE.seller, sellerParticipantId: input.sellerParticipantId },
+              },
+            }),
+        capsuleId: `an:capsule:${"7".repeat(26)}`,
+        capsuleVersion: SUPPORTED_LISTING_CAPSULE_VERSION,
+        mappingVersion: LISTING_PROJECTION_MAPPING_VERSION,
+        generatedAt: at,
+        nodePolicy: { ref: "mon:policy:node/listing", version: "1" },
+        capsulePolicy: { ref: "mon:policy:capsule/listing", version: "1" },
+      };
+      return { input, sourceVersion, project: () => listingSourceRecordToCapsuleProjection({ sourceVersion, context }) };
+    }
+
+    const refusedAsNotPurchasable = (fn: () => unknown) => {
+      expect(fn).toThrow(ListingProjectionError);
+      try {
+        fn();
+      } catch (error) {
+        expect((error as ListingProjectionError).code).toBe("NOT_PROJECTION_ELIGIBLE");
+      }
+    };
+
+    it("projects a conforming 2.0.0 capsule at the governing Offer version's P, naming Offer, Seller, and Promoter", async () => {
+      const s = await scene();
+      const active = await activate(await draft(s), s.promoter);
+      const { input, sourceVersion, project } = await projection(active);
+      const offer = await db.offer.findUniqueOrThrow({ where: { offerRef: s.item.offerRef } });
+      const governing = await db.offerSourceRecordVersionRow.findFirstOrThrow({
+        where: { internalOfferId: offer.internalOfferId, sourceRecordVersion: input!.governingOfferVersion },
+      });
+      /* The price is the Offer version's own recorded P — nothing else. */
+      expect(input).toEqual({
+        governingOfferVersion: "1",
+        sellerPriceMinorUnits: Number(governing.sellerPriceMinorUnits),
+        sellerPriceCurrency: "USD",
+        internalOfferId: offer.internalOfferId,
+        sellerParticipantId: s.item.seller.participantId,
+      });
+      expect(governing.sellerPriceMinorUnits).toBe(4_000n);
+
+      const capsule = project();
+      expect(validateListingCapsuleProjection(capsule)).toMatchObject({ ok: true, version: "2.0.0" });
+      expect(capsule.data).toEqual({
+        listingType: "PROMOTED",
+        price: { basePrice: 4_000, priceCurrency: "USD", priceBasis: "SELLER_DEFINED_OFFER_PRICE", governingOfferVersion: "1" },
+        relationships: {
+          offeredProduct: NODE.product,
+          listedInStorefront: NODE.storefront,
+          operatedBy: NODE.promoter,
+          pricedByOffer: NODE.offer,
+          sellerAuthority: NODE.seller,
+        },
+      });
+      expect(capsule.metadata.provenance).toMatchObject({
+        sourceRecordId: sourceVersion.listingSourceRecordId,
+        sourceRecordVersion: sourceVersion.sourceRecordVersion,
+        generatorVersion: LISTING_PROJECTION_MAPPING_VERSION,
+      });
+      /* W_ref 3600, C 360, retained 400, Seller 3240: none is public. */
+      expect(JSON.stringify(capsule)).not.toMatch(/3600|"360"|:360|3240|wholesale|commission|retained|proceeds/i);
+    });
+
+    it("a Promoter price planted on the row, or injected at the route, never reaches the capsule", async () => {
+      const s = await scene();
+      const active = await activate(await draft(s), s.promoter);
+      const before = (await projection(active)).project();
+      await db.listingSourceRecordVersionRow.updateMany({
+        where: { internalListingId: active.record.internalListingId },
+        data: { retailPriceMinorUnits: 99_900n, retailPriceCurrency: "USD" },
+      });
+      const r = await handleSetPromotedListingPriceRequest(
+        {
+          listingRef: active.listingRef,
+          contentType: "application/json",
+          originHeader: ORIGIN,
+          cookieHeader: s.promoter.cookieHeader,
+          rawBody: JSON.stringify({ retail: "1.00" }),
+        },
+        { db, now: next, appOrigin: ORIGIN },
+      );
+      expect(r.status).toBe(409);
+      const after = (await projection(active)).project();
+      expect(after.data).toEqual(before.data);
+      expect(JSON.stringify(after)).not.toContain("99900");
+    });
+
+    it("a running promotion publishes its own P and version; the standing price returns when it ends", async () => {
+      const s = await scene();
+      const active = await activate(await draft(s), s.promoter);
+      const at = new Date(clock).toISOString();
+      const window = { effectiveFrom: plus(at, 600), effectiveUntil: plus(at, 720) };
+      await confirmed(handleSchedulePromotionRequest, s.item, { expectedVersion: await standingVersion(s.item), price: "30.00", ...window });
+      await accept(s.promoter, s.item, s.authorizationRef);
+
+      const standing = (await projection(active)).project();
+      advancePast(window.effectiveFrom);
+      const during = await projection(active);
+      expect(during.input).toMatchObject({ sellerPriceMinorUnits: 3_000, governingOfferVersion: "2" });
+      expect(during.project().data.price).toMatchObject({ basePrice: 3_000, governingOfferVersion: "2" });
+      advancePast(window.effectiveUntil);
+      const afterwards = (await projection(active)).project();
+      expect(afterwards.data).toEqual(standing.data);
+    });
+
+    it("an unresolved commission conflict (C > W) prevents publication and records no notice", async () => {
+      const s = await scene({ terms: terms("40.00", { method: "FIXED_AMOUNT", amount: "35.00" }) });
+      const active = await activate(await draft(s), s.promoter);
+      const stricter = { ...POLICY, policyVersion: "2", retainedPercentageBasisPoints: 2_000 };
+      const conflicted = await projection(active, next(), stricter);
+      expect(conflicted.input).toBeNull();
+      refusedAsNotPurchasable(conflicted.project);
+      expect(await conflictNotices(s.item.seller.participantId)).toHaveLength(0);
+      /* No policy in force fails closed the same way. */
+      expect((await projection(active, next(), null)).input).toBeNull();
+      /* C is untouched; under the authoring policy it publishes again. */
+      expect((await projection(active, next(), POLICY)).project().data.price.basePrice).toBe(4_000);
+    });
+
+    it("revocation, a suspended Product, and a withdrawn Listing each stop publication as purchasable", async () => {
+      const s = await scene();
+      const active = await activate(await draft(s), s.promoter);
+      expect((await projection(active)).input).not.toBeNull();
+
+      await cycleCall(handleDecidePromotionAuthorizationRequest, s.item.seller, s.item, s.authorizationRef, { decision: "REVOKE" });
+      const revoked = await projection(active);
+      expect(revoked.input).toBeNull();
+      refusedAsNotPurchasable(revoked.project);
+      await accept(s.promoter, s.item, await approved(s.promoter, s.item));
+      expect((await projection(active)).input).not.toBeNull();
+
+      await suspendProduct(
+        {
+          internalProductId: s.item.internalProductId,
+          reasonCode: "SAFETY_CONCERN",
+          actingAccountId: await fx.seedOperator("product:suspend"),
+          suspendedAt: next(),
+        },
+        { db },
+      );
+      const suspended = await projection(active);
+      expect(suspended.input).toBeNull();
+      refusedAsNotPurchasable(suspended.project);
+
+      const withdrawn = await withdrawPromotedListing(
+        { listingRef: active.listingRef, actingAccountId: s.promoter.accountId, now: next() },
+        { db },
+      );
+      const gone = await projection(withdrawn);
+      expect(gone.input).toBeNull();
+      refusedAsNotPurchasable(gone.project);
+    });
+
+    it("a Seller's resale withdrawal stops publication as purchasable", async () => {
+      const s = await scene();
+      const active = await activate(await draft(s), s.promoter);
+      const w = await handleSetProductResaleAvailabilityRequest(
+        {
+          productRef: s.item.productRef,
+          contentType: "application/json",
+          originHeader: ORIGIN,
+          cookieHeader: s.item.seller.cookieHeader,
+          rawBody: JSON.stringify({ resaleAvailability: "WITHDRAWN" }),
+        },
+        { db, now: next, appOrigin: ORIGIN },
+      );
+      expect(w.status, JSON.stringify(w.body)).toBe(200);
+      const after = await projection(active);
+      expect(after.input).toBeNull();
+      refusedAsNotPurchasable(after.project);
+    });
+
+    it("projection reads only: no Listing, Offer, notification, or publication row is written", async () => {
+      const s = await scene();
+      const active = await activate(await draft(s), s.promoter);
+      const counts = async () => ({
+        listingVersions: await versionCount(active),
+        offerVersions: await db.offerSourceRecordVersionRow.count({
+          where: { internalOfferId: (await db.offer.findUniqueOrThrow({ where: { offerRef: s.item.offerRef } })).internalOfferId },
+        }),
+        notices: await db.notificationObligation.count({
+          where: { recipientParticipantId: { in: [s.item.seller.participantId, s.promoter.participantId] } },
+        }),
+      });
+      const before = await counts();
+      for (let i = 0; i < 2; i += 1) (await projection(active)).project();
+      const stricter = { ...POLICY, policyVersion: "2", retainedPercentageBasisPoints: 9_000 };
+      await projection(active, next(), stricter);
+      expect(await counts()).toEqual(before);
     });
   });
 });

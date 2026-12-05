@@ -1,4 +1,11 @@
-# Listing Capsule Projection Shape (Phase 0M.4B)
+# Listing Capsule Projection Shape (Phase 0M.4B; 2.0.0 since Phase 1.46D)
+
+> **Phase 1.46D — current shape is Listing capsule `2.0.0`.** A promoted
+> Listing projects again, priced **only** by the governing Offer version's
+> Seller-defined price supplied by the server commerce gate; it names its Offer
+> and its Seller. See **§15**, which supersedes the promoted half of §4, the §7
+> ruling that a promoted capsule does not identify its Offer, and §11's version
+> pin. Seller-direct semantics are unchanged.
 
 > **G1-C (2026-11-05).** Live purchasability (including "Unavailable" from a
 > wholesale-commission conflict, Contract §20.4) is read from Monacado, not from
@@ -89,7 +96,8 @@ scheduled one, the complete sale schedule:
 price = { basePrice, priceCurrency, sale?: { salePrice, validFrom, validThrough } }
 ```
 
-**Promoted** publishes the promoter-controlled retail price alone:
+**Promoted** *(1.0.0 — historical; superseded by §15)* published the
+promoter-controlled retail price alone:
 
 ```
 price = { basePrice, priceCurrency }
@@ -179,6 +187,13 @@ state. The mapper never reads `placement.offerDependency` at all.
 refused as a data key. That is a backstop; the allow-list is the boundary.
 
 ### Ruling — a promoted Listing capsule does not identify its Offer
+
+> **Superseded by Phase 1.46D (§15)** through the change path this ruling
+> names: a deliberate decision (the 1.46D instruction requires Offer, Seller,
+> and Promoter relationships) with a Listing capsule version change (`2.0.0`).
+> The reason no longer holds: under G1-D1 there is no Promoter price and the
+> spread is identically zero, and Offer capsule `3.0.0` publishes only the same
+> Seller price — no wholesale or commission — so composition discloses nothing.
 
 **Binding.** A promoted Listing capsule does **not** directly identify its
 accepted Offer, by Node reference or otherwise.
@@ -271,7 +286,8 @@ byte-identical capsule and identical content hash; key insertion order in either
 input is irrelevant because hashing runs over canonical JSON.
 
 Pinned at capsule `1.0.0` and mapping `listing-projection/1.0.0`. Product, Offer,
-and Storefront versions are untouched.
+and Storefront versions are untouched. *(Since Phase 1.46D: `2.0.0` and
+`listing-projection/2.0.0` — §15.)*
 
 `verifyListingCapsuleProjection` re-derives and compares, **recomputing** the
 supplied capsule's content hash rather than trusting its stored one — otherwise a
@@ -328,6 +344,78 @@ before or with any material change to the MoR role, the wholesale formula, the
 fee basis, economic responsibility, tax or shipping treatment, fulfillment,
 settlement, or risk-policy application — and a change to what this capsule
 publishes about price would be exactly such a change.
+
+## 15. Listing capsule 2.0.0 — governed promoted projection (Phase 1.46D)
+
+**Authority:** Contract §15, §18, §30; G1-D1; D18-5; D15 interim (only
+purchasable Listings project); the Phase 1.46C ruling that the promoted
+capsule refusal must be resolved before launch.
+
+### Price
+
+```
+SELLER_DIRECT  price = { basePrice, priceCurrency, sale? }              (unchanged)
+PROMOTED       price = { basePrice, priceCurrency,
+                         priceBasis: "SELLER_DEFINED_OFFER_PRICE",
+                         governingOfferVersion }                        (new)
+```
+
+The promoted `basePrice` is the **governing Offer version's `P`** — the
+standing version, or a scheduled promotion's version while it runs — as
+resolved by the server commerce gate (`readPromotedListingCommerceIn`, purpose
+`TRANSACTION`) at the projection instant. It reaches the pure mapper only as a
+context value, `promotedCommerce`:
+
+```
+promotedCommerce = { governingOfferVersion, sellerPriceMinorUnits, sellerPriceCurrency,
+                     offerBinding:  { offerNode, internalOfferId },
+                     sellerBinding: { sellerAuthorityNode, sellerParticipantId } }
+```
+
+`readPromotedListingProjectionInputIn` is the server resolver that produces it:
+it returns `null` unless the gate reports the Listing **eligible** with bound
+economics and a Seller, and records nothing (a projection is not a commitment,
+so no `OFFER_COMMERCIAL_CONFLICT` notice). The context carries no economics: the
+schema refuses any extra member.
+
+**The placement's own retail is never read.** A legacy Promoter retail planted
+on the row — or any value, or none — produces the identical capsule and hash.
+`F = P` (D3 open).
+
+### Relationships
+
+A promoted capsule carries `offeredProduct`, `listedInStorefront`, `operatedBy`
+(the Promoter), **`pricedByOffer`** (the Offer Node), and **`sellerAuthority`**
+(the Seller's authority Node). Seller-direct relationships are unchanged (three
+members; no Offer).
+
+### Eligibility (fail closed)
+
+| condition | result |
+| --- | --- |
+| promoted, no `promotedCommerce` (gate refused: revoked, terms not accepted, resale withdrawn, Product suspended, Offer not active, C > W, no policy, …) | `NOT_PROJECTION_ELIGIBLE` |
+| legacy 0M.7 promoted placement (wholesale-bound, no `P`) | `NOT_PROJECTION_ELIGIBLE` — never projects |
+| `promotedCommerce` on a seller-direct Listing, or a Seller equal to the controller | `PROMOTED_COMMERCE_BINDING_MISMATCH` |
+| any upstream block (Storefront, Product, controller, go-live, lifecycle) | `NOT_PROJECTION_ELIGIBLE`, as before |
+
+A commission conflict therefore prevents publication without changing `C` or
+recording a notice. **There is no durable Unavailable state** (Phase 1.46E): an
+ineligible Listing simply does not project.
+
+### Private economics
+
+Never in the capsule (schema-refused and listed in `NEVER_IN_LISTING_CAPSULE`):
+`W_ref`, `W`, `C`, rate or method, policy identity or version, Seller proceeds,
+Monacado retained amount or spread, and any Promoter retail.
+
+### Versions and readability
+
+Capsule exactly `2.0.0`, mapping exactly `listing-projection/2.0.0`; anything
+else is refused (`UNSUPPORTED_*`). `validateListingCapsuleProjection`
+dispatches on `metadata.version`: `2.0.0` current; `1.0.0` the preserved
+historical schema (`LegacyListingCapsuleProjectionV1`, incl. the Promoter
+retail form), reported as such; any other version rejected explicitly. No
+Listing capsule was ever published, so nothing is republished.
 
 ## Reference
 

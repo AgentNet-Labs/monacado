@@ -78,6 +78,7 @@ import { OFFER_ID_PATTERNS } from "../src/server/marketplace/offer-ids";
 import { versionRowToSourceVersion } from "../src/server/marketplace/offer-mapper";
 import { OfferSourceVersion, effectiveOfferTerms } from "../src/contracts/marketplace/offer-source";
 import { OFFER_PROJECTION_MAPPING_VERSION, projectOfferCapsule } from "../src/contracts/marketplace/offer.projection";
+import { validateOfferCapsuleProjection } from "../src/contracts/marketplace/offer.capsule";
 import { canonicalJsonString } from "../src/contracts/integrity/canonical-json";
 import { sellerCommerceFixture, type FixtureActor, type FixtureProduct } from "./support/seller-commerce-fixture";
 
@@ -867,10 +868,9 @@ describeDb("Offer persistence and Seller acts (Phase 1.42)", () => {
     await expect(getOffer(o.internalOfferId, { db })).rejects.toBeInstanceOf(CorruptOfferRecordError);
   });
 
-  it("26. a persisted SELLER_DEFINED version is never projected: the Offer capsule shape has no Seller price yet (1.46C)", async () => {
-    /* The Offer capsule's shape publishes a WHOLESALE price. Mapping P or W_ref
-       into it would publish the wrong fact, so a Seller-defined version is
-       refused until a governed shape revision (Phase 1.46C, fix-later). */
+  it("26. a persisted SELLER_DEFINED version projects to Offer capsule 3.0.0 at its P — never W_ref or C (1.46D)", async () => {
+    /* Phase 1.46D: the governed 3.0.0 shape publishes the Seller-defined price
+       and nothing derived from it (Contract §30). */
     const o = await activeOffer();
     const persisted = await getCurrentSourceVersion(o.internalOfferId, { db });
     expect(persisted.terms.price.type).toBe("SELLER_DEFINED");
@@ -884,14 +884,24 @@ describeDb("Offer persistence and Seller acts (Phase 1.42)", () => {
         sourceRecordVersion: persisted.sourceRecordVersion,
       },
       capsuleId: `an:capsule:${"4".repeat(26)}`,
-      capsuleVersion: "2.0.0",
+      capsuleVersion: "3.0.0",
       mappingVersion: OFFER_PROJECTION_MAPPING_VERSION,
       generatedAt: at,
       nodePolicy: { ref: "mon:policy:node/offer", version: "1" },
       capsulePolicy: { ref: "mon:policy:capsule/offer", version: "1" },
       offerLifecycle: lifecycleAt(await stateOf(o.internalOfferId), at),
     };
-    expect(() => projectOfferCapsule({ sourceVersion: persisted, context: context as never })).toThrow(/UNSUPPORTED_PRICE_MODEL/);
+    const capsule = projectOfferCapsule({ sourceVersion: persisted, context: context as never });
+    expect(validateOfferCapsuleProjection(capsule)).toMatchObject({ ok: true, version: "3.0.0" });
+    expect(capsule.data.price).toEqual({ priceType: "SELLER_DEFINED", sellerPriceMinorUnits: 5_000, sellerPriceCurrency: "USD" });
+    expect(capsule.metadata.provenance).toMatchObject({
+      sourceRecordId: persisted.offerSourceRecordId,
+      sourceRecordVersion: persisted.sourceRecordVersion,
+    });
+    const published = canonicalJsonString(capsule);
+    for (const hidden of ["4525", "905", "3620", "referenceWholesale", "commission", "commercialPolicy"]) {
+      expect(published, hidden).not.toContain(hidden);
+    }
     /* The persisted row maps back to the contract shape unchanged. */
     const row = await db.offerSourceRecordVersionRow.findFirstOrThrow({ where: { internalOfferId: o.internalOfferId } });
     expect(OfferSourceVersion.parse(versionRowToSourceVersion(row))).toEqual(persisted);

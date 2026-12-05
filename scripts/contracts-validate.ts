@@ -33,6 +33,8 @@ import { validateStorefrontCapsuleProjection } from "../src/contracts/marketplac
 import {
   syntheticListingProjectionContext,
   syntheticListingSourceVersion,
+  syntheticLegacyPromotedListingSourceVersion,
+  syntheticPromotedListingProjectionContext,
   syntheticPromotedListingSourceVersion,
 } from "../src/contracts/fixtures/synthetic-listing";
 import {
@@ -160,39 +162,59 @@ if (!ontologyTermSet.has("Storefront") || !("Storefront" in COMMERCE_CONTEXT)) {
 }
 pass("storefront: recognised terms resolve through the local context");
 
-// 10. Synthetic Listing source versions project and validate (Phase 0M.4B).
-//     Phase 1.46C (G1-D1): a promoted Listing has no price of its own and the
-//     pure projection is never given the Seller's, so a promoted source version
-//     must be REFUSED — no public artifact may carry a Promoter price.
+// 10. Synthetic Listing source versions project and validate (Phase 0M.4B;
+//     Listing capsule 2.0.0 since Phase 1.46D). A promoted Listing projects
+//     only with the server gate's Seller-defined price, never its own legacy
+//     Promoter retail; without that gate result, and for a legacy 0M.7
+//     placement, it is refused.
 const listingContext = syntheticListingProjectionContext();
-for (const [label, sourceVersion] of [["seller-direct", syntheticListingSourceVersion()]] as const) {
-  const capsule = listingSourceRecordToCapsuleProjection({ sourceVersion, context: listingContext });
+const promotedListingContext = syntheticPromotedListingProjectionContext();
+for (const [label, sourceVersion, context] of [
+  ["seller-direct", syntheticListingSourceVersion(), listingContext],
+  ["promoted", syntheticPromotedListingSourceVersion(), promotedListingContext],
+] as const) {
+  const capsule = listingSourceRecordToCapsuleProjection({ sourceVersion, context });
   const validation = validateListingCapsuleProjection(capsule);
-  if (!validation.ok) {
+  if (!validation.ok || validation.version !== "2.0.0") {
     fail(`Listing ${label} projection failed validation: ${validation.errors?.join("; ")}`);
   }
-  if (
-    !verifyListingCapsuleProjection({ sourceVersion, context: listingContext, capsule }).matches
-  ) {
+  if (!verifyListingCapsuleProjection({ sourceVersion, context, capsule }).matches) {
     fail(`Listing ${label} projection does not verify against its own re-derivation`);
   }
 }
-pass("listing: a seller-direct source version projects, validates, and verifies");
-let promotedProjected = false;
-try {
-  listingSourceRecordToCapsuleProjection({ sourceVersion: syntheticPromotedListingSourceVersion(), context: listingContext });
-  promotedProjected = true;
-} catch {
-  /* refused, as required */
-}
-if (promotedProjected) fail("Listing promoted projection must be refused: no Promoter price may be published (Phase 1.46C)");
-pass("listing: a promoted source version is refused — no Promoter price is ever published");
+pass("listing: seller-direct and promoted source versions project, validate (2.0.0), and verify");
 
-// 11. The Listing capsule publishes no private economics.
-const listingCapsule = listingSourceRecordToCapsuleProjection({
-  sourceVersion: syntheticListingSourceVersion(),
-  context: listingContext,
+const promotedCapsule = listingSourceRecordToCapsuleProjection({
+  sourceVersion: syntheticPromotedListingSourceVersion(),
+  context: promotedListingContext,
 });
+if (
+  promotedCapsule.data.listingType !== "PROMOTED" ||
+  promotedCapsule.data.price.basePrice !== promotedListingContext.promotedCommerce!.sellerPriceMinorUnits ||
+  JSON.stringify(promotedCapsule).includes("12500")
+) {
+  fail("Listing promoted capsule must carry the governing Offer's Seller price, never the legacy Promoter retail");
+}
+pass("listing: a promoted capsule carries the Seller's Offer price, never the planted Promoter retail");
+
+for (const [label, sourceVersion, context] of [
+  ["promoted without the gate result", syntheticPromotedListingSourceVersion(), listingContext],
+  ["legacy 0M.7 promoted", syntheticLegacyPromotedListingSourceVersion(), promotedListingContext],
+] as const) {
+  let projected = false;
+  try {
+    listingSourceRecordToCapsuleProjection({ sourceVersion, context });
+    projected = true;
+  } catch {
+    /* refused, as required */
+  }
+  if (projected) fail(`Listing ${label} projection must be refused`);
+}
+pass("listing: a promoted Listing without the gate's price, or a legacy placement, is refused");
+
+// 11. The Listing capsule publishes no private economics — checked on the
+//     promoted capsule, where the temptation lives.
+const listingCapsule = promotedCapsule;
 const listingSerialized = JSON.stringify(listingCapsule);
 for (const forbidden of [
   "wholesale",

@@ -1,5 +1,15 @@
 /**
- * Listing capsule projection: context, eligibility, and mapping (Phase 0M.4B).
+ * Listing capsule projection: context, eligibility, and mapping (Phase 0M.4B;
+ * Listing Capsule Projection Shape 2.0.0 since Phase 1.46D).
+ *
+ * **Phase 1.46D — promoted Listings.** A package-based promoted Listing
+ * projects only when the context carries `promotedCommerce`: the Seller-defined
+ * price of the governing Offer version as resolved by the server's promoted
+ * commerce gate (`readPromotedListingProjectionInputIn`, which runs the same
+ * TRANSACTION decision a sale does — authorization, acceptance, the Offer in
+ * force, Seller and Promoter standing, the policy in force, `C ≤ W`). Its
+ * absence is a refusal. The placement's own `retail` is legacy Promoter history
+ * and is never read; a legacy 0M.7 promoted placement never projects.
  *
  * The only permitted flow:
  *
@@ -57,8 +67,10 @@ import { GeneralAvailabilityState } from "../product/product.capsule";
 import {
   LISTING_TYPE,
   ListingCapsuleProjection,
+  LISTING_CAPSULE_SHAPE_VERSION,
   type ListingCapsuleData,
 } from "./listing.capsule";
+import { CurrencyCode, InternalOfferId, MinorUnitAmount, OfferSourceRecordVersion } from "./offer-source";
 import {
   InternalListingId,
   InternalProductRef,
@@ -182,6 +194,36 @@ export const ListingSourceVersionBinding = z.strictObject({
   sourceRecordVersion: ListingSourceRecordVersion,
 });
 
+/**
+ * Phase 1.46D — the authoritative price a promoted Listing presents, as the
+ * server's promoted commerce gate resolved it at the projection instant.
+ *
+ * **Supplied, never fetched**, like every other upstream fact, and present
+ * **only when that gate passed** (a TRANSACTION-purpose decision with bound
+ * terms). Each Node binding pairs the public identifier with the internal one it
+ * stands for; the internal halves are checked against the source version where
+ * the source names them, then discarded.
+ *
+ * It carries the Seller-defined price `P` and nothing derived from it: no
+ * wholesale, no commission, no policy. The Listing's own `retail` field has no
+ * way in.
+ */
+export const PromotedCommerceBinding = z.strictObject({
+  /** The exact Offer version whose `P` governs (a running promotion's, else the standing one). */
+  governingOfferVersion: OfferSourceRecordVersion,
+  sellerPriceMinorUnits: MinorUnitAmount,
+  sellerPriceCurrency: CurrencyCode,
+  offerBinding: z.strictObject({
+    offerNode: AnsNodeId,
+    internalOfferId: InternalOfferId,
+  }),
+  sellerBinding: z.strictObject({
+    sellerAuthorityNode: AnsNodeId,
+    sellerParticipantId: MarketplaceParticipantId,
+  }),
+});
+export type PromotedCommerceBinding = z.infer<typeof PromotedCommerceBinding>;
+
 export const ListingProjectionContext = z.strictObject({
   listingBinding: ListingNodeBinding,
   productBinding: ListingProductBinding,
@@ -191,6 +233,9 @@ export const ListingProjectionContext = z.strictObject({
 
   /** Upstream facts the eligibility decision needs. Supplied, never fetched. */
   upstream: ListingUpstreamState,
+
+  /** Phase 1.46D — package-based promoted Listings only; see above. */
+  promotedCommerce: PromotedCommerceBinding.optional(),
 
 
   /** The capsule-version identity, issued elsewhere; this phase issues nothing. */
@@ -215,6 +260,8 @@ export const LISTING_PROJECTION_ERROR_CODES = [
   "PRODUCT_BINDING_MISMATCH",
   "STOREFRONT_BINDING_MISMATCH",
   "CONTROLLER_BINDING_MISMATCH",
+  /** Phase 1.46D — promoted pricing supplied for a seller-direct Listing, or a Seller who is the operator. */
+  "PROMOTED_COMMERCE_BINDING_MISMATCH",
   "NOT_PROJECTION_ELIGIBLE",
   "INVALID_PROJECTION_OUTPUT",
   "UNSUPPORTED_CAPSULE_VERSION",
@@ -255,10 +302,10 @@ export const LISTING_PROJECTION_METHOD = "governed-source-version-projection" as
  *
  * New to the Listing. Product, Offer, and Storefront versions are untouched.
  */
-export const SUPPORTED_LISTING_CAPSULE_VERSION = "1.0.0" as const;
+export const SUPPORTED_LISTING_CAPSULE_VERSION = LISTING_CAPSULE_SHAPE_VERSION;
 
 /** The projection mapping version stamped into provenance. */
-export const LISTING_PROJECTION_MAPPING_VERSION = "listing-projection/1.0.0" as const;
+export const LISTING_PROJECTION_MAPPING_VERSION = "listing-projection/2.0.0" as const;
 
 function buildProvenance(
   source: ListingSourceVersion,
@@ -341,19 +388,33 @@ function mapData(
     };
   }
 
-  /* Phase 1.46C (G1-D1; Contract §15, §18) — a promoted Listing has NO price
-     of its own. The only price it may present is the Seller-defined price of
-     the governing Offer version at an instant, which the server's promoted
-     commerce gate resolves and this pure projection is never given. The
-     placement's `retail` is legacy Promoter history and is NEVER published.
+  /* Phase 1.46C/1.46D (G1-D1; Contract §15, §18) — a promoted Listing has NO
+     price of its own. It presents the Seller-defined price of the governing
+     Offer version, resolved by the server's promoted commerce gate and supplied
+     as `promotedCommerce`. The placement's `retail` is legacy Promoter history
+     and is never read, so it cannot reach this capsule.
 
-     So no promoted capsule is mapped. A package-based Listing is already
-     refused above (its gate is not wired into this projection); this is the
-     structural guarantee for every promoted shape, legacy included, that no
-     public artifact can carry a Promoter price however eligibility moves. A
-     governed shape revision binding the Offer version's price is required
-     before promoted Listings publish. */
-  throw new ListingProjectionError("NOT_PROJECTION_ELIGIBLE", "NOT_BUYER_ACTIVE");
+     A legacy 0M.7 placement binds a wholesale-priced Offer version with no `P`
+     and never projects (D18-5); a package placement without a gate result
+     never projects either. Both refusals are the coarse `NOT_BUYER_ACTIVE`. */
+  const commerce = context.promotedCommerce;
+  if (!isPackagePromotedPlacement(source.placement) || commerce === undefined) {
+    throw new ListingProjectionError("NOT_PROJECTION_ELIGIBLE", "NOT_BUYER_ACTIVE");
+  }
+  return {
+    listingType: "PROMOTED",
+    price: {
+      basePrice: commerce.sellerPriceMinorUnits,
+      priceCurrency: commerce.sellerPriceCurrency,
+      priceBasis: "SELLER_DEFINED_OFFER_PRICE",
+      governingOfferVersion: commerce.governingOfferVersion,
+    },
+    relationships: {
+      ...relationships,
+      pricedByOffer: commerce.offerBinding.offerNode,
+      sellerAuthority: commerce.sellerBinding.sellerAuthorityNode,
+    },
+  };
 }
 
 /**
@@ -404,6 +465,17 @@ export function listingSourceRecordToCapsuleProjection(input: {
     throw new ListingProjectionError("CONTROLLER_BINDING_MISMATCH");
   }
 
+  /* Phase 1.46D — promoted pricing belongs to a promoted Listing operated by
+     someone other than the Seller whose price it is (distinct principals). */
+  if (context.promotedCommerce !== undefined) {
+    if (
+      source.placement.listingType !== "PROMOTED" ||
+      context.promotedCommerce.sellerBinding.sellerParticipantId === source.controllingParticipantId
+    ) {
+      throw new ListingProjectionError("PROMOTED_COMMERCE_BINDING_MISMATCH");
+    }
+  }
+
   if (context.capsuleVersion !== SUPPORTED_LISTING_CAPSULE_VERSION) {
     throw new ListingProjectionError("UNSUPPORTED_CAPSULE_VERSION");
   }
@@ -434,12 +506,15 @@ export function listingSourceRecordToCapsuleProjection(input: {
     ...(isLegacyPromotedPlacement(source.placement)
       ? { upstreamReviewState: source.placement.upstreamReviewState }
       : {}),
-    /* Phase 1.45 — a package-based promoted Listing's Seller terms, authorization,
-       and acceptance are derived by the server gate, which this pure projection
-       context does not carry. Until publication is wired to that gate, such a
-       Listing does not project. */
+    /* Phase 1.45 / 1.46D — a package-based promoted Listing's Seller terms,
+       authorization, acceptance, and price are decided by the server gate.
+       Commerce is open at this boundary only when the context carries that
+       gate's result; otherwise the Listing does not project. */
     ...(isPackagePromotedPlacement(source.placement)
-      ? { promotedTermsBasis: source.placement.termsBasis, promotedCommerceEnabled: false }
+      ? {
+          promotedTermsBasis: source.placement.termsBasis,
+          promotedCommerceEnabled: context.promotedCommerce !== undefined,
+        }
       : {}),
   });
   if (!eligibility.buyerActive) {

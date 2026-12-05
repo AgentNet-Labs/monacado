@@ -443,6 +443,58 @@ export async function readPromotedListingCommerceIn(
   };
 }
 
+// — Capsule projection input (Phase 1.46D) —
+
+/**
+ * The authoritative price a promoted Listing's capsule may present, with the
+ * internal identities the projection checks before discarding them.
+ */
+export interface PromotedListingProjectionInput {
+  /** The Offer version whose Seller-defined price governs at `at`. */
+  governingOfferVersion: string;
+  sellerPriceMinorUnits: number;
+  sellerPriceCurrency: string;
+  internalOfferId: string;
+  sellerParticipantId: string;
+}
+
+/**
+ * Resolve what a promoted Listing's capsule may present at `at`, through the
+ * **same** gate a sale uses (`readPromotedListingCommerceIn`, purpose
+ * TRANSACTION): Promotion Authorization and acceptance, the Offer and terms in
+ * force, Product lifecycle and resale availability, Storefront public access,
+ * Seller and Promoter standing and restrictions, the Commercial Policy in
+ * force, and `C ≤ W` (§20.4). The price is the governing Offer version's
+ * Seller-defined `P` (`F = P`, D3 open) — never the Listing's legacy retail.
+ *
+ * Returns `null` whenever that gate would refuse a sale — including an
+ * unresolved commission conflict — so a capsule can never present as
+ * purchasable what the marketplace refuses. Reads only: like a Buyer's view,
+ * it records no commercial-conflict notice (only a commitment does, §20.4).
+ * Returns `null` for a Listing that is not a package-based promoted Listing.
+ */
+export async function readPromotedListingProjectionInputIn(
+  tx: Tx,
+  input: { internalListingId: string; at: string; policy: MonacadoWholesaleAcquisitionPolicy | null },
+): Promise<PromotedListingProjectionInput | null> {
+  let commerce: PromotedListingCommerce;
+  try {
+    commerce = await readPromotedListingCommerceIn(tx, { ...input, purpose: "TRANSACTION" });
+  } catch (error) {
+    if (error instanceof PromotedListingRefusedError && error.reason === "NOT_PROMOTED_LISTING") return null;
+    throw error;
+  }
+  const bound = commerce.bound;
+  if (!commerce.eligible || bound === null || commerce.sellerParticipantId === null) return null;
+  return {
+    governingOfferVersion: bound.governing.economicsVersion,
+    sellerPriceMinorUnits: bound.economics.commercialRetailPriceMinorUnits,
+    sellerPriceCurrency: bound.economics.currency,
+    internalOfferId: bound.governing.internalOfferId,
+    sellerParticipantId: commerce.sellerParticipantId,
+  };
+}
+
 // — Writes —
 
 /** Translate a database refusal; domain errors pass through unchanged. */

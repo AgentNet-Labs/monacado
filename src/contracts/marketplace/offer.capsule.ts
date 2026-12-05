@@ -1,5 +1,15 @@
 /**
- * Offer Capsule Projection Shape (Phase 0M.2B).
+ * Offer Capsule Projection Shape (Phase 0M.2B; corrected to 2.0.0 by 0M.2C;
+ * **3.0.0 by Phase 1.46D**).
+ *
+ * **Versions.** `3.0.0` is the shape this module produces: the Seller-defined
+ * price `P` of a `SELLER_DEFINED` Offer version (G1-D1), with no commission, no
+ * reference wholesale, and no Monacado economics (Contract §30). `2.0.0` — the
+ * wholesale-priced shape — is kept as a **historical, read-only** schema so a
+ * capsule produced under it still validates as what it is; nothing produces it
+ * any longer, and a legacy wholesale version is never re-labelled as `3.0.0`.
+ * `validateOfferCapsuleProjection` dispatches on `metadata.version` and refuses
+ * any other version explicitly.
  *
  * The strict public representation produced from **one explicitly identified
  * immutable `OfferSourceVersion`**. It is a projection, not a record: it asserts
@@ -28,10 +38,12 @@
  *      creator's authority (ADR §2); an Offer that copied it would create a
  *      second, divergent answer to what the thing is.
  *
- *   5. **The source's own rules survive projection unchanged.** FREE carries no
- *      money, PAID is positive integer minor units, promotion requires PAID, and
- *      a fixed commission cannot exceed the price. The projection re-validates
- *      rather than trusting its input, and repairs nothing.
+ *   5. **The source's own rules survive projection unchanged.** The published
+ *      price is the version's own Seller-defined price in integer minor units;
+ *      the projection re-validates rather than trusting its input, and repairs
+ *      nothing. (Under 2.0.0: FREE carried no money, PAID was positive integer
+ *      minor units, promotion required PAID, and a fixed commission could not
+ *      exceed the price.)
  *
  * Pure data. No clock, no randomness, no I/O.
  */
@@ -98,11 +110,9 @@ export const PublicFreePrice = z.strictObject({
 });
 
 /**
- * The **wholesale** price — what the creator is owed, not what a buyer pays.
- *
- * The buyer-facing retail price belongs to a future Listing and set by the
- * Promoter; it has no field here and never will. Publishing a generic "price"
- * was the ambiguity this correction removes.
+ * **2.0.0 (historical) —** the **wholesale** price: what the creator was owed,
+ * not what a buyer pays. Superseded by G1-D1 (Phase 1.46C): a Seller no longer
+ * enters wholesale, and no 3.0.0 capsule carries one.
  */
 export const PublicPaidPrice = z.strictObject({
   priceType: z.literal("PAID"),
@@ -110,18 +120,45 @@ export const PublicPaidPrice = z.strictObject({
   wholesalePriceCurrency: CurrencyCode,
 });
 
-/** A FREE Offer has no field for an amount or a currency. */
+/** 2.0.0 (historical). A FREE Offer has no field for an amount or a currency. */
 export const PublicOfferPrice = z.discriminatedUnion("priceType", [
   PublicFreePrice,
   PublicPaidPrice,
 ]);
 export type PublicOfferPrice = z.infer<typeof PublicOfferPrice>;
 
+/**
+ * **3.0.0 —** the Seller-defined price `P` of the Offer version (G1-D1;
+ * Contract §15, §17.2), in integer minor units with its explicit currency.
+ *
+ * It is the **Seller's commercial term**, deliberately named as such: it is not
+ * Monacado's final Buyer price `F`. Today `F = P` (D3 open), and the Listing
+ * capsule — not this one — states what a Buyer pays. Keeping the two distinct
+ * means a future governed adjustment of `F` changes the Listing capsule and
+ * leaves this claim true.
+ *
+ * Nothing derived from `P` is published: not the reference wholesale `W_ref`,
+ * not the commercial policy it was derived under, not the commission (§30).
+ */
+export const PublicSellerDefinedPrice = z.strictObject({
+  priceType: z.literal("SELLER_DEFINED"),
+  sellerPriceMinorUnits: MinorUnitAmount,
+  sellerPriceCurrency: CurrencyCode,
+});
+export type PublicSellerDefinedPrice = z.infer<typeof PublicSellerDefinedPrice>;
+
 // — Public commission —
 
 /**
- * The commission a creator offers a promoter, and the **exact amount** a
- * completed sale owes.
+ * **2.0.0 (historical) —** the commission a creator offers a promoter, and the
+ * **exact amount** a completed sale owes.
+ *
+ * **Not part of 3.0.0.** Under D18 a percentage commission is computed on the
+ * reference wholesale `W_ref`; publishing the rate beside the amount would let
+ * any consumer recover `W_ref` — Monacado's economics with the Seller — and the
+ * commission itself is Seller–Promoter economics, not a governed public fact
+ * (Contract §30). Promoters read commission terms through the authenticated
+ * Promotable Catalog, never through a public capsule.
  *
  * The calculated amount is published because a rate alone forces every consumer
  * to re-derive it — and to agree with Monacado's rounding while doing so.
@@ -182,7 +219,7 @@ export type OfferRelationships = z.infer<typeof OfferRelationships>;
  * SCHEDULED_PROMOTION version always carries both bounds. They are optional rather than nullable, so an explicit
  * `null` is refused and two spellings cannot coexist.
  */
-export const OfferCapsuleDataBase = z.strictObject({
+export const LegacyOfferCapsuleDataBaseV2 = z.strictObject({
   commercialState: PublicCommercialState,
   price: PublicOfferPrice,
   promotable: z.boolean(),
@@ -193,7 +230,8 @@ export const OfferCapsuleDataBase = z.strictObject({
   relationships: OfferRelationships,
 });
 
-export const OfferCapsuleData = OfferCapsuleDataBase.superRefine((data, ctx) => {
+/** 2.0.0 (historical) — the complete wholesale-priced claim set. */
+export const LegacyOfferCapsuleDataV2 = LegacyOfferCapsuleDataBaseV2.superRefine((data, ctx) => {
   if (data.promotable && data.commission === undefined) {
     ctx.addIssue({
       code: "custom",
@@ -243,6 +281,14 @@ export const OfferCapsuleData = OfferCapsuleDataBase.superRefine((data, ctx) => 
       }
     }
   }
+  refineWindow(data, ctx);
+});
+export type LegacyOfferCapsuleDataV2 = z.infer<typeof LegacyOfferCapsuleDataV2>;
+
+function refineWindow(
+  data: { validFrom?: string; validThrough?: string },
+  ctx: z.RefinementCtx,
+): void {
   if (
     data.validFrom !== undefined &&
     data.validThrough !== undefined &&
@@ -254,7 +300,34 @@ export const OfferCapsuleData = OfferCapsuleDataBase.superRefine((data, ctx) => 
       message: "validThrough must be later than validFrom",
     });
   }
+}
+
+/**
+ * **3.0.0 —** the complete public claim set of a Seller-priced Offer version.
+ *
+ *   - `commercialState`: the Seller's lifecycle, as before. It is a statement
+ *     about the **terms**, not a claim that anything is purchasable — only a
+ *     Listing capsule makes that claim (Contract D15 interim).
+ *   - `price`: the Seller-defined price `P` (above).
+ *   - `promotable`: whether these Seller terms admit promotion. No commission
+ *     rate or amount accompanies it (see the commission note above).
+ *   - `validFrom` / `validThrough`: a SCHEDULED_PROMOTION version's window,
+ *     omitted together on a STANDING version.
+ *   - `relationships`: the Product Node and the Seller's public authority Node.
+ *
+ * The exact Offer version and its pricing provenance are carried, as for every
+ * projection, by `metadata.provenance` (`sourceRecordId@sourceRecordVersion`).
+ */
+export const OfferCapsuleDataBase = z.strictObject({
+  commercialState: PublicCommercialState,
+  price: PublicSellerDefinedPrice,
+  promotable: z.boolean(),
+  validFrom: z.iso.datetime().optional(),
+  validThrough: z.iso.datetime().optional(),
+  relationships: OfferRelationships,
 });
+
+export const OfferCapsuleData = OfferCapsuleDataBase.superRefine(refineWindow);
 export type OfferCapsuleData = z.infer<typeof OfferCapsuleData>;
 
 // — Metadata —
@@ -300,6 +373,39 @@ export {
 
 // — The capsule —
 
+/** The Offer Capsule Projection Shape version this module produces (Phase 1.46D). */
+export const OFFER_CAPSULE_SHAPE_VERSION = "3.0.0" as const;
+/** The historical wholesale-priced shape (Phase 0M.2C). Validated, never produced. */
+export const LEGACY_OFFER_CAPSULE_SHAPE_VERSION = "2.0.0" as const;
+/** Every Offer capsule version a consumer of this module can read. */
+export const READABLE_OFFER_CAPSULE_VERSIONS = [
+  LEGACY_OFFER_CAPSULE_SHAPE_VERSION,
+  OFFER_CAPSULE_SHAPE_VERSION,
+] as const;
+
+function refineNoInternalIdentifiers(capsule: unknown, ctx: z.RefinementCtx): void {
+  for (const finding of findInternalIdentifiers(capsule)) {
+    ctx.addIssue({
+      code: "custom",
+      path: finding.path.split(/[.[\]]+/).filter(Boolean),
+      message: `Internal identifier (${finding.prefix}…) at ${finding.path} must never appear in a public capsule.`,
+    });
+  }
+}
+
+/** A capsule's data must be read under the shape its own version names. */
+function pinVersion(version: string) {
+  return (capsule: { metadata: { version: string } }, ctx: z.RefinementCtx): void => {
+    if (capsule.metadata.version !== version) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["metadata", "version"],
+        message: `this shape is Offer capsule ${version}; a capsule labelled ${capsule.metadata.version} is not it`,
+      });
+    }
+  };
+}
+
 export const OfferCapsuleProjectionBase = z.strictObject({
   "@context": ContextValue,
   "@type": OfferType,
@@ -307,6 +413,7 @@ export const OfferCapsuleProjectionBase = z.strictObject({
   data: OfferCapsuleDataBase,
 });
 
+/** 3.0.0 — the Seller-priced capsule. */
 export const OfferCapsuleProjection = z
   .strictObject({
     "@context": ContextValue,
@@ -314,26 +421,60 @@ export const OfferCapsuleProjection = z
     metadata: OfferProjectionMetadata,
     data: OfferCapsuleData,
   })
-  .superRefine((capsule, ctx) => {
-    for (const finding of findInternalIdentifiers(capsule)) {
-      ctx.addIssue({
-        code: "custom",
-        path: finding.path.split(/[.[\]]+/).filter(Boolean),
-        message: `Internal identifier (${finding.prefix}…) at ${finding.path} must never appear in a public capsule.`,
-      });
-    }
-  });
+  .superRefine(pinVersion(OFFER_CAPSULE_SHAPE_VERSION))
+  .superRefine(refineNoInternalIdentifiers);
 export type OfferCapsuleProjection = z.infer<typeof OfferCapsuleProjection>;
+
+/** 2.0.0 (historical) — the wholesale-priced capsule, readable as what it is. */
+export const LegacyOfferCapsuleProjectionV2 = z
+  .strictObject({
+    "@context": ContextValue,
+    "@type": OfferType,
+    metadata: OfferProjectionMetadata,
+    data: LegacyOfferCapsuleDataV2,
+  })
+  .superRefine(pinVersion(LEGACY_OFFER_CAPSULE_SHAPE_VERSION))
+  .superRefine(refineNoInternalIdentifiers);
+export type LegacyOfferCapsuleProjectionV2 = z.infer<typeof LegacyOfferCapsuleProjectionV2>;
+
+export type AnyOfferCapsuleProjection = OfferCapsuleProjection | LegacyOfferCapsuleProjectionV2;
 
 export interface OfferValidationResult {
   ok: boolean;
-  capsule?: OfferCapsuleProjection;
+  /** The version the capsule was validated under, when it names a readable one. */
+  version?: (typeof READABLE_OFFER_CAPSULE_VERSIONS)[number];
+  capsule?: AnyOfferCapsuleProjection;
   errors?: string[];
 }
 
+/**
+ * Validate an Offer capsule under the shape **its own `metadata.version`
+ * names** — 3.0.0 or the historical 2.0.0 — and refuse any other version
+ * explicitly. A capsule is never validated against a shape it does not claim,
+ * so a 2.0.0 wholesale capsule cannot pass as 3.0.0 or the reverse, and an
+ * unknown future version is rejected rather than read best-effort.
+ */
 export function validateOfferCapsuleProjection(value: unknown): OfferValidationResult {
-  const result = OfferCapsuleProjection.safeParse(value);
-  if (result.success) return { ok: true, capsule: result.data };
+  const version =
+    typeof value === "object" && value !== null && typeof (value as { metadata?: { version?: unknown } }).metadata === "object"
+      ? (value as { metadata: { version?: unknown } }).metadata.version
+      : undefined;
+  const schema =
+    version === OFFER_CAPSULE_SHAPE_VERSION
+      ? OfferCapsuleProjection
+      : version === LEGACY_OFFER_CAPSULE_SHAPE_VERSION
+        ? LegacyOfferCapsuleProjectionV2
+        : null;
+  if (schema === null) {
+    return {
+      ok: false,
+      errors: [
+        `metadata.version: unsupported Offer capsule version ${JSON.stringify(version ?? null)}; readable versions are ${READABLE_OFFER_CAPSULE_VERSIONS.join(", ")}`,
+      ],
+    };
+  }
+  const result = schema.safeParse(value);
+  if (result.success) return { ok: true, version: version as OfferValidationResult["version"], capsule: result.data };
   return {
     ok: false,
     errors: result.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`),

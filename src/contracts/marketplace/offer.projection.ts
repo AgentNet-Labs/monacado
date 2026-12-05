@@ -1,5 +1,14 @@
 /**
- * Offer capsule projection: context, eligibility, and mapping (Phase 0M.2B).
+ * Offer capsule projection: context, eligibility, and mapping (Phase 0M.2B;
+ * Offer Capsule Projection Shape 3.0.0 since Phase 1.46D).
+ *
+ * **Phase 1.46D.** The mapper produces Offer capsule `3.0.0` only, and only from
+ * a `SELLER_DEFINED` version carrying its authoritative pricing evidence
+ * (`hasCompliantOfferPricing`, D18-5). A legacy `PAID` / `FREE` version is
+ * refused (`UNSUPPORTED_PRICE_MODEL`): its wholesale is never reinterpreted as a
+ * Seller price, and it is never re-labelled as a 3.0.0 capsule. A request for
+ * the historical `2.0.0` shape is refused as stale. A 2.0.0 capsule produced
+ * before stays readable through `validateOfferCapsuleProjection`.
  *
  * The only permitted flow:
  *
@@ -51,12 +60,12 @@ import {
 import { withPublishedContentHash } from "../integrity/hash";
 import { AN_O_CONTEXT_REF, COMMERCE_CONTEXT_REF } from "../ontology/commerce.context";
 import {
+  OFFER_CAPSULE_SHAPE_VERSION,
   OFFER_TYPE,
   OfferCapsuleProjection,
   type OfferCapsuleData,
   type PublicCommercialState,
-  type PublicOfferCommission,
-  type PublicOfferPrice,
+  type PublicSellerDefinedPrice,
 } from "./offer.capsule";
 import {
   InternalOfferId,
@@ -65,7 +74,7 @@ import {
   OfferSourceRecordVersion,
   OfferSourceVersion,
   OfferLifecycleState,
-  calculateOfferEconomics,
+  hasCompliantOfferPricing,
 } from "./offer-source";
 import { MarketplaceParticipantId } from "./participant";
 
@@ -196,12 +205,10 @@ export const OFFER_PROJECTION_ERROR_CODES = [
   /** A mapping version other than the one this mapper implements. */
   "UNSUPPORTED_MAPPING_VERSION",
   /**
-   * Phase 1.46C — a Seller-defined-price version. The 1.x Offer Capsule
-   * Projection Shape publishes a wholesale price; a Seller-priced version has
-   * none to publish, and its reference wholesale is Monacado's economics with
-   * the Seller, never a public claim. Refused until a governed shape revision
-   * defines what a Seller-priced Offer publishes (this mapper is not wired
-   * into publication).
+   * Phase 1.46D — a version without an authoritative Seller-defined price: a
+   * legacy `PAID` (wholesale) or `FREE` version, or a `SELLER_DEFINED` one
+   * missing its reference pricing. Offer capsule 3.0.0 publishes `P`; such a
+   * version has none, and its wholesale is never reinterpreted as one (D18-5).
    */
   "UNSUPPORTED_PRICE_MODEL",
 ] as const;
@@ -242,6 +249,15 @@ export const OFFER_PROJECTION_METHOD = "governed-source-version-projection" as c
 export const CORRECTED_OFFER_CAPSULE_MAJOR = 2;
 
 /**
+ * Phase 1.46D — the major version at which an Offer capsule publishes the
+ * Seller-defined price instead of a wholesale price. A breaking change for the
+ * same reason as 0M.2C: a consumer reading `wholesalePriceMinorUnits` and one
+ * reading `sellerPriceMinorUnits` cannot both be right, so `2.x` may not be
+ * reused. Any lower major is refused as stale.
+ */
+export const SELLER_PRICED_OFFER_CAPSULE_MAJOR = 3;
+
+/**
  * The exact capsule version this mapper emits and accepts.
  *
  * Pinned rather than treated as a floor: a future `2.1.0` would carry claims this
@@ -249,7 +265,7 @@ export const CORRECTED_OFFER_CAPSULE_MAJOR = 2;
  * caller label output as a shape it is not. A later minor is an explicit,
  * reviewed change here — never a silent one.
  */
-export const SUPPORTED_OFFER_CAPSULE_VERSION = "2.0.0" as const;
+export const SUPPORTED_OFFER_CAPSULE_VERSION = OFFER_CAPSULE_SHAPE_VERSION;
 
 /**
  * The projection mapping version for the corrected economics.
@@ -257,7 +273,7 @@ export const SUPPORTED_OFFER_CAPSULE_VERSION = "2.0.0" as const;
  * Replaced rather than incremented in place, so a stored mapping version can
  * never be mistaken for the pre-correction mapping.
  */
-export const OFFER_PROJECTION_MAPPING_VERSION = "offer-projection/2.0.0" as const;
+export const OFFER_PROJECTION_MAPPING_VERSION = "offer-projection/3.0.0" as const;
 
 function buildProvenance(
   source: OfferSourceVersion,
@@ -280,50 +296,19 @@ function buildProvenance(
   };
 }
 
-/** Source wholesale price → public wholesale price. Nothing is reinterpreted. */
-function mapPrice(source: OfferSourceVersion): PublicOfferPrice {
-  const price = source.terms.price;
-  if (price.type === "SELLER_DEFINED") throw new OfferProjectionError("UNSUPPORTED_PRICE_MODEL");
-  return price.type === "FREE"
-    ? { priceType: "FREE" }
-    : {
-        priceType: "PAID",
-        wholesalePriceMinorUnits: price.wholesalePriceMinorUnits,
-        wholesalePriceCurrency: price.wholesalePriceCurrency,
-      };
-}
-
 /**
- * Source promotion → public commission, including the **exact calculated amount**.
- *
- * The amount is recomputed from the source terms by the authoritative calculator
- * rather than copied from the version's stored snapshot: the two are required to
- * be equal (the source schema refuses a mismatch), and recomputing means a
- * projection can never publish an amount the calculator would not produce.
- *
- * A fixed commission's currency is taken **directly from the source commission** —
- * not from the wholesale price, and never inferred or normalized. Copying from
- * the price would paper over a source that somehow disagreed, which is exactly
- * the failure worth surfacing.
+ * Source Seller-defined price → public Seller-defined price. Nothing is
+ * reinterpreted, and nothing derived from it (reference wholesale, policy,
+ * commission) is read.
  */
-function mapCommission(source: OfferSourceVersion): PublicOfferCommission | undefined {
-  const promotion = source.terms.promotion;
-  if (promotion.type !== "PROMOTABLE") return undefined;
-  const commission = promotion.commission;
-  const { calculatedCommissionMinorUnits } = calculateOfferEconomics(source.terms);
-
-  return commission.method === "PERCENT_OF_WHOLESALE"
-    ? {
-        commissionMethod: "PERCENT_OF_WHOLESALE",
-        commissionBasisPoints: commission.commissionBasisPoints,
-        calculatedCommissionMinorUnits,
-      }
-    : {
-        commissionMethod: "FIXED_AMOUNT",
-        fixedCommissionMinorUnits: commission.fixedCommissionMinorUnits,
-        fixedCommissionCurrency: commission.fixedCommissionCurrency,
-        calculatedCommissionMinorUnits,
-      };
+function mapPrice(source: OfferSourceVersion): PublicSellerDefinedPrice {
+  const price = source.terms.price;
+  if (price.type !== "SELLER_DEFINED") throw new OfferProjectionError("UNSUPPORTED_PRICE_MODEL");
+  return {
+    priceType: "SELLER_DEFINED",
+    sellerPriceMinorUnits: price.sellerPriceMinorUnits,
+    sellerPriceCurrency: price.sellerPriceCurrency,
+  };
 }
 
 /**
@@ -369,7 +354,7 @@ export function projectOfferCapsule(input: {
      version — the same number would mean two different economic things — nor
      under a future version whose claims this mapper cannot produce. */
   const major = Number(context.capsuleVersion.split(".")[0]);
-  if (major < CORRECTED_OFFER_CAPSULE_MAJOR) {
+  if (major < SELLER_PRICED_OFFER_CAPSULE_MAJOR) {
     throw new OfferProjectionError("STALE_CAPSULE_MAJOR_VERSION");
   }
   if (context.capsuleVersion !== SUPPORTED_OFFER_CAPSULE_VERSION) {
@@ -383,11 +368,13 @@ export function projectOfferCapsule(input: {
   if (!eligibility.eligible) {
     throw new OfferProjectionError("NOT_PROJECTION_ELIGIBLE", eligibility.reason);
   }
-  if (source.terms.price.type === "SELLER_DEFINED") {
+  /* D18-5 — only a version carrying its authoritative pricing evidence
+     publishes. A legacy version stays readable as a record and is replaced by
+     a compliant one; it is never projected under the Seller-priced shape. */
+  if (!hasCompliantOfferPricing(source)) {
     throw new OfferProjectionError("UNSUPPORTED_PRICE_MODEL");
   }
 
-  const commission = mapCommission(source);
   /* Phase 1.42 — a SCHEDULED_PROMOTION version's window is the only validity
      interval a version holds; a STANDING version has none. */
   const window = source.promotionWindow;
@@ -396,7 +383,6 @@ export function projectOfferCapsule(input: {
     commercialState: eligibility.commercialState,
     price: mapPrice(source),
     promotable: source.terms.promotion.type === "PROMOTABLE",
-    ...(commission !== undefined ? { commission } : {}),
     /* One canonical public absence: a version without a window omits both
        keys, never `null`. */
     ...(window !== null ? { validFrom: window.effectiveFrom, validThrough: window.effectiveUntil } : {}),

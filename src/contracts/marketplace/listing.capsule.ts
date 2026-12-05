@@ -1,5 +1,15 @@
 /**
- * Listing Capsule Projection Shape (Phase 0M.4B).
+ * Listing Capsule Projection Shape (Phase 0M.4B; **2.0.0 since Phase 1.46D**).
+ *
+ * **Versions.** `2.0.0` is the shape this module produces. Its promoted price is
+ * the **Seller-defined price `P` of the governing Offer version** (G1-D1;
+ * `F = P` while D3 is open), stated with its basis and the exact Offer version
+ * it came from, and a promoted capsule names the Offer and the Seller beside
+ * the Promoter that operates it. A seller-direct capsule is unchanged in
+ * content. `1.0.0` — whose promoted price was the Promoter's own retail price —
+ * is kept as a **historical, read-only** schema; nothing produces it, and
+ * `validateListingCapsuleProjection` dispatches on `metadata.version` and
+ * refuses any other version explicitly.
  *
  * The strict public representation produced from **one explicitly identified
  * immutable `ListingSourceVersion`**. It is a projection, not a record: it
@@ -130,16 +140,41 @@ export const PublicSellerDirectPrice = z
 export type PublicSellerDirectPrice = z.infer<typeof PublicSellerDirectPrice>;
 
 /**
- * A promoted Listing's public price.
+ * **1.0.0 (historical) —** a promoted Listing's public price was the
+ * Promoter's own retail price. Superseded by G1-D1 (Phase 1.46C): a Promoter
+ * has no pricing authority, and no 2.0.0 capsule carries a Promoter price.
+ */
+export const LegacyPublicPromotedPriceV1 = z.strictObject({
+  basePrice: MinorUnitAmount,
+  priceCurrency: CurrencyCode,
+});
+export type LegacyPublicPromotedPriceV1 = z.infer<typeof LegacyPublicPromotedPriceV1>;
+
+/** The one basis a 2.0.0 promoted price may state (G1-D1; `F = P`, D3 open). */
+export const PROMOTED_PRICE_BASES = ["SELLER_DEFINED_OFFER_PRICE"] as const;
+export const PromotedPriceBasis = z.enum(PROMOTED_PRICE_BASES);
+
+/**
+ * **2.0.0 —** a promoted Listing's public price: the Seller-defined price `P`
+ * of the Offer version governing the Listing when it was projected, resolved
+ * by Monacado's promoted commerce gate — never the Listing's own (legacy)
+ * retail, never a client-supplied value.
  *
- * The promoter's own retail price, and **no sale member exists** — seller sale
- * scheduling is a seller mechanism over a seller's price. Its absence here is
- * structural: a promoted capsule cannot carry a sale price, a sale window, or
- * the seller's ordinary price, because there is nowhere to put them.
+ *   - `basePrice` / `priceCurrency`: what a Buyer pays, `F`, which is `P` today.
+ *   - `priceBasis`: states that it is the Seller's Offer price, so a consumer
+ *     never mistakes it for a Promoter-set price.
+ *   - `governingOfferVersion`: the exact Offer version whose `P` it is. A
+ *     running promotion governs with its own version, so a different version
+ *     is a different capsule.
+ *
+ * **No sale member exists** — seller sale scheduling is a seller-direct
+ * mechanism; a promoted capsule has nowhere to put one.
  */
 export const PublicPromotedPrice = z.strictObject({
   basePrice: MinorUnitAmount,
   priceCurrency: CurrencyCode,
+  priceBasis: PromotedPriceBasis,
+  governingOfferVersion: z.string().regex(/^[1-9][0-9]*$/).max(64),
 });
 export type PublicPromotedPrice = z.infer<typeof PublicPromotedPrice>;
 
@@ -163,7 +198,7 @@ export interface EffectiveListingPrice {
  * mutation, integer minor units throughout.
  */
 export function effectivePublicListingPrice(input: {
-  price: PublicSellerDirectPrice | PublicPromotedPrice;
+  price: PublicSellerDirectPrice | PublicPromotedPrice | LegacyPublicPromotedPriceV1;
   now: string;
 }): EffectiveListingPrice {
   const sale = "sale" in input.price ? input.price.sale : undefined;
@@ -189,13 +224,14 @@ export function effectivePublicListingPrice(input: {
  * context. `AnsNodeId` structurally refuses a semantic or internal value, so a
  * `mon:product:` or `mon:storefront:` id cannot be passed off as a Node.
  *
- * **There is deliberately no Offer reference.** A promoted Listing's accepted
- * Offer is genuine semantic linkage, and publishing it was considered — but the
- * Offer capsule publishes its own wholesale price, so a consumer holding both
- * capsules could subtract one public number from the other and recover the
- * promoter's retail spread. That figure is explicitly not a buyer-facing fact.
- * A reference that discloses by composition discloses just the same, so the
- * relationship stays out until an architecture decision says otherwise.
+ * **The seller-direct shape carries no Offer reference.** Under 1.0.0 no
+ * capsule did: the Offer capsule then published a wholesale price, and a
+ * consumer holding both could have recovered the Promoter's retail spread by
+ * subtraction. Since Phase 1.46D a **promoted** capsule names its Offer
+ * (`PromotedListingRelationships`): the Offer capsule 3.0.0 publishes only the
+ * Seller's price — the same number the Listing states — and no wholesale or
+ * commission, and the spread is identically zero (G1-D1), so composition
+ * discloses nothing.
  */
 export const ListingRelationships = z.strictObject({
   /** The Product this Listing sells. */
@@ -206,6 +242,19 @@ export const ListingRelationships = z.strictObject({
   operatedBy: AnsNodeId,
 });
 export type ListingRelationships = z.infer<typeof ListingRelationships>;
+
+/**
+ * **2.0.0 —** a promoted Listing's relationships: the three above, where
+ * `operatedBy` is the Promoter, plus the Seller relationship and the Offer
+ * whose price governs.
+ */
+export const PromotedListingRelationships = ListingRelationships.extend({
+  /** The Offer whose Seller-defined price this Listing presents. */
+  pricedByOffer: AnsNodeId,
+  /** The Seller's approved public authority Node — the price's author. */
+  sellerAuthority: AnsNodeId,
+}).strict();
+export type PromotedListingRelationships = z.infer<typeof PromotedListingRelationships>;
 
 // — Data —
 
@@ -230,7 +279,7 @@ export const SellerDirectListingData = z.strictObject({
 export const PromotedListingData = z.strictObject({
   listingType: z.literal("PROMOTED"),
   price: PublicPromotedPrice,
-  relationships: ListingRelationships,
+  relationships: PromotedListingRelationships,
 });
 
 export const ListingCapsuleDataBase = z.discriminatedUnion("listingType", [
@@ -240,6 +289,17 @@ export const ListingCapsuleDataBase = z.discriminatedUnion("listingType", [
 
 export const ListingCapsuleData = ListingCapsuleDataBase;
 export type ListingCapsuleData = z.infer<typeof ListingCapsuleData>;
+
+/** 1.0.0 (historical) — a promoted Listing priced by its Promoter. */
+export const LegacyPromotedListingDataV1 = z.strictObject({
+  listingType: z.literal("PROMOTED"),
+  price: LegacyPublicPromotedPriceV1,
+  relationships: ListingRelationships,
+});
+export const LegacyListingCapsuleDataV1 = z.discriminatedUnion("listingType", [
+  SellerDirectListingData,
+  LegacyPromotedListingDataV1,
+]);
 
 // — Metadata —
 
@@ -264,6 +324,38 @@ export type ListingProjectionMetadata = z.infer<typeof ListingProjectionMetadata
 
 // — The capsule —
 
+/** The Listing Capsule Projection Shape version this module produces (Phase 1.46D). */
+export const LISTING_CAPSULE_SHAPE_VERSION = "2.0.0" as const;
+/** The historical Promoter-priced shape (Phase 0M.4B). Validated, never produced. */
+export const LEGACY_LISTING_CAPSULE_SHAPE_VERSION = "1.0.0" as const;
+/** Every Listing capsule version a consumer of this module can read. */
+export const READABLE_LISTING_CAPSULE_VERSIONS = [
+  LEGACY_LISTING_CAPSULE_SHAPE_VERSION,
+  LISTING_CAPSULE_SHAPE_VERSION,
+] as const;
+
+function refineNoInternalIdentifiers(capsule: unknown, ctx: z.RefinementCtx): void {
+  for (const finding of findInternalIdentifiers(capsule)) {
+    ctx.addIssue({
+      code: "custom",
+      path: finding.path.split(/[.[\]]+/).filter(Boolean),
+      message: `Internal identifier (${finding.prefix}…) at ${finding.path} must never appear in a public capsule.`,
+    });
+  }
+}
+
+function pinVersion(version: string) {
+  return (capsule: { metadata: { version: string } }, ctx: z.RefinementCtx): void => {
+    if (capsule.metadata.version !== version) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["metadata", "version"],
+        message: `this shape is Listing capsule ${version}; a capsule labelled ${capsule.metadata.version} is not it`,
+      });
+    }
+  };
+}
+
 export const ListingCapsuleProjectionBase = z.strictObject({
   "@context": ContextValue,
   "@type": ListingCapsuleType,
@@ -271,6 +363,7 @@ export const ListingCapsuleProjectionBase = z.strictObject({
   data: ListingCapsuleDataBase,
 });
 
+/** 2.0.0 — the current shape. */
 export const ListingCapsuleProjection = z
   .strictObject({
     "@context": ContextValue,
@@ -278,26 +371,57 @@ export const ListingCapsuleProjection = z
     metadata: ListingProjectionMetadata,
     data: ListingCapsuleData,
   })
-  .superRefine((capsule, ctx) => {
-    for (const finding of findInternalIdentifiers(capsule)) {
-      ctx.addIssue({
-        code: "custom",
-        path: finding.path.split(/[.[\]]+/).filter(Boolean),
-        message: `Internal identifier (${finding.prefix}…) at ${finding.path} must never appear in a public capsule.`,
-      });
-    }
-  });
+  .superRefine(pinVersion(LISTING_CAPSULE_SHAPE_VERSION))
+  .superRefine(refineNoInternalIdentifiers);
 export type ListingCapsuleProjection = z.infer<typeof ListingCapsuleProjection>;
+
+/** 1.0.0 (historical) — readable as what it is, never produced. */
+export const LegacyListingCapsuleProjectionV1 = z
+  .strictObject({
+    "@context": ContextValue,
+    "@type": ListingCapsuleType,
+    metadata: ListingProjectionMetadata,
+    data: LegacyListingCapsuleDataV1,
+  })
+  .superRefine(pinVersion(LEGACY_LISTING_CAPSULE_SHAPE_VERSION))
+  .superRefine(refineNoInternalIdentifiers);
+export type LegacyListingCapsuleProjectionV1 = z.infer<typeof LegacyListingCapsuleProjectionV1>;
+
+export type AnyListingCapsuleProjection = ListingCapsuleProjection | LegacyListingCapsuleProjectionV1;
 
 export interface ListingValidationResult {
   ok: boolean;
-  capsule?: ListingCapsuleProjection;
+  version?: (typeof READABLE_LISTING_CAPSULE_VERSIONS)[number];
+  capsule?: AnyListingCapsuleProjection;
   errors?: string[];
 }
 
+/**
+ * Validate a Listing capsule under the shape **its own `metadata.version`
+ * names** — 2.0.0 or the historical 1.0.0 — and refuse any other version
+ * explicitly. A 1.0.0 Promoter-priced capsule can never pass as 2.0.0.
+ */
 export function validateListingCapsuleProjection(value: unknown): ListingValidationResult {
-  const result = ListingCapsuleProjection.safeParse(value);
-  if (result.success) return { ok: true, capsule: result.data };
+  const version =
+    typeof value === "object" && value !== null && typeof (value as { metadata?: unknown }).metadata === "object"
+      ? (value as { metadata: { version?: unknown } }).metadata.version
+      : undefined;
+  const schema =
+    version === LISTING_CAPSULE_SHAPE_VERSION
+      ? ListingCapsuleProjection
+      : version === LEGACY_LISTING_CAPSULE_SHAPE_VERSION
+        ? LegacyListingCapsuleProjectionV1
+        : null;
+  if (schema === null) {
+    return {
+      ok: false,
+      errors: [
+        `metadata.version: unsupported Listing capsule version ${JSON.stringify(version ?? null)}; readable versions are ${READABLE_LISTING_CAPSULE_VERSIONS.join(", ")}`,
+      ],
+    };
+  }
+  const result = schema.safeParse(value);
+  if (result.success) return { ok: true, version: version as ListingValidationResult["version"], capsule: result.data };
   return {
     ok: false,
     errors: result.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`),
@@ -328,8 +452,22 @@ export const PUBLIC_SELLER_DIRECT_PRICE_FIELDS = [
   "sale",
 ] as const;
 
-/** Every key a promoted public price may carry. Deliberately has no `sale`. */
-export const PUBLIC_PROMOTED_PRICE_FIELDS = ["basePrice", "priceCurrency"] as const;
+/** Every key a 2.0.0 promoted public price may carry. Deliberately has no `sale`. */
+export const PUBLIC_PROMOTED_PRICE_FIELDS = [
+  "basePrice",
+  "priceCurrency",
+  "priceBasis",
+  "governingOfferVersion",
+] as const;
+
+/** Every relationship a 2.0.0 promoted capsule may carry. */
+export const PUBLIC_PROMOTED_RELATIONSHIP_FIELDS = [
+  "offeredProduct",
+  "listedInStorefront",
+  "operatedBy",
+  "pricedByOffer",
+  "sellerAuthority",
+] as const;
 
 /** Every key a published sale schedule may carry. */
 export const PUBLIC_SALE_SCHEDULE_FIELDS = ["salePrice", "validFrom", "validThrough"] as const;
@@ -354,8 +492,16 @@ export const NEVER_IN_LISTING_CAPSULE = [
   "policyVersion",
   "minimumViableRetailPrice",
   "currentPrice",
-  // Offer internals
+  // Offer internals and D18 economics (Phase 1.46D adds the latter)
   "offerWholesalePriceMinorUnits",
+  "referenceWholesaleMinorUnits",
+  "commercialPolicyId",
+  "commercialPolicyVersion",
+  "calculatedCommissionMinorUnits",
+  "commissionBasisPoints",
+  "fixedCommissionMinorUnits",
+  "frozenCommissionMinorUnits",
+  "monacadoGrossSpreadMinorUnits",
   "sellerFundedCommissionMinorUnits",
   "acceptedOfferSourceRecordVersion",
   "acceptedWholesalePriceMinorUnits",
@@ -366,6 +512,9 @@ export const NEVER_IN_LISTING_CAPSULE = [
   "promoterNetProceedsMinorUnits",
   "promoterRetailSpreadMinorUnits",
   "promoterMarginRateBasisPoints",
+  // Promoter pricing — never a 2.0.0 fact (G1-D1)
+  "promoterRetailPriceMinorUnits",
+  "retailPriceMinorUnits",
   // Checkout concerns
   "taxMinorUnits",
   "shippingMinorUnits",
