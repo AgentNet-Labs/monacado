@@ -1,10 +1,10 @@
 # Phase 1.46E — Durable Promoted Listing Availability
 
-> **Status: implemented on `main`** (parent `78abc5b`). It has one additive
-> migration,
-> `20261206120000_promoted_listing_commercial_unavailability`, which must be
-> applied to Production **before** the application commit is pushed. Production
-> remains unpublished: no DNS, Vercel Authentication on, outbound email held.
+> **Status: deployed** — committed as `95c7002` (parent `78abc5b`) and
+> deployed to Production on 2026-12-04, after its additive migration
+> `20261206120000_promoted_listing_commercial_unavailability` was applied.
+> Production remains unpublished: no DNS, Vercel Authentication on, outbound
+> email held.
 >
 > **Authority.** [`MONACADO_PROJECT_CONTRACT.md`](MONACADO_PROJECT_CONTRACT.md)
 > §20.4 (wholesale/commission conflict), §18, §30; D18; 1.46C review ruling 6.
@@ -127,22 +127,19 @@ all keep blocking (validation 9).
 *"The Seller resolves the conflict only through a new governed Offer
 version."*
 
-### Ruling required — R1
+### Ruling R1 — resolved (owner ruling, 2026-12-04)
 
-**Question.** If a later Commercial Policy version, or a Seller-specific
-wholesale agreement, would make `C ≤ W` for the same Offer version, should the
-Listing become available again without a Seller revision? And may an operator
-clear a recorded conflict, for example one recorded under an erroneous policy?
+A Commercial Policy change, a Seller-specific wholesale agreement, or an
+operator action **cannot** restore a commercially unavailable Listing without a
+new Seller Offer version. Restoration requires:
 
-**Interim.** No: fail closed. There is no policy-driven clearing reason and no
-operator command.
+- a new compliant Seller Offer version;
+- the required Promoter acceptance;
+- successful evaluation of every governing eligibility condition.
 
-**Contract reading.** The Contract defines the conflict as a condition "under
-the wholesale terms that would govern a new commitment", which could be read as
-re-evaluable. It names only the Seller's revision as the resolution.
-
-**If ruled yes.** That would be a new clearing reason and a governed operator
-act, not a change to this table.
+This confirms the implemented behaviour: there is no policy-driven clearing
+reason and no operator clearing command, and none is to be added. Recorded in
+the Contract (§20.4 and the ruling appendix) and the traceability matrix.
 
 ## 6. Catalog, Listing and capsule consistency
 
@@ -163,7 +160,8 @@ change records it, and the catalog then shows it.
 
 ## 7. Deferred and next phase
 
-1. **Ruling R1** (§5).
+1. ~~**Ruling R1** (§5).~~ **Resolved 2026-12-04**: no policy- or
+   operator-driven restoration.
 2. **Wiring the sweep to policy activation.**
    `evaluateAllPromotedListingsAvailability` exists but is not yet called when
    a Commercial Policy version takes effect. Until it is, a policy-created
