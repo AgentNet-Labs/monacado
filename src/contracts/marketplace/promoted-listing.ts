@@ -271,6 +271,13 @@ export const PROMOTED_LISTING_BLOCKERS = [
   ...PROMOTER_READINESS_BLOCKERS,
   "SELLER_NOT_PERMITTED",
   ...PROMOTED_PRICE_BLOCKERS,
+  /**
+   * Phase 1.46E (§20.4) — a durable commercial unavailability is open on the
+   * governing Offer version: a conflict was recorded and the Seller has not yet
+   * superseded that version. Holds even if the policy in force now would let
+   * the version price (a policy change does not resolve it).
+   */
+  "COMMERCIALLY_UNAVAILABLE",
   "STOREFRONT_ACTIVE_LISTING_LIMIT",
   "STOREFRONT_NOT_PUBLICLY_ACCESSIBLE",
 ] as const;
@@ -300,6 +307,8 @@ export interface PromotedListingCommerceFacts<A extends RecordedOfferAcceptance>
   sellerMayTransact: boolean;
   /** `null` when no Seller terms are in force (already a terms blocker). */
   economics: PromotedPriceResult | null;
+  /** Phase 1.46E — an open durable commercial unavailability names the governing Offer version. */
+  commerciallyUnavailable: boolean;
   activeListingAllowance: number;
 }
 
@@ -329,6 +338,7 @@ export function decidePromotedListingCommerce<A extends RecordedOfferAcceptance>
   blockers.push(...facts.promoterReadiness);
   if (!activation && !facts.sellerMayTransact) blockers.push("SELLER_NOT_PERMITTED");
   if (facts.economics !== null && !facts.economics.ok) blockers.push(facts.economics.blocker);
+  if (facts.commerciallyUnavailable) blockers.push("COMMERCIALLY_UNAVAILABLE");
   if (activation && facts.storefront.activeListingCount >= facts.activeListingAllowance) {
     blockers.push("STOREFRONT_ACTIVE_LISTING_LIMIT");
   }

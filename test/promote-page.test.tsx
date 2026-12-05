@@ -72,6 +72,7 @@ const card = (over: Partial<PromotableCatalogCard> = {}): PromotableCatalogCard 
     termsInForce: "STANDING",
     standardTerms: STANDARD,
     promotion: null,
+    commerciallyUnavailable: false,
     authorization: "NONE",
   };
   /* A card whose only terms are given as `terms` shows them as its standard terms. */
@@ -390,5 +391,16 @@ describe("/promote/{productRef}", () => {
     const html = await renderDetail();
     expect(text(html)).not.toContain("Your listing");
     expect(readPromoterListingPanelIn).not.toHaveBeenCalled();
+  });
+});
+
+describe("Phase 1.46E — catalog card commercial unavailability", () => {
+  it("marks a card whose terms in force are commercially unavailable, naming no figure", async () => {
+    const { CatalogCard } = await import("../app/promote/catalog-card");
+    const held = renderToStaticMarkup(React.createElement(CatalogCard, { card: card({ commerciallyUnavailable: true }) }));
+    expect(held).toContain("Unavailable — seller action required");
+    expect(held).not.toMatch(/wholesale|exceeds/i);
+    const open = renderToStaticMarkup(React.createElement(CatalogCard, { card: card() }));
+    expect(open).not.toContain("Unavailable");
   });
 });

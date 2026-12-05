@@ -39,6 +39,8 @@ export interface PanelListing {
   lifecycle: string;
   sourceRecordVersion: string;
   blockers: string[];
+  /** Phase 1.46E — commercially unavailable until the Seller revises (§20.4). */
+  sellerActionRequired: boolean;
   economics: PriceView | null;
   upcomingPromotion: { effectiveFrom: string; economics: PriceView | null } | null;
   buyerPath: string | null;
@@ -96,6 +98,12 @@ function ListingRow({ listing }: { listing: PanelListing }) {
         <strong>{listing.storefrontHandle}</strong>
         {` — ${listing.lifecycle.toLowerCase()}`}
       </p>
+      {listing.sellerActionRequired ? (
+        <p className="auth-hint">
+          <strong>Unavailable</strong>
+          {" — the seller needs to revise their terms before buyers can purchase this listing."}
+        </p>
+      ) : null}
       {listing.buyerPath !== null ? (
         <p className="auth-hint">
           {"Buyer link: "}
@@ -113,8 +121,8 @@ function ListingRow({ listing }: { listing: PanelListing }) {
         <>
           <p className="auth-hint">{listing.lifecycle === "DRAFT" ? "Before it can go live:" : "Not purchasable right now:"}</p>
           <ul>
-            {listing.blockers.map((b) => (
-              <li key={b}>{blockerText(b)}</li>
+            {Array.from(new Set(listing.blockers.map(blockerText))).map((text) => (
+              <li key={text}>{text}</li>
             ))}
           </ul>
         </>

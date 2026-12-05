@@ -22,7 +22,7 @@
  *      put it in every log that captured the failure.
  */
 
-import type { OfferCommissionConflict } from "./offer-commercial-conflict-notice";
+import type { PromotedCommercialConflict } from "./promoted-listing-availability-service";
 import { attachInternalCause } from "../product/error-cause";
 
 export type OrderErrorCode =
@@ -104,8 +104,8 @@ export class ListingNotPurchasableError extends OrderServiceError {
    * Seller, for the notice a COMMITTING caller records. Internal only; never
    * serialized to a buyer (routes return `blockingReasons`, filtered).
    */
-  readonly commissionConflict: OfferCommissionConflict | null;
-  constructor(blockingReasons: string[], commissionConflict: OfferCommissionConflict | null = null) {
+  readonly commissionConflict: PromotedCommercialConflict | null;
+  constructor(blockingReasons: string[], commissionConflict: PromotedCommercialConflict | null = null) {
     super("LISTING_NOT_PURCHASABLE", "That listing is not available for purchase");
     this.name = "ListingNotPurchasableError";
     this.blockingReasons = blockingReasons;

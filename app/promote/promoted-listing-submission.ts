@@ -33,8 +33,17 @@ const ERROR_TEXT: Readonly<Record<string, string>> = {
 
 export type PromotedListingOutcome = { outcome: "done" } | { outcome: "failed"; message: string; blockers: string[] };
 
+/**
+ * Phase 1.46E (Contract §20.4) — the Seller's terms conflict with the
+ * wholesale. The Promoter is told only that the Seller must act: never which
+ * figure exceeds which.
+ */
+export const SELLER_ACTION_REQUIRED_TEXT = "unavailable — seller action required";
+const SELLER_ACTION_CODES: readonly string[] = ["COMMISSION_EXCEEDS_WHOLESALE", "WHOLESALE_NEGATIVE", "COMMERCIALLY_UNAVAILABLE"];
+
 /** A closed code as words: `TERMS_NOT_ACCEPTED` → "terms not accepted". */
 export function blockerText(code: string): string {
+  if (SELLER_ACTION_CODES.includes(code)) return SELLER_ACTION_REQUIRED_TEXT;
   return code.toLowerCase().replace(/_/g, " ");
 }
 

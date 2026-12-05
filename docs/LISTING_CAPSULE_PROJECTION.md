@@ -393,14 +393,19 @@ members; no Offer).
 
 | condition | result |
 | --- | --- |
-| promoted, no `promotedCommerce` (gate refused: revoked, terms not accepted, resale withdrawn, Product suspended, Offer not active, C > W, no policy, …) | `NOT_PROJECTION_ELIGIBLE` |
+| promoted, no `promotedCommerce` (gate refused: revoked, terms not accepted, resale withdrawn, Product suspended, Offer not active, C > W, no policy, a durable commercial unavailability (`COMMERCIALLY_UNAVAILABLE`, Phase 1.46E), …) | `NOT_PROJECTION_ELIGIBLE` |
 | legacy 0M.7 promoted placement (wholesale-bound, no `P`) | `NOT_PROJECTION_ELIGIBLE` — never projects |
 | `promotedCommerce` on a seller-direct Listing, or a Seller equal to the controller | `PROMOTED_COMMERCE_BINDING_MISMATCH` |
 | any upstream block (Storefront, Product, controller, go-live, lifecycle) | `NOT_PROJECTION_ELIGIBLE`, as before |
 
 A commission conflict therefore prevents publication without changing `C` or
-recording a notice. **There is no durable Unavailable state** (Phase 1.46E): an
-ineligible Listing simply does not project.
+recording a notice (projection only reads). **Phase 1.46E** added the durable
+Unavailable state (`PromotedListingCommercialUnavailability`): the gate reads it,
+so a recorded conflict keeps the Listing out of projection until the Seller
+supersedes the Offer version, even if the policy changes
+([`PHASE_1_46E_DURABLE_PROMOTED_LISTING_AVAILABILITY.md`](PHASE_1_46E_DURABLE_PROMOTED_LISTING_AVAILABILITY.md)).
+What a publication pipeline does with an already-published capsule of a
+Listing that becomes unavailable is still a Publication Lifecycle decision.
 
 ### Private economics
 

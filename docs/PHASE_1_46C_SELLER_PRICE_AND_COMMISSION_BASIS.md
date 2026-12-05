@@ -156,8 +156,9 @@ local database (`migrate status`: up to date).
    revision binds the Seller price.~~ **Resolved by Phase 1.46D** (Offer
    capsule `3.0.0`, Listing capsule `2.0.0`;
    [`PHASE_1_46D_GOVERNED_CAPSULE_PROJECTION.md`](PHASE_1_46D_GOVERNED_CAPSULE_PROJECTION.md)).
-2. **No "Unavailable" Listing state.** A `C > W` conflict is a gate refusal, and the
-   Listing is not marked. CART-1 adds the Listing state (Contract §20.4, CART-1 scope).
+2. ~~**No "Unavailable" Listing state.**~~ **Delivered by Phase 1.46E**: a
+   durable, idempotent commercial unavailability recorded with the Seller's
+   notice ([`PHASE_1_46E_DURABLE_PROMOTED_LISTING_AVAILABILITY.md`](PHASE_1_46E_DURABLE_PROMOTED_LISTING_AVAILABILITY.md)).
 3. The obligation is the notice. There is **no email delivery** for
    `OFFER_COMMERCIAL_CONFLICT` yet, as for other categories without a delivery producer.
 4. The policy "applicable at authoring" is the **ACTIVE** version of the

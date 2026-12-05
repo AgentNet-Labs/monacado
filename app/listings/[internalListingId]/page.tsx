@@ -78,6 +78,12 @@ export default async function ListingPage({
     return (
       <main>
         <h1>Listing</h1>
+        {/* Phase 1.46E (Contract §20.4) — one public word for every reason a
+            Listing cannot be bought now, a commercial conflict included; a
+            buyer never sees wholesale or commission details. */}
+        <p>
+          <strong>Unavailable</strong>
+        </p>
         <p>This listing is not available for purchase.</p>
         {view.blockingReasons.length > 0 ? (
           <ul>

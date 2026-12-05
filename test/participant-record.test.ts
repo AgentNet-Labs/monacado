@@ -212,12 +212,19 @@ describe("draft-only scope", () => {
     /* The boundary 0M.5 guards is not "no Offer table exists anywhere" — 0M.6
        built one — but that a PARTICIPANT table never carries commercial terms.
        An Offer references a participant; a participant restates no Offer fact. */
+    /* Back-relation lists (`field Model[]`) name another model, not a stored
+       fact; they are skipped so a relation onto, e.g., the Phase 1.46E
+       `PromotedListingCommercialUnavailability` model (whose name contains
+       "availability") is not mistaken for an Offer fact column. */
     const participantTables = codeOnly(
       SCHEMA.slice(
         SCHEMA.indexOf("model MarketplaceParticipant {"),
         SCHEMA.indexOf("model Storefront {"),
       ),
-    );
+    )
+      .split("\n")
+      .filter((line) => !/^\s*\w+\s+\w+\[\]/.test(line))
+      .join("\n");
     for (const field of [
       "wholesalePrice",
       "commissionBasisPoints",

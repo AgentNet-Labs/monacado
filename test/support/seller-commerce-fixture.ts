@@ -343,6 +343,8 @@ export function sellerCommerceFixture(config: { db: PrismaClient; emailPrefix: s
     await db.productSourceRecordVersionRow.deleteMany({ where: { internalProductId: { in: productIds } } });
     await db.product.deleteMany({ where: { internalProductId: { in: productIds } } });
     const owned = { participantId: { in: participantIds } };
+    /* Phase 1.46E — durable unavailabilities reference the Seller's notice (RESTRICT). */
+    await db.promotedListingCommercialUnavailability.deleteMany({ where: { sellerParticipantId: { in: participantIds } } });
     await db.notificationObligation.deleteMany({ where: { recipientParticipantId: { in: participantIds } } });
     await db.participantRestriction.deleteMany({ where: owned });
     await db.participantSuspension.deleteMany({ where: owned });

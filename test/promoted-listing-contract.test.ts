@@ -4,6 +4,12 @@
  * Promoter readiness, and the ordered activation/transaction gate. No database.
  */
 
+import {
+  COMMERCIAL_UNAVAILABILITY_CLEARING_REASONS,
+  SELLER_ACTION_REQUIRED_BLOCKERS,
+  commercialUnavailabilityReasonOf,
+  sellerActionRequired,
+} from "../src/contracts/marketplace/promoted-listing-availability";
 import { describe, expect, it } from "vitest";
 import {
   ActivatePromotedListingInput,
@@ -243,6 +249,7 @@ function facts(overrides: Partial<PromotedListingCommerceFacts<Acceptance>> = {}
     promoterReadiness: [],
     sellerMayTransact: true,
     economics: evaluatePromotedPrice({ terms: TERMS, policy: POLICY }),
+    commerciallyUnavailable: false,
     activeListingAllowance: ACTIVE_LISTINGS_INCLUDED_PER_STOREFRONT,
     ...overrides,
   };
@@ -313,6 +320,45 @@ describe("Phase 1.45 — the promoted Listing commerce gate", () => {
         }),
       ).blockers,
     ).toEqual(["COMMISSION_EXCEEDS_WHOLESALE"]);
+  });
+
+  it("a durable commercial unavailability refuses on its own, even where the policy would now price the version (1.46E)", () => {
+    const priced = facts({
+      purpose: "TRANSACTION",
+      lifecycle: "ACTIVE",
+      commerciallyUnavailable: true,
+      storefront: { controllerHasAuthority: true, ownedBySeller: false, publiclyAccessible: true, activeListingCount: 1 },
+    });
+    expect(priced.economics?.ok).toBe(true);
+    const decision = decidePromotedListingCommerce(priced);
+    expect(decision.eligible).toBe(false);
+    expect(decision.blockers).toEqual(["COMMERCIALLY_UNAVAILABLE"]);
+    expect(decidePromotedListingCommerce(facts({ commerciallyUnavailable: true })).blockers).toEqual(["COMMERCIALLY_UNAVAILABLE"]);
+  });
+
+  it("a durable unavailability never hides an unrelated restriction — every blocker is still reported (1.46E)", () => {
+    const decision = decidePromotedListingCommerce(
+      facts({
+        commerciallyUnavailable: true,
+        promoterReadiness: ["PARTICIPANT_SUSPENDED"],
+        terms: { eligible: false, blockers: ["AUTHORIZATION_NOT_APPROVED"] } as never,
+      }),
+    );
+    expect(decision.blockers).toEqual(expect.arrayContaining(["AUTHORIZATION_NOT_APPROVED", "PARTICIPANT_SUSPENDED", "COMMERCIALLY_UNAVAILABLE"]));
+  });
+
+  it("names the Seller-action blockers and maps only §20.4 conflicts to a durable reason (1.46E)", () => {
+    expect(sellerActionRequired(["COMMISSION_EXCEEDS_WHOLESALE"])).toBe(true);
+    expect(sellerActionRequired(["WHOLESALE_NEGATIVE"])).toBe(true);
+    expect(sellerActionRequired(["TERMS_NOT_ACCEPTED", "COMMERCIALLY_UNAVAILABLE"])).toBe(true);
+    expect(sellerActionRequired(["AUTHORIZATION_NOT_APPROVED", "NO_EFFECTIVE_COMMERCIAL_POLICY"])).toBe(false);
+    expect(commercialUnavailabilityReasonOf("COMMISSION_EXCEEDS_WHOLESALE")).toBe("COMMISSION_EXCEEDS_WHOLESALE");
+    expect(commercialUnavailabilityReasonOf("WHOLESALE_NEGATIVE")).toBe("WHOLESALE_NEGATIVE");
+    for (const other of ["NO_EFFECTIVE_COMMERCIAL_POLICY", "OFFER_PRICING_PROVENANCE_MISSING", "PRICE_CURRENCY_MISMATCH"]) {
+      expect(commercialUnavailabilityReasonOf(other)).toBeNull();
+    }
+    for (const b of SELLER_ACTION_REQUIRED_BLOCKERS) expect(PROMOTED_LISTING_BLOCKERS).toContain(b);
+    expect([...COMMERCIAL_UNAVAILABILITY_CLEARING_REASONS]).toEqual(["OFFER_VERSION_SUPERSEDED", "PROMOTION_ENDED"]);
   });
 
   it("has no Promoter-price blocker left in its vocabulary (1.46C)", () => {

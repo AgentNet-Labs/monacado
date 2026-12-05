@@ -53,6 +53,7 @@ import {
   readPromotionRequestFactsIn,
 } from "./promotion-authorization-read-service";
 import { readPromoterOfferPackageIn, type PromoterOfferPackageView } from "./promotion-offer-acceptance-read-service";
+import { readOpenCommercialUnavailabilityIn } from "./promoted-listing-availability-service";
 
 type Db = ReturnType<typeof getPrisma>;
 type Tx = Db | Prisma.TransactionClient;
@@ -140,6 +141,13 @@ export interface PromotableCatalogCard {
   standardTerms: PromotableCatalogTerms;
   /** A SCHEDULED or RUNNING promotion, shown alongside; `null` when none. */
   promotion: PromotableCatalogPromotion | null;
+  /**
+   * Phase 1.46E (Contract §20.4) — a durable commercial unavailability is open
+   * on the terms in force: promoted Listings on them cannot sell until the
+   * Seller revises. Read from the same record the commerce gate holds Listings
+   * by; never an amount or which figure conflicts.
+   */
+  commerciallyUnavailable: boolean;
   authorization: PromotableCatalogAuthorization;
 }
 
@@ -312,6 +320,10 @@ async function deriveEntry(
 
   const activatedAt = caches.activatedAt.get(offer.internalOfferId);
   if (activatedAt === undefined) return null;
+  const unavailability = await readOpenCommercialUnavailabilityIn(tx, {
+    offerSourceRecordId: inForceVersion.offerSourceRecordId,
+    offerSourceRecordVersion: inForceVersion.sourceRecordVersion,
+  });
 
   return {
     keys: {
@@ -343,6 +355,7 @@ async function deriveEntry(
             }
           : null,
       offerEffectiveUntil: state.resolution.offerEffectiveUntil,
+      commerciallyUnavailable: unavailability !== null,
     },
   };
 }
@@ -430,6 +443,7 @@ function toCard(detail: CatalogEntry["detail"], authorization: PromotableCatalog
     termsInForce: detail.termsInForce,
     standardTerms: detail.standardTerms,
     promotion: detail.promotion,
+    commerciallyUnavailable: detail.commerciallyUnavailable,
     authorization,
   };
 }

@@ -47,7 +47,10 @@ import {
   activatePromotedListing,
   createPromotedListingDraft,
   readPromotedListingCommerceIn,
+  evaluateAllPromotedListingsAvailability,
+  evaluatePromotedListingAvailability,
   readPromotedListingProjectionInputIn,
+  readPromoterListingPanelIn,
   readPromoterListingsForProductIn,
   resolvePromotedListingPolicy,
   withdrawPromotedListing,
@@ -85,7 +88,11 @@ import {
   PromotedListingPathRetiredError,
   PromotedListingRefusedError,
 } from "../src/server/marketplace/listing-errors";
-import { prepareCheckout } from "../src/server/marketplace/checkout-service";
+import { prepareCheckout, prepareCommittedCheckout } from "../src/server/marketplace/checkout-service";
+import { ListingNotPurchasableError } from "../src/server/marketplace/order-errors";
+import { readListingCheckoutView } from "../src/server/payments/listing-checkout-view";
+import { readPromotableCatalogDetail } from "../src/server/marketplace/promotable-catalog-read-service";
+import { recordCommercialUnavailability } from "../src/server/marketplace/promoted-listing-availability-service";
 import { findParticipantPrivacyViolations } from "../src/contracts/marketplace/participant-record";
 import { syntheticListingRef } from "./support/listing-ref-fixture";
 import { sellerCommerceFixture, type FixtureActor } from "./support/seller-commerce-fixture";
@@ -281,6 +288,7 @@ async function cleanupListings(): Promise<void> {
       select: { internalListingId: true },
     })
   ).map((l) => l.internalListingId);
+  await db.promotedListingCommercialUnavailability.deleteMany({ where: { internalListingId: { in: listingIds } } });
   await db.listingSourceRecordVersionRow.deleteMany({ where: { internalListingId: { in: listingIds } } });
   await db.listing.deleteMany({ where: { internalListingId: { in: listingIds } } });
   await db.storefrontGovernanceAssignment.deleteMany({ where: { internalStorefrontId: { in: storefrontIds } } });
@@ -640,9 +648,13 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
       expect(version.fixedCommissionMinorUnits).toBe(3_500n);
       expect(version.calculatedCommissionMinorUnits).toBe(3_500n);
 
-      /* The policy that authored the version still prices it: the conflict is
-         the policy change's, not the Offer's. */
-      expect((await activate(d, s.promoter, POLICY)).currentVersion.lifecycle).toBe("ACTIVE");
+      /* Phase 1.46E — the refusal recorded a durable unavailability on that
+         Offer version. A return to the authoring policy does NOT restore it
+         (Contract §20.4: the Seller resolves the conflict only through a new
+         governed Offer version; ruling R1 open). */
+      const held = await rejection(activate(d, s.promoter, POLICY));
+      expect((held as PromotedListingNotReadyError).blockers).toEqual(["COMMERCIALLY_UNAVAILABLE"]);
+      expect(await versionCount(d)).toBe(1);
     });
 
     it("a transaction-purpose read reports the conflict and records nothing — only a commitment does", async () => {
@@ -1206,6 +1218,245 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
       const stricter = { ...POLICY, policyVersion: "2", retainedPercentageBasisPoints: 9_000 };
       await projection(active, next(), stricter);
       expect(await counts()).toEqual(before);
+    });
+  });
+
+  // — Phase 1.46E — durable promoted Listing availability —
+
+  describe("Phase 1.46E — durable commercial unavailability (Contract §20.4)", () => {
+    /* P = $40.00 with a fixed $35.00 commission: W = 3600 under POLICY (7.5% +
+       $1.00) prices it; W = 3100 under STRICTER (20% + $1.00) does not. */
+    const FIXED_35 = { method: "FIXED_AMOUNT", amount: "35.00" };
+    const STRICTER = { ...POLICY, policyVersion: "2", retainedPercentageBasisPoints: 2_000 };
+    const evaluate = (snapshot: ListingSnapshot, policy: Policy | null = POLICY, at = next()) =>
+      evaluatePromotedListingAvailability({ internalListingId: snapshot.record.internalListingId, at }, { db, policy });
+    const rows = (where: Record<string, unknown> = {}) =>
+      db.promotedListingCommercialUnavailability.findMany({ where, orderBy: { internalListingId: "asc" } });
+    const checkoutInput = (snapshot: ListingSnapshot, placedAt = next()) =>
+      ({
+        internalListingId: snapshot.record.internalListingId,
+        buyerAccountId: null,
+        taxAmountMinorUnits: 0,
+        shippingAmountMinorUnits: 0,
+        otherPassThroughAmountMinorUnits: 0,
+        currency: "USD",
+        productAvailability: "available",
+        placedAt,
+      }) as never;
+    /** An ACTIVE promoted Listing on a $35.00 fixed commission, then held by an evaluation under STRICTER. */
+    async function held() {
+      const s = await scene({ terms: terms("40.00", FIXED_35) });
+      const active = await activate(await draft(s), s.promoter);
+      const evaluation = await evaluate(active, STRICTER);
+      return { s, active, evaluation };
+    }
+
+    it("1. a valid promoted Listing stays eligible, and an evaluation records nothing", async () => {
+      const s = await scene();
+      const active = await activate(await draft(s), s.promoter);
+      const result = await evaluate(active);
+      expect(result).toMatchObject({ evaluated: true, available: true, recorded: false, cleared: 0, sellerActionRequired: false, unavailability: null });
+      expect(await rows({ internalListingId: active.record.internalListingId })).toHaveLength(0);
+      expect(await conflictNotices(s.item.seller.participantId)).toHaveLength(0);
+    });
+
+    it("2. C > W records a durable unavailability with its Offer version, policy version, reason, and notice — and touches nothing else", async () => {
+      const { s, active, evaluation } = await held();
+      expect(evaluation).toMatchObject({ evaluated: true, available: false, recorded: true, sellerActionRequired: true });
+      expect(evaluation.blockers).toEqual(expect.arrayContaining(["COMMISSION_EXCEEDS_WHOLESALE", "COMMERCIALLY_UNAVAILABLE"]));
+      const offer = await db.offer.findUniqueOrThrow({ where: { offerRef: s.item.offerRef } });
+      const [row] = await rows({ internalListingId: active.record.internalListingId });
+      const notices = await conflictNotices(s.item.seller.participantId);
+      expect(notices).toHaveLength(1);
+      expect(row).toMatchObject({
+        internalProductId: s.item.internalProductId,
+        internalOfferId: offer.internalOfferId,
+        offerSourceRecordId: offer.offerSourceRecordId,
+        offerSourceRecordVersion: "1",
+        sellerParticipantId: s.item.seller.participantId,
+        commercialPolicyId: STRICTER.policyId,
+        commercialPolicyVersion: "2",
+        reasonCode: "COMMISSION_EXCEEDS_WHOLESALE",
+        detectionContext: "EVALUATION",
+        notificationObligationId: notices[0]!.id,
+        clearedAt: null,
+        clearedReasonCode: null,
+      });
+      /* The Listing keeps its lifecycle and history (DRAFT 1, ACTIVE 2 — no
+         version written for this); C, W_ref, and P are untouched. */
+      expect(await versionCount(active)).toBe(2);
+      expect((await db.listing.findUniqueOrThrow({ where: { internalListingId: active.record.internalListingId } })).lifecycle).toBe("ACTIVE");
+      const version = await db.offerSourceRecordVersionRow.findFirstOrThrow({ where: { internalOfferId: offer.internalOfferId } });
+      expect(version).toMatchObject({ sellerPriceMinorUnits: 4_000n, calculatedCommissionMinorUnits: 3_500n, referenceWholesaleMinorUnits: 3_600n });
+    });
+
+    it("3. repeated evaluations and refused commitments owe one notice and keep one row per Listing", async () => {
+      const { s, active } = await held();
+      for (let i = 0; i < 3; i += 1) await evaluate(active, STRICTER);
+      expect(await rejection(prepareCommittedCheckout(checkoutInput(active), STRICTER.policyId, { db }))).toBeInstanceOf(Error);
+      expect(await rows({ internalListingId: active.record.internalListingId })).toHaveLength(1);
+      expect(await conflictNotices(s.item.seller.participantId)).toHaveLength(1);
+    });
+
+    it("4. concurrent detections converge: one row per Listing, one notice", async () => {
+      const s = await scene({ terms: terms("40.00", FIXED_35) });
+      const active = await activate(await draft(s), s.promoter);
+      const commerce0 = await commerce(active, "TRANSACTION", next(), STRICTER);
+      const conflict = commerce0.commissionConflict!;
+      expect(conflict).toMatchObject({ reasonCode: "COMMISSION_EXCEEDS_WHOLESALE", commercialPolicyVersion: "2" });
+      const at = next();
+      const results = await Promise.all([
+        ...Array.from({ length: 4 }, () => recordCommercialUnavailability(conflict, at, "CHECKOUT", { db })),
+        ...Array.from({ length: 3 }, () => evaluate(active, STRICTER, at)),
+      ]);
+      expect(results.slice(0, 4).some((r) => r === true)).toBe(true);
+      expect(await rows({ internalListingId: active.record.internalListingId })).toHaveLength(1);
+      expect(await conflictNotices(s.item.seller.participantId)).toHaveLength(1);
+      expect((await evaluate(active)).available).toBe(false);
+    });
+
+    it("5. no commitment proceeds while unavailable — even under a policy that would price the version", async () => {
+      const { active } = await held();
+      const policyId = await configuredPolicy();
+      const orders = await db.order.count();
+      /* The configured policy (7.5% + $1.00) prices C = 3500 ≤ W = 3600 — the durable state still refuses. */
+      const refused = await rejection(prepareCheckout(checkoutInput(active), policyId, { db }));
+      expect(refused).toBeInstanceOf(ListingNotPurchasableError);
+      expect((refused as ListingNotPurchasableError).blockingReasons).toEqual(["COMMERCIALLY_UNAVAILABLE"]);
+      expect(await rejection(prepareCommittedCheckout(checkoutInput(active), policyId, { db }))).toBeInstanceOf(ListingNotPurchasableError);
+      expect(await db.order.count()).toBe(orders);
+    });
+
+    it("6/7. the public Listing view, the Promoter's panel, the catalog, and the capsule input agree", async () => {
+      const { s, active } = await held();
+      const policyId = await configuredPolicy();
+      const at = next();
+      const view = await readListingCheckoutView({ internalListingId: active.record.internalListingId, policyId, now: at }, { db });
+      expect(view).toEqual({
+        internalListingId: active.record.internalListingId,
+        purchasable: false,
+        currency: null,
+        buyerTotalMinorUnits: null,
+        blockingReasons: [],
+      });
+      const panel = await db.$transaction((tx) =>
+        readPromoterListingPanelIn(tx, { productRef: s.item.productRef, promoterParticipantId: s.promoter.participantId, at, policy: POLICY }),
+      );
+      expect(panel!.listings[0]).toMatchObject({ sellerActionRequired: true, blockers: ["COMMERCIALLY_UNAVAILABLE"] });
+      expect(JSON.stringify(panel)).not.toMatch(/3100|3600|"policyVersion"|wholesale/i);
+      const other = await fx.readyParticipant(["PROMOTER"]);
+      const detail = await readPromotableCatalogDetail(db, { viewerParticipantId: other.participantId }, s.item.productRef, at);
+      expect(detail?.commerciallyUnavailable).toBe(true);
+      const capsuleInput = await db.$transaction((tx) =>
+        readPromotedListingProjectionInputIn(tx, { internalListingId: active.record.internalListingId, at, policy: POLICY }),
+      );
+      expect(capsuleInput).toBeNull();
+      /* Reads record nothing more. */
+      expect(await rows({ internalListingId: active.record.internalListingId })).toHaveLength(1);
+      expect(await conflictNotices(s.item.seller.participantId)).toHaveLength(1);
+    });
+
+    it("8. a policy change alone does not restore; the Seller's governed revision, accepted by the Promoter, does", async () => {
+      const { s, active } = await held();
+      const other = await fx.readyParticipant(["PROMOTER"]);
+      /* Back under the policy that prices the version: still held (ruling R1). */
+      const still = await evaluate(active, POLICY);
+      expect(still).toMatchObject({ available: false, cleared: 0, blockers: ["COMMERCIALLY_UNAVAILABLE"] });
+
+      /* The Seller revises: P $40.00, fixed $5.00. The Promoter has not accepted yet. */
+      await confirmed(handleReviseOfferRequest, s.item, {
+        expectedVersion: await standingVersion(s.item),
+        terms: terms("40.00", { method: "FIXED_AMOUNT", amount: "5.00" }),
+      });
+      const revised = await evaluate(active, STRICTER);
+      expect(revised.cleared).toBe(1);
+      expect(revised.available).toBe(false);
+      expect(revised.blockers).toEqual(["TERMS_NOT_ACCEPTED"]);
+      expect(revised.sellerActionRequired).toBe(false);
+      const [row] = await rows({ internalListingId: active.record.internalListingId });
+      expect(row).toMatchObject({ offerSourceRecordVersion: "1", clearedReasonCode: "OFFER_VERSION_SUPERSEDED" });
+      expect(row!.clearedAt).not.toBeNull();
+      expect((await readPromotableCatalogDetail(db, { viewerParticipantId: other.participantId }, s.item.productRef, next()))?.commerciallyUnavailable).toBe(false);
+
+      await accept(s.promoter, s.item, s.authorizationRef);
+      const restored = await evaluate(active, STRICTER);
+      expect(restored).toMatchObject({ available: true, recorded: false, cleared: 0 });
+      /* History: the cleared row is kept, cleared once; no second row, no second notice. */
+      expect(await rows({ internalListingId: active.record.internalListingId })).toHaveLength(1);
+      expect(await conflictNotices(s.item.seller.participantId)).toHaveLength(1);
+      expect((await evaluate(active, STRICTER)).cleared).toBe(0);
+    });
+
+    it("9. clearing never overrides revocation or a suspended Product", async () => {
+      const { s, active } = await held();
+      await confirmed(handleReviseOfferRequest, s.item, {
+        expectedVersion: await standingVersion(s.item),
+        terms: terms("40.00", { method: "FIXED_AMOUNT", amount: "5.00" }),
+      });
+      await accept(s.promoter, s.item, s.authorizationRef);
+      await cycleCall(handleDecidePromotionAuthorizationRequest, s.item.seller, s.item, s.authorizationRef, { decision: "REVOKE" });
+      const revoked = await evaluate(active, STRICTER);
+      expect(revoked.cleared).toBe(1);
+      expect(revoked.available).toBe(false);
+      expect(revoked.blockers).toContain("AUTHORIZATION_NOT_APPROVED");
+      expect(revoked.sellerActionRequired).toBe(false);
+
+      await accept(s.promoter, s.item, await approved(s.promoter, s.item));
+      expect((await evaluate(active, STRICTER)).available).toBe(true);
+      await suspendProduct(
+        { internalProductId: s.item.internalProductId, reasonCode: "SAFETY_CONCERN", actingAccountId: await fx.seedOperator("product:suspend"), suspendedAt: next() },
+        { db },
+      );
+      const suspended = await evaluate(active, STRICTER);
+      expect(suspended.available).toBe(false);
+      expect(suspended.blockers.length).toBeGreaterThan(0);
+      expect(await db.$transaction((tx) => readPromotedListingProjectionInputIn(tx, { internalListingId: active.record.internalListingId, at: next(), policy: STRICTER }))).toBeNull();
+    });
+
+    it("10. the evidence is durable: a refused activation records it, the notice cannot be deleted from under it, and the codes are bounded", async () => {
+      const s = await scene({ terms: terms("40.00", FIXED_35) });
+      const d = await draft(s);
+      const refused = await rejection(activate(d, s.promoter, STRICTER));
+      expect((refused as PromotedListingNotReadyError).blockers).toEqual(["COMMISSION_EXCEEDS_WHOLESALE"]);
+      /* The activation rolled back; the unavailability and the notice survive it together. */
+      const [row] = await rows({ internalListingId: d.record.internalListingId });
+      expect(row).toMatchObject({ detectionContext: "ACTIVATION", reasonCode: "COMMISSION_EXCEEDS_WHOLESALE" });
+      expect(await versionCount(d)).toBe(1);
+      await expect(db.notificationObligation.delete({ where: { id: row!.notificationObligationId } })).rejects.toThrow();
+      await expect(
+        db.promotedListingCommercialUnavailability.update({ where: { id: row!.id }, data: { reasonCode: "SOMETHING_ELSE" } }),
+      ).rejects.toThrow();
+      await expect(
+        db.promotedListingCommercialUnavailability.update({ where: { id: row!.id }, data: { clearedAt: new Date() } }),
+      ).rejects.toThrow();
+      await expect(
+        db.promotedListingCommercialUnavailability.create({ data: { ...row!, id: "mon:lcun:DUPLICATE0000000000000000" } }),
+      ).rejects.toThrow();
+    });
+
+    it("a conflict holds every promoted Listing on the Offer version, and the sweep evaluates them all", async () => {
+      const s = await scene({ terms: terms("40.00", FIXED_35) });
+      const first = await activate(await draft(s), s.promoter);
+      const promoter2 = await fx.readyParticipant(["PROMOTER"]);
+      const shop2 = await storefront(promoter2.participantId);
+      await accept(promoter2, s.item, await approved(promoter2, s.item));
+      const second = await activate(
+        await createPromotedListingDraft(
+          { productRef: s.item.productRef, storefrontHandle: shop2.handle, actingAccountId: promoter2.accountId, now: next() },
+          deps,
+        ),
+        promoter2,
+      );
+      const results = await evaluateAllPromotedListingsAvailability({ at: next() }, { db, policy: STRICTER });
+      const ours = results.filter((r) => [first.record.internalListingId, second.record.internalListingId].includes(r.internalListingId));
+      expect(ours).toHaveLength(2);
+      for (const r of ours) expect(r).toMatchObject({ evaluated: true, available: false, sellerActionRequired: true });
+      const all = await rows({ internalProductId: s.item.internalProductId });
+      expect(all.map((r) => r.internalListingId).sort()).toEqual([first.record.internalListingId, second.record.internalListingId].sort());
+      expect(new Set(all.map((r) => r.notificationObligationId)).size).toBe(1);
+      expect(await conflictNotices(s.item.seller.participantId)).toHaveLength(1);
+      /* Both held under the policy that would price them. */
+      for (const l of [first, second]) expect((await commerce(l, "TRANSACTION")).blockers).toEqual(["COMMERCIALLY_UNAVAILABLE"]);
     });
   });
 });

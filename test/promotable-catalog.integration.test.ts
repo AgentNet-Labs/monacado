@@ -215,6 +215,7 @@ describeDb("Phase 1.43 — Promotable Catalog", () => {
           calculatedCommissionMinorUnits: 360,
         },
         promotion: null,
+        commerciallyUnavailable: false,
         authorization: "NONE",
       },
     ]);

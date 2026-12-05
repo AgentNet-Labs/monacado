@@ -297,7 +297,8 @@ export type ParticipantDecisionContextCode = z.infer<typeof ParticipantDecisionC
  * today; a code, never the amounts — the notice states the conflict, and the
  * Seller's own view shows their terms.
  */
-export const OFFER_COMMERCIAL_CONFLICT_CONTEXT_CODES = ["COMMISSION_EXCEEDS_WHOLESALE"] as const;
+/** Phase 1.46E adds WHOLESALE_NEGATIVE — the other §20.4 conflict (W < 0 under the policy in force). */
+export const OFFER_COMMERCIAL_CONFLICT_CONTEXT_CODES = ["COMMISSION_EXCEEDS_WHOLESALE", "WHOLESALE_NEGATIVE"] as const;
 export const OfferCommercialConflictContextCode = z.enum(OFFER_COMMERCIAL_CONFLICT_CONTEXT_CODES);
 export type OfferCommercialConflictContextCode = z.infer<typeof OfferCommercialConflictContextCode>;
 

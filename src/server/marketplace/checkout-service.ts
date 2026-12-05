@@ -42,7 +42,7 @@
  * **No write of any kind**, no payment, and no provider contact.
  */
 
-import { recordOfferCommissionConflictNotice } from "./offer-commercial-conflict-notice";
+import { recordCommercialUnavailability } from "./promoted-listing-availability-service";
 import "../server-only";
 import type { Prisma } from "@prisma/client";
 import {
@@ -548,9 +548,12 @@ export async function prepareCommittedCheckout(
   } catch (error) {
     if (error instanceof ListingNotPurchasableError && error.commissionConflict !== null) {
       const at = PlaceOrderInput.safeParse(input);
-      await recordOfferCommissionConflictNotice(
+      /* Phase 1.46E — the durable unavailability and the Seller's notice,
+         together, in their own transaction. */
+      await recordCommercialUnavailability(
         error.commissionConflict,
         at.success ? at.data.placedAt : new Date().toISOString(),
+        "CHECKOUT",
         deps.db === undefined ? {} : { db: deps.db },
       );
     }

@@ -17,6 +17,7 @@ import type { PromotableCatalogCard } from "../../src/server/marketplace/promota
 import {
   CATALOG_AUTHORIZATION_LABELS,
   CATALOG_PROMOTION_BADGE,
+  CATALOG_SELLER_ACTION_REQUIRED,
   formatCatalogPromotionWindow,
   formatCatalogTermsLine,
 } from "./promote-copy";
@@ -36,6 +37,7 @@ export function CatalogCard({ card }: { card: PromotableCatalogCard }) {
           {` ${formatCatalogPromotionWindow(card.promotion)} · ${formatCatalogTermsLine(card.promotion)}`}
         </p>
       ) : null}
+      {card.commerciallyUnavailable ? <p className="promote-card-state">{CATALOG_SELLER_ACTION_REQUIRED}</p> : null}
       {card.authorization !== "NONE" ? (
         <p className="promote-card-state">{CATALOG_AUTHORIZATION_LABELS[card.authorization]}</p>
       ) : null}

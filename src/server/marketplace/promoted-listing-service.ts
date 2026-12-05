@@ -59,6 +59,7 @@ import {
 import {
   ActivatePromotedListingInput,
   CreatePromotedListingDraftInput,
+  PROMOTED_LISTING_BLOCKERS,
   WithdrawPromotedListingInput,
   carriesPromoterPriceInput,
   decidePromotedListingCommerce,
@@ -73,9 +74,17 @@ import {
 } from "../../contracts/marketplace/promoted-listing";
 import { acceptedTermsOf } from "../../contracts/marketplace/promotion-offer-acceptance";
 import {
-  recordOfferCommissionConflictNotice,
-  type OfferCommissionConflict,
-} from "./offer-commercial-conflict-notice";
+  clearSupersededCommercialUnavailabilityIn,
+  readOpenCommercialUnavailabilityIn,
+  recordCommercialUnavailability,
+  recordCommercialUnavailabilityInTx,
+  type OpenCommercialUnavailability,
+  type PromotedCommercialConflict,
+} from "./promoted-listing-availability-service";
+import {
+  commercialUnavailabilityReasonOf,
+  sellerActionRequired,
+} from "../../contracts/marketplace/promoted-listing-availability";
 import { canCreatePromotedListing, isAllowed } from "../../contracts/marketplace/capability";
 import { CommercialPolicyId } from "../../contracts/marketplace/commercial-policy";
 import {
@@ -263,11 +272,19 @@ export interface PromotedListingCommerce {
   /** A SCHEDULED promotion's economics at its own Seller price — a warning only. */
   upcomingPromotion: { effectiveFrom: string; economics: PromotedPriceResult } | null;
   /**
-   * Phase 1.46C (§20.4) — set when the frozen commission of the governing
-   * version exceeds `W` under the policy in force: the exact version and its
-   * Seller, for the notice the caller records after refusing.
+   * Phase 1.46C/E (§20.4) — set when, under the policy in force, the frozen
+   * commission of the governing version exceeds `W` or `W` is negative: the
+   * exact version, its Seller, this Listing, and the policy version — for the
+   * durable unavailability and notice a COMMITTING caller records after
+   * refusing. Views record nothing.
    */
-  commissionConflict: OfferCommissionConflict | null;
+  commissionConflict: PromotedCommercialConflict | null;
+  /**
+   * Phase 1.46E — the open durable unavailability on the governing Offer
+   * version, if any. While set, the gate refuses (`COMMERCIALLY_UNAVAILABLE`)
+   * even if the policy in force would now let the version price.
+   */
+  commercialUnavailability: OpenCommercialUnavailability | null;
   /** On a pass only: exactly what governed — cycle, acceptance, versions, economics. */
   bound: {
     authorizationId: string;
@@ -367,18 +384,30 @@ export async function readPromotedListingCommerceIn(
           effectiveFrom: governing.upcoming.effectiveFrom,
           economics: evaluatePromotedPrice({ terms: governing.upcoming, policy }),
         };
-  const commissionConflict =
-    economics !== null &&
-    !economics.ok &&
-    economics.blocker === "COMMISSION_EXCEEDS_WHOLESALE" &&
-    governing.inForce !== null &&
-    sellerParticipantId !== null
+  const conflictReason = economics !== null && !economics.ok ? commercialUnavailabilityReasonOf(economics.blocker) : null;
+  const commissionConflict: PromotedCommercialConflict | null =
+    conflictReason !== null && governing.inForce !== null && sellerParticipantId !== null && policy !== null
       ? {
+          reasonCode: conflictReason,
           sellerParticipantId,
+          internalListingId: record.internalListingId,
+          internalProductId,
+          internalOfferId: governing.inForce.internalOfferId,
           offerSourceRecordId: governing.inForce.offerSourceRecordId,
           offerSourceRecordVersion: governing.inForce.sourceRecordVersion,
+          commercialPolicyId: policy.policyId,
+          commercialPolicyVersion: policy.policyVersion,
         }
       : null;
+  /* Phase 1.46E — a recorded conflict on the governing version holds, whatever
+     the policy now says, until the Seller supersedes that version. */
+  const commercialUnavailability =
+    governing.inForce === null
+      ? null
+      : await readOpenCommercialUnavailabilityIn(tx, {
+          offerSourceRecordId: governing.inForce.offerSourceRecordId,
+          offerSourceRecordVersion: governing.inForce.sourceRecordVersion,
+        });
 
   const decision = decidePromotedListingCommerce<StoredOfferAcceptance>({
     purpose,
@@ -393,6 +422,7 @@ export async function readPromotedListingCommerceIn(
     promoterReadiness,
     sellerMayTransact,
     economics,
+    commerciallyUnavailable: commercialUnavailability !== null,
     activeListingAllowance: ACTIVE_LISTINGS_INCLUDED_PER_STOREFRONT,
   });
 
@@ -439,6 +469,7 @@ export async function readPromotedListingCommerceIn(
     economics,
     upcomingPromotion,
     commissionConflict,
+    commercialUnavailability,
     bound,
   };
 }
@@ -493,6 +524,131 @@ export async function readPromotedListingProjectionInputIn(
     internalOfferId: bound.governing.internalOfferId,
     sellerParticipantId: commerce.sellerParticipantId,
   };
+}
+
+// — Governed availability evaluation (Phase 1.46E) —
+
+/** The outcome of one governed availability evaluation. Server-side; internal ids. */
+export interface PromotedListingAvailabilityEvaluation {
+  internalListingId: string;
+  /** `false` for a terminal Listing or a legacy (non-package) promoted placement: nothing evaluated. */
+  evaluated: boolean;
+  /** The gate's answer, after this evaluation's own recording. */
+  available: boolean;
+  blockers: PromotedListingBlocker[];
+  sellerActionRequired: boolean;
+  /** A §20.4 conflict was found and recorded (idempotently) by this evaluation. */
+  recorded: boolean;
+  /** Open rows on this Listing cleared because their Offer version can no longer govern. */
+  cleared: number;
+  unavailability: OpenCommercialUnavailability | null;
+}
+
+/**
+ * Re-evaluate one promoted Listing's commercial availability at `at` and make
+ * the result durable (Contract §20.4). One transaction, under the Product row
+ * lock that Offer revisions, authorization decisions, and acceptances take, so
+ * it serializes with the acts that change the answer:
+ *
+ *   1. clear open rows whose Offer version can no longer govern (the Seller's
+ *      governed revision superseded it, or its promotion ended);
+ *   2. run the gate — the same one activation, checkout, the public view, and
+ *      the capsule input use (purpose ACTIVATION for a DRAFT, else
+ *      TRANSACTION);
+ *   3. if it finds a §20.4 conflict, record the durable unavailability and the
+ *      Seller's notice together (EVALUATION).
+ *
+ * Restores nothing by itself: availability is whatever the gate then says.
+ * Idempotent and safe to run concurrently. The caller supplies the effective
+ * policy (`resolvePromotedListingPolicy`), as every gate caller does.
+ */
+export async function evaluatePromotedListingAvailability(
+  input: { internalListingId: string; at: string },
+  deps: { db?: Db; policy: MonacadoWholesaleAcquisitionPolicy | null },
+): Promise<PromotedListingAvailabilityEvaluation> {
+  const db = deps.db ?? getPrisma();
+  return await db.$transaction(async (tx) => {
+    /* Locks before any consistent read: InnoDB fixes a REPEATABLE READ
+       snapshot at the first NON-locking read, so taking the Listing and Product
+       locks first means everything below sees what a concurrent evaluation or
+       recording committed before this one acquired the Product lock. */
+    const locked = await tx.$queryRaw<Array<{ internalProductId: string }>>`
+      SELECT internalProductId FROM Listing WHERE internalListingId = ${input.internalListingId} FOR SHARE`;
+    if (locked[0] !== undefined) await lockProduct(tx, locked[0].internalProductId);
+    const { record, currentVersion } = await readSnapshotInTx(tx, input.internalListingId);
+    const idle = {
+      internalListingId: record.internalListingId,
+      evaluated: false,
+      available: false,
+      blockers: [] as PromotedListingBlocker[],
+      sellerActionRequired: false,
+      recorded: false,
+      cleared: 0,
+      unavailability: null,
+    };
+    if (!isPackagePromotedPlacement(currentVersion.placement) || isTerminalListingLifecycleState(currentVersion.lifecycle)) {
+      return idle;
+    }
+    const cleared = await clearSupersededCommercialUnavailabilityIn(tx, {
+      internalListingId: record.internalListingId,
+      internalProductId: currentVersion.internalProductId,
+      at: input.at,
+    });
+    const commerce = await readPromotedListingCommerceIn(tx, {
+      internalListingId: record.internalListingId,
+      at: input.at,
+      policy: deps.policy,
+      purpose: currentVersion.lifecycle === "DRAFT" ? "ACTIVATION" : "TRANSACTION",
+    });
+    let recorded = false;
+    let unavailability = commerce.commercialUnavailability;
+    let blockers = commerce.blockers;
+    if (commerce.commissionConflict !== null) {
+      await recordCommercialUnavailabilityInTx(tx, commerce.commissionConflict, { at: input.at, context: "EVALUATION" });
+      recorded = true;
+      unavailability = await readOpenCommercialUnavailabilityIn(tx, {
+        offerSourceRecordId: commerce.commissionConflict.offerSourceRecordId,
+        offerSourceRecordVersion: commerce.commissionConflict.offerSourceRecordVersion,
+      });
+      if (!blockers.includes("COMMERCIALLY_UNAVAILABLE")) {
+        const found = blockers;
+        blockers = PROMOTED_LISTING_BLOCKERS.filter((b) => b === "COMMERCIALLY_UNAVAILABLE" || found.includes(b));
+      }
+    }
+    return {
+      internalListingId: record.internalListingId,
+      evaluated: true,
+      available: commerce.eligible && !recorded,
+      blockers,
+      sellerActionRequired: sellerActionRequired(blockers),
+      recorded,
+      cleared,
+      unavailability,
+    };
+  });
+}
+
+/**
+ * Evaluate every non-terminal promoted Listing (each in its own transaction) —
+ * the operation to run after a Commercial Policy change takes effect, so a
+ * conflict it creates is recorded and the Seller notified without waiting for
+ * a commitment attempt. Returns the per-Listing outcomes, oldest first.
+ */
+export async function evaluateAllPromotedListingsAvailability(
+  input: { at: string },
+  deps: { db?: Db; policy: MonacadoWholesaleAcquisitionPolicy | null },
+): Promise<PromotedListingAvailabilityEvaluation[]> {
+  const db = deps.db ?? getPrisma();
+  const rows = await db.listing.findMany({
+    where: { listingType: "PROMOTED", currentPlacementMarker: { not: null } },
+    select: { internalListingId: true },
+    orderBy: [{ createdAt: "asc" }, { internalListingId: "asc" }],
+  });
+  const out: PromotedListingAvailabilityEvaluation[] = [];
+  for (const row of rows) {
+    out.push(await evaluatePromotedListingAvailability({ internalListingId: row.internalListingId, at: input.at }, deps));
+  }
+  return out;
 }
 
 // — Writes —
@@ -687,7 +843,7 @@ export async function activatePromotedListing(
   const db = deps.db ?? getPrisma();
   /* Phase 1.46C (§20.4) — a commission conflict found by the gate, recorded
      as the Seller's notice AFTER the refused transaction rolls back. */
-  let conflict: OfferCommissionConflict | null = null;
+  let conflict: PromotedCommercialConflict | null = null;
 
   try {
     return await db.$transaction(async (tx) => {
@@ -722,7 +878,8 @@ export async function activatePromotedListing(
       return await readSnapshotInTx(tx, current.internalListingId);
     });
   } catch (error) {
-    if (conflict !== null) await recordOfferCommissionConflictNotice(conflict, data.now, { db });
+    /* Phase 1.46E — the durable unavailability and the Seller's notice, together. */
+    if (conflict !== null) await recordCommercialUnavailability(conflict, data.now, "ACTIVATION", { db });
     mapWriteError("activatePromotedListing", error);
   }
 }
@@ -794,6 +951,12 @@ export interface PromoterListingView {
   sourceRecordVersion: string;
   /** ACTIVATION blockers for a DRAFT; TRANSACTION blockers for an ACTIVE one. */
   blockers: PromotedListingBlocker[];
+  /**
+   * Phase 1.46E (§20.4) — the Listing is commercially unavailable because the
+   * Seller's terms conflict with the wholesale: only the Seller can resolve it.
+   * The Promoter is told that, never an amount.
+   */
+  sellerActionRequired: boolean;
   /** The Seller's price and the Promoter's commission under the terms in force, when there are any. */
   economics: PromoterPriceView | null;
   upcomingPromotion: { effectiveFrom: string; economics: PromoterPriceView | null } | null;
@@ -842,6 +1005,7 @@ export async function readPromoterListingsForProductIn(
       lifecycle: commerce.listing.lifecycle,
       sourceRecordVersion: commerce.listing.listingSourceRecordVersion,
       blockers: commerce.blockers,
+      sellerActionRequired: sellerActionRequired(commerce.blockers),
       economics: promoterPriceView(commerce.economics),
       upcomingPromotion:
         commerce.upcomingPromotion === null

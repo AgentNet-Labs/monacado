@@ -182,3 +182,10 @@ export function offerPackageStatus(view: {
   if (view.hadEarlierAcceptance) return "The seller's terms have changed. The new terms need your acceptance.";
   return "You haven't accepted these terms yet.";
 }
+
+/**
+ * Phase 1.46E (Contract §20.4) — the terms in force conflict with the
+ * wholesale, so promoted Listings on them cannot sell until the Seller revises.
+ * Never which figure exceeds which.
+ */
+export const CATALOG_SELLER_ACTION_REQUIRED = "Unavailable — seller action required";

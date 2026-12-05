@@ -425,6 +425,7 @@ async function cleanup(): Promise<void> {
 
   await db.notificationDelivery.deleteMany({ where: { recipientParticipantId: { in: participantIds } } });
   await db.outboundEmailDelivery.deleteMany({ where: { recipientParticipantId: { in: participantIds } } });
+  await db.promotedListingCommercialUnavailability.deleteMany({ where: { internalListingId: { in: listingIds } } });
   await db.listingSourceRecordVersionRow.deleteMany({ where: { internalListingId: { in: listingIds } } });
   await db.listing.deleteMany({ where: { internalListingId: { in: listingIds } } });
   await db.storefrontGovernanceAssignment.deleteMany({ where: { internalStorefrontId: { in: storefrontIds } } });

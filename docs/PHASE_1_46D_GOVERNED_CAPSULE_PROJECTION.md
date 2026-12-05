@@ -1,6 +1,7 @@
 # Phase 1.46D — Governed Capsule Projection
 
-> **Status: implemented on `main`** (parent `6cc55d6`). **No migration.**
+> **Status: deployed** — committed as `78abc5b` (parent `6cc55d6`) and
+> deployed to Production on 2026-12-04. **No migration.**
 > Production remains unpublished: no DNS, Vercel Authentication on, outbound
 > email held.
 >
@@ -158,8 +159,9 @@ capsules discloses nothing.
 
 ## 8. Deferred — Phase 1.46E and later
 
-1. A **durable Unavailable Listing state**, and idempotent commercial-conflict
-   handling (1.46C ruling 6), before CART-1 depends on promoted availability.
+1. ~~A **durable Unavailable Listing state**, and idempotent commercial-conflict
+   handling (1.46C ruling 6).~~ **Delivered by Phase 1.46E**
+   ([`PHASE_1_46E_DURABLE_PROMOTED_LISTING_AVAILABILITY.md`](PHASE_1_46E_DURABLE_PROMOTED_LISTING_AVAILABILITY.md)).
 2. A **publication pipeline** (outbox, Registrar Nodes, supersession) for Offer
    and Listing capsules. Publication callers must use
    `readPromotedListingProjectionInputIn`, and must decide what an ineligible
