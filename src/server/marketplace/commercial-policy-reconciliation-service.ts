@@ -21,13 +21,17 @@
  *     clears only rows whose Offer version can no longer govern;
  *   - run inside, or roll back, the activation transaction.
  *
- * Configuration errors (no valid `MONACADO_CHECKOUT_POLICY_ID`, or one whose
- * policy has no ACTIVE version) are permanent: FAILED on the first attempt,
- * recoverable once corrected (Phase 1.46G-1).
+ * Retry policy (owner policy, 2026-12-05): a commercial-rule failure is not
+ * an error here; it is recorded on the Listing with its Seller notice, and the
+ * intent completes. A transient communication failure (or an interrupted
+ * claim) earns exactly ONE automatic retry. Configuration, schema, business
+ * rule and unclassified failures, and a failed retry, are terminal: FAILED,
+ * surfaced to operators by the scheduled route, recoverable only by an
+ * operator holding `commercial-policy:govern`.
  *
  * Reliability: a bounded lease claim (conditional update, so concurrent workers
- * take an intent at most once at a time), at most MAX attempts with a growing
- * delay, then FAILED; an expired lease is reclaimed. Completion is guarded by
+ * take an intent at most once at a time); an expired lease is reclaimed, and
+ * that reclaim is the one retry. Completion is guarded by
  * the claim's lock token, so a worker whose lease was taken over cannot
  * overwrite the new owner's outcome. Every evaluation is idempotent, so a
  * repeated or overlapping sweep converges on the same rows and notices.
@@ -38,7 +42,7 @@
 
 import "../server-only";
 import { randomBytes } from "node:crypto";
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { CROCKFORD_ALPHABET } from "../../contracts/capsule/identity";
 import { CommercialPolicyId } from "../../contracts/marketplace/commercial-policy";
 import {
@@ -73,23 +77,53 @@ export const COMMERCIAL_POLICY_RECONCILIATION_DISPOSITIONS = ["SWEPT", "NOT_CHEC
 export const COMMERCIAL_POLICY_RECONCILIATION_ERRORS = {
   CHECKOUT_POLICY_UNCONFIGURED: "The worker has no valid checkout policy id configured.",
   CHECKOUT_POLICY_NOT_ACTIVE: "The checkout policy has no ACTIVE version.",
-  LISTING_EVALUATION_FAILED: "One or more promoted Listing evaluations failed.",
-  SWEEP_FAILED: "The sweep could not run.",
+  LISTING_EVALUATION_FAILED: "A promoted Listing evaluation failed to communicate with the database.",
+  SWEEP_FAILED: "The sweep could not reach the database.",
+  LISTING_EVALUATION_REJECTED: "A promoted Listing evaluation failed for a reason a retry cannot change.",
+  SWEEP_REJECTED: "The sweep failed for a reason a retry cannot change.",
   LEASE_EXPIRED: "The claim's lease expired after the final attempt.",
 } as const;
 export type CommercialPolicyReconciliationErrorCode = keyof typeof COMMERCIAL_POLICY_RECONCILIATION_ERRORS;
 
 /**
- * Configuration errors (Phase 1.46G-1). Retrying cannot change their answer
- * until an operator corrects the deployment, so the intent goes to FAILED on
- * the attempt that found it rather than spending the retry budget. Recovery
- * (after the fix) returns it to RETRYABLE. Every other code is transient and
- * keeps the bounded retry schedule.
+ * The only codes that earn the single automatic retry: a transient
+ * communication failure (owner policy, 2026-12-05). Everything else
+ * (configuration, schema, business rule, or an unclassified error) goes to
+ * FAILED on the attempt that found it, raises the operator alert, and waits
+ * for governed recovery. A commercial-rule failure is never an error here at
+ * all: it is the Listing's recorded unavailability and Seller notice, and the
+ * intent completes.
  */
-export const PERMANENT_RECONCILIATION_ERROR_CODES: ReadonlySet<CommercialPolicyReconciliationErrorCode> = new Set([
-  "CHECKOUT_POLICY_UNCONFIGURED",
-  "CHECKOUT_POLICY_NOT_ACTIVE",
+export const TRANSIENT_RECONCILIATION_ERROR_CODES: ReadonlySet<CommercialPolicyReconciliationErrorCode> = new Set([
+  "SWEEP_FAILED",
+  "LISTING_EVALUATION_FAILED",
 ]);
+
+/** Prisma codes for a lost, refused, timed-out, or conflicting database exchange. */
+const TRANSIENT_PRISMA_CODES = new Set(["P1001", "P1002", "P1008", "P1017", "P2024", "P2028", "P2034"]);
+/** MySQL deadlock (1213) and lock-wait timeout (1205), as a raw query reports them. */
+const TRANSIENT_MYSQL_CODES = new Set(["1213", "1205"]);
+
+/**
+ * Whether `error`, or a cause it carries (domain errors retain the driver error
+ * as a non-enumerable `internalCause`), is a transient communication failure.
+ * Unrecognised errors are not: they are never retried automatically.
+ */
+export function isTransientCommunicationFailure(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 6 && current !== null && typeof current === "object"; depth += 1) {
+    if (current instanceof Prisma.PrismaClientInitializationError) return true;
+    if (current instanceof Prisma.PrismaClientKnownRequestError) {
+      if (TRANSIENT_PRISMA_CODES.has(current.code)) return true;
+      const mysql = (current.meta as { code?: unknown } | undefined)?.code;
+      if (current.code === "P2010" && typeof mysql === "string" && TRANSIENT_MYSQL_CODES.has(mysql)) return true;
+      return false;
+    }
+    const next = (current as { internalCause?: unknown; cause?: unknown });
+    current = next.internalCause ?? next.cause;
+  }
+  return false;
+}
 
 /**
  * Whether `MONACADO_CHECKOUT_POLICY_ID` in `env` is present and well formed.
@@ -100,13 +134,14 @@ export function isCheckoutPolicyConfigured(env: Record<string, string | undefine
   return CommercialPolicyId.safeParse(env.MONACADO_CHECKOUT_POLICY_ID ?? "").success;
 }
 
-export const MAX_RECONCILIATION_ATTEMPTS = 5;
+/** The first attempt and exactly one automatic retry (owner policy, 2026-12-05). */
+export const MAX_RECONCILIATION_ATTEMPTS = 2;
 export const DEFAULT_RECONCILIATION_LEASE_SECONDS = 15 * 60;
 const BASE_RETRY_DELAY_SECONDS = 60;
 const MAX_RETRY_DELAY_SECONDS = 60 * 60;
 const MAX_ITEMS_PER_RUN = 50;
 
-/** 60 s, 120 s, 240 s, … capped at one hour. */
+/** 60 s, 120 s, 240 s, … capped at one hour. With one retry, only the first step (60 s) is reached. */
 export function reconciliationRetryDelaySeconds(attempt: number): number {
   return Math.min(BASE_RETRY_DELAY_SECONDS * 2 ** Math.max(0, attempt - 1), MAX_RETRY_DELAY_SECONDS);
 }
@@ -214,7 +249,7 @@ async function sweep(
     if (error instanceof NoActiveCommercialPolicyError || error instanceof CommercialPolicyNotFoundError) {
       return { ok: false, code: "CHECKOUT_POLICY_NOT_ACTIVE", examined: 0, recorded: 0, failed: 0 };
     }
-    return { ok: false, code: "SWEEP_FAILED", examined: 0, recorded: 0, failed: 0 };
+    return { ok: false, code: isTransientCommunicationFailure(error) ? "SWEEP_FAILED" : "SWEEP_REJECTED", examined: 0, recorded: 0, failed: 0 };
   }
   /* An activation of a policy checkout does not price under changes no gate
      answer: nothing to evaluate. */
@@ -224,11 +259,12 @@ async function sweep(
   let listingIds: string[];
   try {
     listingIds = await listPromotedListingsForAvailability(db as ReturnType<typeof getPrisma>);
-  } catch {
-    return { ok: false, code: "SWEEP_FAILED", examined: 0, recorded: 0, failed: 0 };
+  } catch (error) {
+    return { ok: false, code: isTransientCommunicationFailure(error) ? "SWEEP_FAILED" : "SWEEP_REJECTED", examined: 0, recorded: 0, failed: 0 };
   }
   let recorded = 0;
   let failed = 0;
+  let rejected = 0;
   const iso = at.toISOString();
   for (const internalListingId of listingIds) {
     try {
@@ -237,12 +273,14 @@ async function sweep(
         { db: db as ReturnType<typeof getPrisma>, policy },
       );
       if (result.recorded) recorded += 1;
-    } catch {
-      /* One Listing's failure never stops the rest; the whole intent is
-         retried, and every evaluation already done is idempotent. */
+    } catch (error) {
+      /* One Listing's failure never stops the rest. Every evaluation already
+         done is idempotent, so a retry (if earned) converges. */
       failed += 1;
+      if (!isTransientCommunicationFailure(error)) rejected += 1;
     }
   }
+  if (rejected > 0) return { ok: false, code: "LISTING_EVALUATION_REJECTED", examined: listingIds.length, recorded, failed };
   if (failed > 0) return { ok: false, code: "LISTING_EVALUATION_FAILED", examined: listingIds.length, recorded, failed };
   return { ok: true, disposition: "SWEPT", examined: listingIds.length, recorded, failed: 0 };
 }
@@ -361,7 +399,7 @@ export async function processCommercialPolicyReconciliations(
         lastErrorCode: null,
         lastErrorSummary: null,
       };
-    } else if (attempt >= MAX_RECONCILIATION_ATTEMPTS || PERMANENT_RECONCILIATION_ERROR_CODES.has(result.code)) {
+    } else if (attempt >= MAX_RECONCILIATION_ATTEMPTS || !TRANSIENT_RECONCILIATION_ERROR_CODES.has(result.code)) {
       outcome = "FAILED";
       data = {
         status: "FAILED",

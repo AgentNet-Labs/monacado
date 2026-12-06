@@ -25,6 +25,7 @@
 
 import "dotenv/config";
 import { randomInt } from "node:crypto";
+import { Prisma } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { disconnectPrisma, getPrisma } from "../src/server/db/client";
 import {
@@ -1482,13 +1483,14 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
       processCommercialPolicyReconciliations({ maxItems }, { db, env, clock: () => new Date(clock) });
     const runOn = (other: typeof db, env: Record<string, string | undefined> = process.env) =>
       processCommercialPolicyReconciliations({ maxItems: 10 }, { db: other, env, clock: () => new Date(clock) });
-    /** The real client, except that listing reads fail: a transient infrastructure fault. */
-    const flaky = () => new Proxy(db, {
+    const unreachable = () => new Prisma.PrismaClientKnownRequestError("Can't reach database server", { code: "P1001", clientVersion: Prisma.prismaVersion.client });
+    /** The real client, except that listing reads fail: by default a transient communication fault. */
+    const flaky = (fault: () => Error = unreachable) => new Proxy(db, {
       get(target, key) {
         if (key === "listing") {
           return new Proxy(target.listing, {
             get(delegate, method) {
-              if (method === "findMany") return async () => { throw new Error("connection reset"); };
+              if (method === "findMany") return async () => { throw fault(); };
               return Reflect.get(delegate, method);
             },
           });
@@ -1672,6 +1674,14 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
       const stale = await db.commercialPolicyReconciliation.updateMany({ where: { id, lockToken: "mon:lock:crashed" }, data: { status: "FAILED" } });
       expect(stale.count).toBe(0);
       expect((await intent(policyId, version)).status).toBe("COMPLETED");
+
+      /* Interrupted again on its one retry: terminal, never a third attempt. */
+      await db.commercialPolicyReconciliation.update({
+        where: { id },
+        data: { status: "PROCESSING", lockToken: "mon:lock:crashed-twice", leaseExpiresAt: new Date(NOW), attemptCount: MAX_RECONCILIATION_ATTEMPTS, completedAt: null, disposition: null },
+      });
+      expect((await run()).items.find((i) => i.reconciliationId === id)).toMatchObject({ outcome: "LEASE_EXPIRED_FAILED", errorCode: "LEASE_EXPIRED" });
+      expect(await intent(policyId, version)).toMatchObject({ status: "FAILED", lastErrorCode: "LEASE_EXPIRED", attemptCount: 2, lockToken: null });
     });
 
     it("7. R1: a later policy that would price the Listing again does not restore it", async () => {
@@ -1735,8 +1745,16 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
 
     describe("Phase 1.46G-1 — scheduled trigger and permanent configuration errors", () => {
       const SECRET = "test-cron-secret-1-46g-1";
+      let alerts: string[] = [];
       const scheduled = (header: string | null, env: Record<string, string | undefined> = { ...process.env, CRON_SECRET: SECRET }) =>
-        handleScheduledCommercialPolicyReconciliation({ authorizationHeader: header }, { db, env, clock: () => new Date(clock) });
+        handleScheduledCommercialPolicyReconciliation({ authorizationHeader: header }, { db, env, clock: () => new Date(clock), alert: (l) => alerts.push(l) });
+      beforeEach(async () => {
+        /* Terminal failures earlier tests left: each would keep the operator alert raised. */
+        alerts = [];
+        const failed = (await db.commercialPolicyReconciliation.findMany({ where: { status: "FAILED" }, select: { id: true } })).map((r) => r.id);
+        await db.commercialPolicyReconciliationRecovery.deleteMany({ where: { reconciliationId: { in: failed } } });
+        await db.commercialPolicyReconciliation.deleteMany({ where: { id: { in: failed } } });
+      });
       const pendingIntent = async () => {
         const { affected, a } = await twoListings();
         const policyId = await configuredPolicy();
@@ -1762,7 +1780,7 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
         expect(res.status).toBe(200);
         expect(res.body).toMatchObject({ ran: true, checkoutPolicyConfigured: true, failed: 0, retryScheduled: 0, claimLost: 0, errorCodes: [] });
         expect(res.body.completed as number).toBeGreaterThanOrEqual(1);
-        expect(Object.keys(res.body).sort()).toEqual(["checkoutPolicyConfigured", "claimLost", "claimed", "completed", "errorCodes", "failed", "ran", "retryScheduled"]);
+        expect(Object.keys(res.body).sort()).toEqual(["checkoutPolicyConfigured", "claimLost", "claimed", "completed", "errorCodes", "failed", "ran", "retryScheduled", "unresolvedFailures"]);
         /* No intent, policy, Listing or Seller identifier, and no amount. */
         expect(JSON.stringify(res.body)).not.toMatch(/mon:|\d+\.\d{2}/);
         expect(await intent(policyId, version)).toMatchObject({ status: "COMPLETED", disposition: "SWEPT" });
@@ -1849,6 +1867,63 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
         const res = await scheduled(`Bearer ${SECRET}`);
         expect(res.status).toBe(200);
         expect(await db.commercialPolicyReconciliation.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "COMPLETED", disposition: "SWEPT", attemptCount: 1, lastErrorCode: null });
+        expect(await openRows(a.record.internalListingId)).toHaveLength(1);
+        expect(await conflictNotices(affected.item.seller.participantId)).toHaveLength(1);
+      });
+
+      it("18. retry policy: one automatic retry for a transient fault, and it completes when the retry succeeds", async () => {
+        expect(MAX_RECONCILIATION_ATTEMPTS).toBe(2);
+        const { a, id } = await pendingIntent();
+        const first = await runOn(flaky());
+        expect(first.items.find((i) => i.reconciliationId === id)).toMatchObject({ attempt: 1, outcome: "RETRY_SCHEDULED", errorCode: "SWEEP_FAILED" });
+        const row = await db.commercialPolicyReconciliation.findUniqueOrThrow({ where: { id } });
+        expect(row).toMatchObject({ status: "RETRYABLE", attemptCount: 1 });
+        /* Not due before its delay. */
+        expect((await run()).items.find((i) => i.reconciliationId === id)).toBeUndefined();
+        advancePast(row.availableAt.toISOString());
+        expect((await run()).items.find((i) => i.reconciliationId === id)).toMatchObject({ attempt: 2, outcome: "COMPLETED", disposition: "SWEPT" });
+        expect(await openRows(a.record.internalListingId)).toHaveLength(1);
+      });
+
+      it("19. retry policy: a failure that is not a transient communication fault is terminal at once", async () => {
+        const { affected, id } = await pendingIntent();
+        const schema = () => new Prisma.PrismaClientKnownRequestError("Unknown column", { code: "P2022", clientVersion: Prisma.prismaVersion.client });
+        for (const fault of [schema, () => new TypeError("unexpected shape")]) {
+          await db.commercialPolicyReconciliation.update({ where: { id }, data: { status: "PENDING", attemptCount: 0, lastErrorCode: null, lastErrorSummary: null, availableAt: new Date(clock) } });
+          const out = await runOn(flaky(fault));
+          expect(out.items.find((i) => i.reconciliationId === id)).toMatchObject({ attempt: 1, outcome: "FAILED", errorCode: "SWEEP_REJECTED" });
+          expect(await db.commercialPolicyReconciliation.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "FAILED", lastErrorCode: "SWEEP_REJECTED", completedAt: null });
+        }
+        /* A technical failure never reaches the Seller. */
+        expect(await conflictNotices(affected.item.seller.participantId)).toHaveLength(0);
+      });
+
+      it("20. a terminal technical failure raises the operator alert on every tick until governed recovery, and never a Seller notice", async () => {
+        const { affected, a, id } = await pendingIntent();
+        await runOn(flaky(() => new TypeError("unexpected shape")));
+        const tick = await scheduled(`Bearer ${SECRET}`);
+        expect(tick.status).toBe(500);
+        expect(tick.body).toMatchObject({ unresolvedFailures: 1, attention: "OPERATOR_ACTION_REQUIRED", checkoutPolicyConfigured: true });
+        expect(JSON.stringify(tick.body)).not.toContain("mon:");
+        expect(alerts).toHaveLength(1);
+        expect(JSON.parse(alerts[0]!)).toEqual({
+          event: "commercial_policy_reconciliation.operator_action_required",
+          checkoutPolicyConfigured: true,
+          unresolvedFailures: 1,
+          failures: [{ reconciliationId: id, errorCode: "SWEEP_REJECTED" }],
+        });
+        /* The alert repeats while the failure stands. */
+        expect((await scheduled(`Bearer ${SECRET}`)).status).toBe(500);
+        expect(alerts).toHaveLength(2);
+        expect(await conflictNotices(affected.item.seller.participantId)).toHaveLength(0);
+
+        const governor = await fx.seedOperator("commercial-policy:govern");
+        await recoverCommercialPolicyReconciliation({ reconciliationId: id, actingAccountId: governor, reasonCode: "DEFECT_FIXED", at: next() }, { db });
+        const after = await scheduled(`Bearer ${SECRET}`);
+        expect(after).toMatchObject({ status: 200, body: { unresolvedFailures: 0 } });
+        expect(alerts).toHaveLength(2);
+        expect(await db.commercialPolicyReconciliation.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "COMPLETED" });
+        /* The commercial-rule failure itself is the Seller's notice, once. */
         expect(await openRows(a.record.internalListingId)).toHaveLength(1);
         expect(await conflictNotices(affected.item.seller.participantId)).toHaveLength(1);
       });
