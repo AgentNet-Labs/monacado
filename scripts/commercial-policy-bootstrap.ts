@@ -124,7 +124,15 @@ export async function main(
        a failure here leaves the intent durable and retryable
        (`commercial-policy:reconcile`), and never changes this result. */
     let reconciliation: Record<string, unknown> | null = null;
-    if (outcome.outcome === "ACTIVATED") {
+    /* Phase 1.46G-1 — only where this command's environment names the policy
+       just activated as the checkout policy. Otherwise (the first bootstrap,
+       before `MONACADO_CHECKOUT_POLICY_ID` can name it, or a workstation
+       without it) the intent stays PENDING for the scheduled worker, which runs
+       with the deployment's configuration; a local run would fail it as a
+       configuration error. */
+    if (outcome.outcome === "ACTIVATED" && (env.MONACADO_CHECKOUT_POLICY_ID ?? "").trim() !== outcome.policyId) {
+      reconciliation = { deferred: "SCHEDULED_WORKER" };
+    } else if (outcome.outcome === "ACTIVATED") {
       try {
         const run = await processCommercialPolicyReconciliations({ maxItems: 1 }, { db, env });
         reconciliation = { claimed: run.claimed, items: run.items.map((i) => ({ reconciliationId: i.reconciliationId, outcome: i.outcome, errorCode: i.errorCode })) };

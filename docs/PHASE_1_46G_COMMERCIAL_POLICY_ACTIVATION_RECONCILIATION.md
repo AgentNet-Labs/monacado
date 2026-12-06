@@ -1,9 +1,11 @@
 # Phase 1.46G — Commercial Policy Activation Reconciliation
 
-> **Status: implemented on `main`** (parent `155114d`). It has one additive
-> migration, `20261207120000_commercial_policy_reconciliation`, which must be
-> applied to Production **before** the application commit is pushed. Production
-> remains unpublished: no DNS, Vercel Authentication on, outbound email held.
+> **Status: deployed.** Phase 1.46G at `2e3be46`, with one additive migration,
+> `20261207120000_commercial_policy_reconciliation`, applied to Production
+> first. **Phase 1.46G-1** (§9) closed its two operational gaps: a schedule, and
+> permanent handling of checkout-policy configuration errors. It has no
+> migration. Production remains unpublished: no DNS, Vercel Authentication on,
+> outbound email held.
 >
 > **Authority.** [`MONACADO_PROJECT_CONTRACT.md`](MONACADO_PROJECT_CONTRACT.md)
 > §20.4 and ruling R1; SEC-1C (mandatory audit evidence). Where this brief and
@@ -33,12 +35,16 @@ columns and its intent commit together or not at all.
   version key, and the insert is INSERT IGNORE.
 - **Nothing is swept inside that transaction.**
 
-The **event-driven path** is `commercial-policy:bootstrap`. After an
-`ACTIVATED` outcome commits, it processes due intents once, best effort. The
-outcome is printed and never changes the activation's result.
+The **scheduled path** (1.46G-1, §9) runs the worker every five minutes.
 
-The **recovery path** is `commercial-policy:reconcile --action=run`, which
-picks up anything due, including a missed event.
+The **event-driven path** is `commercial-policy:bootstrap`. After an
+`ACTIVATED` outcome commits, it processes due intents once, best effort, but
+only when its own environment names the activated policy as the checkout
+policy; otherwise it leaves the intent for the schedule. The outcome is
+printed and never changes the activation's result.
+
+The **operator path** is `commercial-policy:reconcile --action=run`, which
+picks up anything due.
 
 ## 3. Reconciliation worker
 
@@ -50,15 +56,19 @@ bounded.
    the state read. Of two racing workers, only one matches. Then a lease
    (default 15 minutes) and `attemptCount + 1`.
 2. **Resolve the checkout policy** exactly as every gate caller does:
-   `MONACADO_CHECKOUT_POLICY_ID` → its ACTIVE version. An intent for any other
-   policy completes as `NOT_CHECKOUT_POLICY` without evaluating, because no
-   gate answer changed.
+   `MONACADO_CHECKOUT_POLICY_ID` → its ACTIVE version. Only once that resolves
+   does an intent for any other policy complete as `NOT_CHECKOUT_POLICY`
+   without evaluating, because no gate answer changed. A configuration naming
+   no policy, or one with no ACTIVE version, is an error (§9.2), never a
+   `NOT_CHECKOUT_POLICY` completion.
 3. **Sweep.** For every promoted Listing that still holds its placement, call
    `evaluatePromotedListingAvailability` in its own transaction. One Listing's
    failure is counted and never stops the rest.
 4. **Finish**, guarded by the claim's lock token:
    - `COMPLETED` (`SWEPT`) when every Listing evaluated;
-   - otherwise `RETRYABLE`, after 60 s, 120 s, 240 s, … (capped at 1 h);
+   - a configuration error (`CHECKOUT_POLICY_UNCONFIGURED`,
+     `CHECKOUT_POLICY_NOT_ACTIVE`): `FAILED` at once (§9.2);
+   - any other failure: `RETRYABLE`, after 60 s, 120 s, 240 s, … (capped at 1 h);
    - after **5 attempts**, `FAILED`.
 
    A worker whose lease was taken over writes nothing (`CLAIM_LOST`). An
@@ -77,7 +87,9 @@ amount or identifier is stored.
 - `--action=status [--status=…]` reads the newest intents: state, attempts,
   counts, last error code, and number of recoveries.
 - `--action=run` processes due intents. It is a dry run unless `--execute`
-  carries the exact phrase.
+  carries the exact phrase, and it is refused (`CHECKOUT_POLICY_UNCONFIGURED`)
+  when the command's own environment lacks a valid checkout policy id, so a
+  workstation cannot fail intents the deployment would process.
 - `--action=recover --id=… --reason=CODE` returns a **FAILED** intent to
   `RETRYABLE` with a fresh attempt budget. It writes an immutable
   `CommercialPolicyReconciliationRecovery` row: who, when, why, and the prior
@@ -135,13 +147,69 @@ and UNIQUE were probed with invalid rows.
 
 ## 8. Limits
 
-- **No scheduler.** As with the publication worker (0E.7), nothing runs
-  `commercial-policy:reconcile` on a cadence. The bootstrap command processes
-  immediately after activation; anything missed waits for an operator run.
 - The worker evaluates under the checkout policy named in **its own**
-  environment, as every gate caller does. An operator running it from a
-  workstation must set `MONACADO_CHECKOUT_POLICY_ID`; without it, intents retry
-  as `CHECKOUT_POLICY_UNCONFIGURED` and are visible in `status`.
+  environment, as every gate caller does. The scheduled route uses
+  Production's; an operator run from a workstation must set
+  `MONACADO_CHECKOUT_POLICY_ID`, or `run` is refused.
+- **One sweep re-evaluates every promoted Listing.** A tick's 300 s function
+  limit bounds how many Listings one sweep can cover; a sweep cut short is
+  reclaimed after its lease and retried. Production has none today. Paging
+  the sweep across ticks is the remedy if the count ever approaches that bound.
 - **Seller-specific wholesale agreements** do not exist. When they do, their
   activation needs the same intent.
 - **CART-1** (unexpired cart commitments) is untouched.
+
+## 9. Phase 1.46G-1 — closing the operational gaps
+
+Both gaps 1.46G left open are closed. No migration: the error codes and the
+`FAILED` state already existed.
+
+### 9.1 Scheduled reconciliation
+
+`GET /api/internal/operations/commercial-policy/reconcile`, declared in
+`vercel.json` at `*/5 * * * *` (Vercel Cron, Production only).
+
+- **Gate.** The repository's scheduled-route gate
+  (`isAuthorizedScheduledDispatch`): `Authorization: Bearer $CRON_SECRET`,
+  constant-time. Unconfigured, absent, malformed or wrong is one answer, 401,
+  and runs nothing.
+- **Work.** One call to `processCommercialPolicyReconciliations`, at most
+  5 intents, and none claimed after the first 60 s (`claimUntil`). The route's
+  `maxDuration` is 300 s and the worker's lease 15 min, so a tick the platform
+  kills mid-sweep is reclaimed by a later tick, and no live claim is taken
+  over. Overlapping ticks are safe: claims are conditional updates.
+- **Reply.** `no-store`; counts and fixed codes only (`claimed`, `completed`,
+  `retryScheduled`, `failed`, `claimLost`, `errorCodes`,
+  `checkoutPolicyConfigured`), never an identifier or amount.
+  - 200: ran, nothing needs an operator;
+  - 500: ran, but the checkout policy id is missing or malformed, or an intent
+    reached `FAILED` this tick (`attention: OPERATOR_ACTION_REQUIRED`). The
+    platform's cron log shows the tick as failed;
+  - 503: the worker could not run; the work stays due.
+
+### 9.2 Permanent configuration errors
+
+| Code | Cause | Handling |
+| --- | --- | --- |
+| `CHECKOUT_POLICY_UNCONFIGURED` | `MONACADO_CHECKOUT_POLICY_ID` absent or malformed | **Permanent:** `FAILED` on the attempt that found it |
+| `CHECKOUT_POLICY_NOT_ACTIVE` | The configured policy does not exist or has no ACTIVE version | **Permanent:** `FAILED` on the attempt that found it |
+| `SWEEP_FAILED`, `LISTING_EVALUATION_FAILED` | Infrastructure or a Listing evaluation failed | **Transient:** the unchanged bounded retry schedule |
+| `LEASE_EXPIRED` | The final attempt's claim expired | `FAILED` (unchanged) |
+
+A permanently failed intent keeps its row, its error code and its recovery
+history. It is never marked `COMPLETED`, and no worker claims it again. Once the
+configuration is corrected, `commercial-policy:reconcile --action=recover`
+returns it to `RETRYABLE` (immutable recovery row), and the next tick
+completes it.
+
+### 9.3 Tests
+
+In the same file, a nested Phase 1.46G-1 block (8 tests): missing and invalid
+secrets (401, nothing run); a valid tick (counts only, Listing held, one
+notice); three concurrent ticks; missing, malformed, and not-ACTIVE
+configuration (`FAILED` at attempt 1, never claimed again, the tick reports
+500); recovery after correction, including the command's refusal without a
+valid id; worker unavailable (503); and a closed claim window. The 1.46G retry
+test now uses a transient database fault (`SWEEP_FAILED`), and the
+`NOT_CHECKOUT_POLICY` test uses an intent for another policy under a valid
+configuration.

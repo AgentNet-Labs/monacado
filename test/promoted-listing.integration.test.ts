@@ -99,6 +99,7 @@ import {
   processCommercialPolicyReconciliations,
   recoverCommercialPolicyReconciliation,
 } from "../src/server/marketplace/commercial-policy-reconciliation-service";
+import { handleScheduledCommercialPolicyReconciliation } from "../src/server/marketplace/commercial-policy-reconciliation-schedule-route-handler";
 import { commercialPolicyReconciliationId } from "../src/server/marketplace/commercial-policy-reconciliation-intent";
 import { main as reconcileCommand } from "../scripts/commercial-policy-reconcile";
 import { findParticipantPrivacyViolations } from "../src/contracts/marketplace/participant-record";
@@ -112,7 +113,8 @@ const NOW = "2029-11-01T09:00:00.000Z";
 const ORIGIN = "https://monacado.test";
 const PREFIX = "p145pl";
 
-const fx = sellerCommerceFixture({ db, emailPrefix: PREFIX, now: NOW, origin: ORIGIN });
+/* The suite's clock spans more than a week of synthetic time (1.46G-1). */
+const fx = sellerCommerceFixture({ db, emailPrefix: PREFIX, now: NOW, origin: ORIGIN, sessionTtlSeconds: 30 * 24 * 3_600 });
 
 /* Synthetic, in the shape of the Contract §18 rule: 7.5% of retail + $1.00 —
    the same numbers as the fixture's governed policy version "1". */
@@ -1478,6 +1480,23 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
     const run = (env: Record<string, string | undefined> = process.env, maxItems = 10) =>
       /* Reads the shared test instant without advancing it (sessions live 7 days). */
       processCommercialPolicyReconciliations({ maxItems }, { db, env, clock: () => new Date(clock) });
+    const runOn = (other: typeof db, env: Record<string, string | undefined> = process.env) =>
+      processCommercialPolicyReconciliations({ maxItems: 10 }, { db: other, env, clock: () => new Date(clock) });
+    /** The real client, except that listing reads fail: a transient infrastructure fault. */
+    const flaky = () => new Proxy(db, {
+      get(target, key) {
+        if (key === "listing") {
+          return new Proxy(target.listing, {
+            get(delegate, method) {
+              if (method === "findMany") return async () => { throw new Error("connection reset"); };
+              return Reflect.get(delegate, method);
+            },
+          });
+        }
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }) as typeof db;
     const intent = (policyId: string, policyVersion: string) =>
       db.commercialPolicyReconciliation.findUniqueOrThrow({ where: { id: commercialPolicyReconciliationId(policyId, policyVersion) } });
     const openRows = (internalListingId: string) =>
@@ -1586,19 +1605,18 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
       expect(await conflictNotices(affected.item.seller.participantId)).toHaveLength(1);
     });
 
-    it("5. failures retry boundedly, never touch the activation, and an entitled operator recovers a FAILED intent", async () => {
+    it("5. a transient failure retries boundedly, never touches the activation, and an entitled operator recovers a FAILED intent", async () => {
       const { a } = await twoListings();
       const policyId = await configuredPolicy();
       const version = await fx.adoptPolicyVersion(STRICTER_ECONOMICS);
       const id = commercialPolicyReconciliationId(policyId, version);
-      const broken = { ...process.env, MONACADO_CHECKOUT_POLICY_ID: undefined };
 
       for (let attempt = 1; attempt <= MAX_RECONCILIATION_ATTEMPTS; attempt += 1) {
-        const out = await run(broken);
+        const out = await runOn(flaky());
         const item = out.items.find((i) => i.reconciliationId === id)!;
         expect(item).toMatchObject({
           attempt,
-          errorCode: "CHECKOUT_POLICY_UNCONFIGURED",
+          errorCode: "SWEEP_FAILED",
           outcome: attempt < MAX_RECONCILIATION_ATTEMPTS ? "RETRY_SCHEDULED" : "FAILED",
         });
         if (attempt < MAX_RECONCILIATION_ATTEMPTS) {
@@ -1608,26 +1626,26 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
           advancePast(row.availableAt.toISOString());
         }
       }
-      expect(await intent(policyId, version)).toMatchObject({ status: "FAILED", lastErrorCode: "CHECKOUT_POLICY_UNCONFIGURED", attemptCount: MAX_RECONCILIATION_ATTEMPTS });
-      expect((await run(broken)).items.find((i) => i.reconciliationId === id)).toBeUndefined();
+      expect(await intent(policyId, version)).toMatchObject({ status: "FAILED", lastErrorCode: "SWEEP_FAILED", attemptCount: MAX_RECONCILIATION_ATTEMPTS });
+      expect((await runOn(flaky())).items.find((i) => i.reconciliationId === id)).toBeUndefined();
       /* The activation stands; nothing was recorded. */
       expect((await db.commercialPolicyVersionRow.findUniqueOrThrow({ where: { policyId_policyVersion: { policyId, policyVersion: version } } })).status).toBe("ACTIVE");
       expect(await openRows(a.record.internalListingId)).toHaveLength(0);
 
       /* Recovery requires commercial-policy:govern, checked before any read. */
       const stranger = await fx.readyParticipant(["PROMOTER"]);
-      expect(await rejection(recoverCommercialPolicyReconciliation({ reconciliationId: id, actingAccountId: stranger.accountId, reasonCode: "CONFIG_FIXED", at: next() }, { db })))
+      expect(await rejection(recoverCommercialPolicyReconciliation({ reconciliationId: id, actingAccountId: stranger.accountId, reasonCode: "DATABASE_RESTORED", at: next() }, { db })))
         .toMatchObject({ code: "COMMERCIAL_POLICY_RECONCILIATION_NOT_AUTHORIZED" });
       expect(await rejection(listCommercialPolicyReconciliations({ actingAccountId: stranger.accountId }, { db })))
         .toMatchObject({ code: "COMMERCIAL_POLICY_RECONCILIATION_NOT_AUTHORIZED" });
       const governor = await fx.seedOperator("commercial-policy:govern");
       const failedView = (await listCommercialPolicyReconciliations({ actingAccountId: governor, statuses: ["FAILED"] }, { db })).find((v) => v.reconciliationId === id);
-      expect(failedView).toMatchObject({ status: "FAILED", lastErrorCode: "CHECKOUT_POLICY_UNCONFIGURED", recoveries: 0 });
+      expect(failedView).toMatchObject({ status: "FAILED", lastErrorCode: "SWEEP_FAILED", recoveries: 0 });
 
-      const recovered = await recoverCommercialPolicyReconciliation({ reconciliationId: id, actingAccountId: governor, reasonCode: "CONFIG_FIXED", at: next() }, { db });
+      const recovered = await recoverCommercialPolicyReconciliation({ reconciliationId: id, actingAccountId: governor, reasonCode: "DATABASE_RESTORED", at: next() }, { db });
       expect(recovered.status).toBe("RETRYABLE");
       expect(await db.commercialPolicyReconciliationRecovery.findMany({ where: { reconciliationId: id } })).toEqual([
-        expect.objectContaining({ decidedByAccountId: governor, reasonCode: "CONFIG_FIXED", priorStatus: "FAILED", priorAttemptCount: MAX_RECONCILIATION_ATTEMPTS, priorErrorCode: "CHECKOUT_POLICY_UNCONFIGURED" }),
+        expect.objectContaining({ decidedByAccountId: governor, reasonCode: "DATABASE_RESTORED", priorStatus: "FAILED", priorAttemptCount: MAX_RECONCILIATION_ATTEMPTS, priorErrorCode: "SWEEP_FAILED" }),
       ]);
       /* Only a FAILED intent is recoverable. */
       expect(await rejection(recoverCommercialPolicyReconciliation({ reconciliationId: id, actingAccountId: governor, reasonCode: "AGAIN", at: next() }, { db })))
@@ -1701,11 +1719,151 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
 
     it("8. an activation of a policy checkout does not price under is completed without evaluating", async () => {
       const { a } = await twoListings();
-      await fx.adoptPolicyVersion(STRICTER_ECONOMICS);
-      const elsewhere = { ...process.env, MONACADO_CHECKOUT_POLICY_ID: "mon:cpol:00000000000000000000000000" };
-      const out = await run(elsewhere);
-      for (const i of out.items) expect(i).toMatchObject({ outcome: "COMPLETED", disposition: "NOT_CHECKOUT_POLICY", listingsExamined: 0 });
+      const policyId = await configuredPolicy();
+      const foreign = "mon:cpol:00000000000000000000000000";
+      const id = commercialPolicyReconciliationId(foreign, "v1");
+      await db.commercialPolicyReconciliation.create({
+        data: { id, policyId: foreign, policyVersion: "v1", requestedByAccountId: "mon:acct:elsewhere", requestedAt: new Date(clock), status: "PENDING", availableAt: new Date(clock) },
+      });
+      const out = await run({ ...process.env, MONACADO_CHECKOUT_POLICY_ID: policyId });
+      expect(out.items.find((i) => i.reconciliationId === id)).toMatchObject({ outcome: "COMPLETED", disposition: "NOT_CHECKOUT_POLICY", listingsExamined: 0 });
       expect(await openRows(a.record.internalListingId)).toHaveLength(0);
+    });
+
+
+    // — Phase 1.46G-1 — scheduled reconciliation and configuration errors —
+
+    describe("Phase 1.46G-1 — scheduled trigger and permanent configuration errors", () => {
+      const SECRET = "test-cron-secret-1-46g-1";
+      const scheduled = (header: string | null, env: Record<string, string | undefined> = { ...process.env, CRON_SECRET: SECRET }) =>
+        handleScheduledCommercialPolicyReconciliation({ authorizationHeader: header }, { db, env, clock: () => new Date(clock) });
+      const pendingIntent = async () => {
+        const { affected, a } = await twoListings();
+        const policyId = await configuredPolicy();
+        const version = await fx.adoptPolicyVersion(STRICTER_ECONOMICS);
+        return { affected, a, policyId, version, id: commercialPolicyReconciliationId(policyId, version) };
+      };
+
+      it("10. a missing CRON_SECRET or a wrong credential is 401 and runs nothing", async () => {
+        const { a, policyId, version } = await pendingIntent();
+        const unconfigured = { ...process.env, CRON_SECRET: undefined };
+        expect(await scheduled(`Bearer ${SECRET}`, unconfigured)).toEqual({ status: 401, body: { error: "UNAUTHORIZED" } });
+        expect(await scheduled(`Bearer ${SECRET}`, { ...process.env, CRON_SECRET: "  " })).toEqual({ status: 401, body: { error: "UNAUTHORIZED" } });
+        for (const header of [null, "", SECRET, "Bearer", "Bearer wrong", `Basic ${SECRET}`, `Bearer ${SECRET}x`]) {
+          expect(await scheduled(header)).toEqual({ status: 401, body: { error: "UNAUTHORIZED" } });
+        }
+        expect(await intent(policyId, version)).toMatchObject({ status: "PENDING", attemptCount: 0 });
+        expect(await openRows(a.record.internalListingId)).toHaveLength(0);
+      });
+
+      it("11. a valid scheduled request reconciles and replies with counts only", async () => {
+        const { affected, a, policyId, version } = await pendingIntent();
+        const res = await scheduled(`Bearer ${SECRET}`);
+        expect(res.status).toBe(200);
+        expect(res.body).toMatchObject({ ran: true, checkoutPolicyConfigured: true, failed: 0, retryScheduled: 0, claimLost: 0, errorCodes: [] });
+        expect(res.body.completed as number).toBeGreaterThanOrEqual(1);
+        expect(Object.keys(res.body).sort()).toEqual(["checkoutPolicyConfigured", "claimLost", "claimed", "completed", "errorCodes", "failed", "ran", "retryScheduled"]);
+        /* No intent, policy, Listing or Seller identifier, and no amount. */
+        expect(JSON.stringify(res.body)).not.toMatch(/mon:|\d+\.\d{2}/);
+        expect(await intent(policyId, version)).toMatchObject({ status: "COMPLETED", disposition: "SWEPT" });
+        expect(await openRows(a.record.internalListingId)).toHaveLength(1);
+        expect(await conflictNotices(affected.item.seller.participantId)).toHaveLength(1);
+        /* The next tick finds nothing due. */
+        expect((await scheduled(`Bearer ${SECRET}`)).body).toMatchObject({ claimed: 0, completed: 0 });
+      });
+
+      it("12. concurrent scheduled invocations claim each intent once and converge on one row and one notice", async () => {
+        const { affected, a, id } = await pendingIntent();
+        const results = await Promise.all([scheduled(`Bearer ${SECRET}`), scheduled(`Bearer ${SECRET}`), scheduled(`Bearer ${SECRET}`)]);
+        for (const r of results) expect(r.status).toBe(200);
+        expect(results.reduce((n, r) => n + (r.body.claimLost as number), 0)).toBe(0);
+        expect(await db.commercialPolicyReconciliation.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "COMPLETED", attemptCount: 1 });
+        expect(await openRows(a.record.internalListingId)).toHaveLength(1);
+        expect(await conflictNotices(affected.item.seller.participantId)).toHaveLength(1);
+      });
+
+      it("13. a missing checkout policy id fails at once, durably, without spending the retry budget, and the tick reports it", async () => {
+        const { a, id } = await pendingIntent();
+        const res = await scheduled(`Bearer ${SECRET}`, { ...process.env, CRON_SECRET: SECRET, MONACADO_CHECKOUT_POLICY_ID: undefined });
+        expect(res.status).toBe(500);
+        expect(res.body).toMatchObject({ ran: true, checkoutPolicyConfigured: false, errorCodes: ["CHECKOUT_POLICY_UNCONFIGURED"], attention: "OPERATOR_ACTION_REQUIRED" });
+        expect(await db.commercialPolicyReconciliation.findUniqueOrThrow({ where: { id } })).toMatchObject({
+          status: "FAILED",
+          attemptCount: 1,
+          lastErrorCode: "CHECKOUT_POLICY_UNCONFIGURED",
+          completedAt: null,
+          disposition: null,
+          lockToken: null,
+        });
+        /* Not claimed again, however much time passes. */
+        /* A worker two hours later (the shared clock is not moved: sessions live 7 days). */
+        const later = await processCommercialPolicyReconciliations({}, { db, clock: () => new Date(clock + 2 * 60 * 60_000) });
+        expect(later.items.find((i) => i.reconciliationId === id)).toBeUndefined();
+        expect(await openRows(a.record.internalListingId)).toHaveLength(0);
+        /* With nothing due, a misconfigured deployment still reports every tick. */
+        const empty = await scheduled(`Bearer ${SECRET}`, { ...process.env, CRON_SECRET: SECRET, MONACADO_CHECKOUT_POLICY_ID: undefined });
+        expect(empty).toMatchObject({ status: 500, body: { claimed: 0, checkoutPolicyConfigured: false } });
+      });
+
+      it("14. a malformed checkout policy id is the same permanent error", async () => {
+        const { id } = await pendingIntent();
+        const out = await run({ ...process.env, MONACADO_CHECKOUT_POLICY_ID: "not-a-policy" });
+        expect(out.items.find((i) => i.reconciliationId === id)).toMatchObject({ attempt: 1, outcome: "FAILED", errorCode: "CHECKOUT_POLICY_UNCONFIGURED" });
+      });
+
+      it("15. a configured policy with no ACTIVE version, or none at all, fails at once and is never completed as not ours", async () => {
+        const { id } = await pendingIntent();
+        const empty = `mon:cpol:${"7".repeat(26)}`;
+        await db.commercialPolicy.create({ data: { id: empty, label: "1.46G-1 no active version" } });
+        try {
+          const out = await run({ ...process.env, MONACADO_CHECKOUT_POLICY_ID: empty });
+          expect(out.items.find((i) => i.reconciliationId === id)).toMatchObject({ attempt: 1, outcome: "FAILED", errorCode: "CHECKOUT_POLICY_NOT_ACTIVE", disposition: null });
+          expect(await db.commercialPolicyReconciliation.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "FAILED", lastErrorCode: "CHECKOUT_POLICY_NOT_ACTIVE", completedAt: null });
+        } finally {
+          await db.commercialPolicy.delete({ where: { id: empty } });
+        }
+        /* A configured id naming no policy at all. A fresh activation gives a fresh intent. */
+        const second = commercialPolicyReconciliationId(await configuredPolicy(), await fx.adoptPolicyVersion(STANDARD_ECONOMICS));
+        const out = await run({ ...process.env, MONACADO_CHECKOUT_POLICY_ID: `mon:cpol:${"8".repeat(26)}` });
+        expect(out.items.find((i) => i.reconciliationId === second)).toMatchObject({ attempt: 1, outcome: "FAILED", errorCode: "CHECKOUT_POLICY_NOT_ACTIVE" });
+      });
+
+      it("16. after the configuration is corrected, an entitled operator recovers the intent and it completes", async () => {
+        const { affected, a, id } = await pendingIntent();
+        await run({ ...process.env, MONACADO_CHECKOUT_POLICY_ID: undefined });
+        const governor = await fx.seedOperator("commercial-policy:govern");
+        const lines: string[] = [];
+        /* The operator command refuses to run without a valid id, rather than failing intents. */
+        expect(await reconcileCommand(
+          ["--target=local", `--actor=${governor}`, "--action=run", "--execute", `--confirm=RECONCILE commercial-policy BY ${governor} ON local`],
+          { DATABASE_URL: process.env.DATABASE_URL },
+          (l) => lines.push(l),
+          { db, now: () => new Date(clock).toISOString() },
+        )).toBe(1);
+        expect(JSON.parse(lines[lines.length - 1]!)).toMatchObject({ result: "REFUSED", refusal: "CHECKOUT_POLICY_UNCONFIGURED" });
+
+        await recoverCommercialPolicyReconciliation({ reconciliationId: id, actingAccountId: governor, reasonCode: "CONFIG_FIXED", at: next() }, { db });
+        expect(await db.commercialPolicyReconciliationRecovery.findMany({ where: { reconciliationId: id } })).toEqual([
+          expect.objectContaining({ decidedByAccountId: governor, reasonCode: "CONFIG_FIXED", priorStatus: "FAILED", priorAttemptCount: 1, priorErrorCode: "CHECKOUT_POLICY_UNCONFIGURED" }),
+        ]);
+        const res = await scheduled(`Bearer ${SECRET}`);
+        expect(res.status).toBe(200);
+        expect(await db.commercialPolicyReconciliation.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "COMPLETED", disposition: "SWEPT", attemptCount: 1, lastErrorCode: null });
+        expect(await openRows(a.record.internalListingId)).toHaveLength(1);
+        expect(await conflictNotices(affected.item.seller.participantId)).toHaveLength(1);
+      });
+
+      it("17. a worker that cannot run is 503; a closed claim window claims nothing", async () => {
+        const { id } = await pendingIntent();
+        const down = await handleScheduledCommercialPolicyReconciliation(
+          { authorizationHeader: `Bearer ${SECRET}` },
+          { env: { ...process.env, CRON_SECRET: SECRET }, process: async () => { throw new Error("db down"); } },
+        );
+        expect(down).toEqual({ status: 503, body: { error: "RECONCILIATION_UNAVAILABLE" } });
+        const closed = await processCommercialPolicyReconciliations({ claimUntil: new Date(clock - 1) }, { db, clock: () => new Date(clock) });
+        expect(closed.claimed).toBe(0);
+        expect((await db.commercialPolicyReconciliation.findUniqueOrThrow({ where: { id } })).status).toBe("PENDING");
+      });
     });
   });
 });

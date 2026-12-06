@@ -59,8 +59,16 @@ const COMPLETE_BODY = {
   shippingPolicy: { method: "FREE" },
 };
 
-export function sellerCommerceFixture(config: { db: PrismaClient; emailPrefix: string; now: string; origin: string }) {
+export function sellerCommerceFixture(config: {
+  db: PrismaClient;
+  emailPrefix: string;
+  now: string;
+  origin: string;
+  /** Session lifetime from `now`; 7 days unless a suite's clock runs longer. */
+  sessionTtlSeconds?: number;
+}) {
   const { db, emailPrefix, now: NOW, origin: ORIGIN } = config;
+  const sessionTtlSeconds = config.sessionTtlSeconds ?? 7 * 24 * 3_600;
   let seq = 0;
   let clock = 0;
   /** A strictly increasing instant after NOW, one minute per call. */
@@ -70,7 +78,7 @@ export function sellerCommerceFixture(config: { db: PrismaClient; emailPrefix: s
   let policy: { policyId: string; governor: string; versions: number } | undefined;
 
   async function session(accountId: string): Promise<string> {
-    const { token } = await createAccountSession({ accountId, createdAt: NOW, ttlSeconds: 7 * 24 * 3_600 }, { db });
+    const { token } = await createAccountSession({ accountId, createdAt: NOW, ttlSeconds: sessionTtlSeconds }, { db });
     return `${SESSION_COOKIE_NAME}=${token}`;
   }
 

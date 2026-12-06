@@ -21,6 +21,10 @@
  *     clears only rows whose Offer version can no longer govern;
  *   - run inside, or roll back, the activation transaction.
  *
+ * Configuration errors (no valid `MONACADO_CHECKOUT_POLICY_ID`, or one whose
+ * policy has no ACTIVE version) are permanent: FAILED on the first attempt,
+ * recoverable once corrected (Phase 1.46G-1).
+ *
  * Reliability: a bounded lease claim (conditional update, so concurrent workers
  * take an intent at most once at a time), at most MAX attempts with a growing
  * delay, then FAILED; an expired lease is reclaimed. Completion is guarded by
@@ -74,6 +78,27 @@ export const COMMERCIAL_POLICY_RECONCILIATION_ERRORS = {
   LEASE_EXPIRED: "The claim's lease expired after the final attempt.",
 } as const;
 export type CommercialPolicyReconciliationErrorCode = keyof typeof COMMERCIAL_POLICY_RECONCILIATION_ERRORS;
+
+/**
+ * Configuration errors (Phase 1.46G-1). Retrying cannot change their answer
+ * until an operator corrects the deployment, so the intent goes to FAILED on
+ * the attempt that found it rather than spending the retry budget. Recovery
+ * (after the fix) returns it to RETRYABLE. Every other code is transient and
+ * keeps the bounded retry schedule.
+ */
+export const PERMANENT_RECONCILIATION_ERROR_CODES: ReadonlySet<CommercialPolicyReconciliationErrorCode> = new Set([
+  "CHECKOUT_POLICY_UNCONFIGURED",
+  "CHECKOUT_POLICY_NOT_ACTIVE",
+]);
+
+/**
+ * Whether `MONACADO_CHECKOUT_POLICY_ID` in `env` is present and well formed.
+ * A format check only: whether the policy has an ACTIVE version is the
+ * worker's question, answered from the database.
+ */
+export function isCheckoutPolicyConfigured(env: Record<string, string | undefined>): boolean {
+  return CommercialPolicyId.safeParse(env.MONACADO_CHECKOUT_POLICY_ID ?? "").success;
+}
 
 export const MAX_RECONCILIATION_ATTEMPTS = 5;
 export const DEFAULT_RECONCILIATION_LEASE_SECONDS = 15 * 60;
@@ -179,11 +204,9 @@ async function sweep(
 ): Promise<SweepOutcome> {
   const checkout = CommercialPolicyId.safeParse(env.MONACADO_CHECKOUT_POLICY_ID ?? "");
   if (!checkout.success) return { ok: false, code: "CHECKOUT_POLICY_UNCONFIGURED", examined: 0, recorded: 0, failed: 0 };
-  /* An activation of a policy checkout does not price under changes no gate
-     answer: nothing to evaluate. */
-  if (intent.policyId !== checkout.data) {
-    return { ok: true, disposition: "NOT_CHECKOUT_POLICY", examined: 0, recorded: 0, failed: 0 };
-  }
+  /* The configured policy is resolved BEFORE deciding the intent is not ours:
+     a configuration naming a policy that does not exist, or has no ACTIVE
+     version, is an error, never a silent NOT_CHECKOUT_POLICY completion. */
   let policy;
   try {
     policy = await getEffectiveWholesaleAcquisitionPolicy(checkout.data, { db: db as ReturnType<typeof getPrisma> });
@@ -192,6 +215,11 @@ async function sweep(
       return { ok: false, code: "CHECKOUT_POLICY_NOT_ACTIVE", examined: 0, recorded: 0, failed: 0 };
     }
     return { ok: false, code: "SWEEP_FAILED", examined: 0, recorded: 0, failed: 0 };
+  }
+  /* An activation of a policy checkout does not price under changes no gate
+     answer: nothing to evaluate. */
+  if (intent.policyId !== checkout.data) {
+    return { ok: true, disposition: "NOT_CHECKOUT_POLICY", examined: 0, recorded: 0, failed: 0 };
   }
   let listingIds: string[];
   try {
@@ -223,9 +251,14 @@ async function sweep(
  * Claim and process due reconciliation intents, at most `maxItems` (1–50).
  * Bounded and one-shot: it returns when nothing more is due or the bound is
  * reached. Safe to run concurrently with itself.
+ *
+ * `claimUntil`, when given, is the last instant (by `clock`) at which a new
+ * intent may be claimed: a time-boxed caller (the scheduled route) stops
+ * taking work while it still has time to finish what it holds. An intent
+ * already claimed always runs to its outcome.
  */
 export async function processCommercialPolicyReconciliations(
-  input: { maxItems?: number } = {},
+  input: { maxItems?: number; claimUntil?: Date } = {},
   deps: CommercialPolicyReconciliationWorkerDeps = {},
 ): Promise<ReconciliationRunResult> {
   const db = deps.db ?? getPrisma();
@@ -244,6 +277,7 @@ export async function processCommercialPolicyReconciliations(
 
   while (claimed < maxItems) {
     const now = clock();
+    if (input.claimUntil !== undefined && now.getTime() > input.claimUntil.getTime()) break;
     const candidate = await db.commercialPolicyReconciliation.findFirst({
       where: {
         id: { notIn: [...skip] },
@@ -327,7 +361,7 @@ export async function processCommercialPolicyReconciliations(
         lastErrorCode: null,
         lastErrorSummary: null,
       };
-    } else if (attempt >= MAX_RECONCILIATION_ATTEMPTS) {
+    } else if (attempt >= MAX_RECONCILIATION_ATTEMPTS || PERMANENT_RECONCILIATION_ERROR_CODES.has(result.code)) {
       outcome = "FAILED";
       data = {
         status: "FAILED",

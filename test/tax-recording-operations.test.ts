@@ -222,7 +222,7 @@ describe("1.8 · an authorized request runs one bounded cycle", () => {
     expect(TAX_RECORDER_SCHEDULE_GUIDANCE.productionPrerequisite).toBe(true);
   });
 
-  it("declares no tax-recorder cron; the committed crons are the email dispatcher's and the SEC-1 purge", () => {
+  it("declares no tax-recorder cron; the committed crons are the email dispatcher's, the SEC-1 purge, and the 1.46G-1 reconciliation", () => {
     expect(TAX_RECORDER_SCHEDULE_GUIDANCE.committedCronDeclaration).toBe("NONE");
     /* Asserted against the deployment file, not merely stated. Phase 1.27
        committed `vercel.json` for the email dispatch trigger once the Vercel plan
@@ -236,6 +236,8 @@ describe("1.8 · an authorized request runs one bounded cycle", () => {
         /* SEC-1: the 90-day SecurityEvent retention purge the interim D21
            ruling requires ("automatic, auditable purge after 90 days"). */
         { path: "/api/internal/operations/security-events/purge", schedule: "17 4 * * *" },
+        /* Phase 1.46G-1: Commercial Policy activation reconciliation. */
+        { path: "/api/internal/operations/commercial-policy/reconcile", schedule: "*/5 * * * *" },
       ],
     });
     /* And the endpoint a future scheduler will call is still named once, here. */

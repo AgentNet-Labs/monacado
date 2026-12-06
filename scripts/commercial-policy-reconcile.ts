@@ -15,8 +15,10 @@
  * `status` only reads. `run` and `recover` write, so they are dry runs unless
  * `--execute` carries the exact `--confirm=` phrase. `run` evaluates under the
  * checkout policy named by `MONACADO_CHECKOUT_POLICY_ID` in this command's
- * environment — the same variable every gate caller reads; without it every
- * intent is retried as `CHECKOUT_POLICY_UNCONFIGURED`.
+ * environment — the same variable every gate caller reads; without it, or
+ * malformed, `run` is refused rather than failing intents as
+ * `CHECKOUT_POLICY_UNCONFIGURED`. Scheduled processing runs every five minutes
+ * at `/api/internal/operations/commercial-policy/reconcile` (Phase 1.46G-1).
  *
  * Output: one JSON line. Exit codes: 0 done, 1 refused, 2 usage, 75 failure.
  */
@@ -29,6 +31,7 @@ import {
   CommercialPolicyReconciliationNotFoundError,
   CommercialPolicyReconciliationNotRecoverableError,
   InvalidCommercialPolicyReconciliationInputError,
+  isCheckoutPolicyConfigured,
   listCommercialPolicyReconciliations,
   processCommercialPolicyReconciliations,
   recoverCommercialPolicyReconciliation,
@@ -153,6 +156,13 @@ export async function main(
     }
     /* run: the worker reads no actor, so the operator's authority is checked first. */
     await listCommercialPolicyReconciliations({ actingAccountId: options.actorAccountId, limit: 1 }, { db });
+    /* A missing or malformed checkout policy id is a configuration error the
+       worker records as FAILED (Phase 1.46G-1). A workstation without the
+       variable must not do that to intents the deployment would process. */
+    if (!isCheckoutPolicyConfigured(env)) {
+      out(formatOperatorJson({ ...base, result: "REFUSED", refusal: "CHECKOUT_POLICY_UNCONFIGURED" }));
+      return 1;
+    }
     const run = await processCommercialPolicyReconciliations(
       { maxItems: options.maxItems },
       { db, env, clock: () => new Date(now()) },
