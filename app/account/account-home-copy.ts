@@ -513,6 +513,26 @@ export function formatOfferBlocker(blockers: readonly OfferActivationBlocker[]):
   return first === undefined ? null : `Can't go live yet: ${OFFER_ACTIVATION_BLOCKER_LABELS[first]}`;
 }
 
+/**
+ * Phase 1.46G — the unresolved commercial conflict on terms that still govern
+ * (§20.4). Shown until a revision supersedes them; never sent again as a
+ * reminder. The reason in words, a count, and a date: no amounts.
+ */
+export const OFFER_COMMERCIAL_CONFLICT_REASONS: Readonly<Record<string, string>> = {
+  COMMISSION_EXCEEDS_WHOLESALE: "the promoter commission is more than the wholesale amount under Monacado's current terms",
+  WHOLESALE_NEGATIVE: "your price no longer covers Monacado's retention under its current terms",
+};
+
+export function formatOfferCommercialConflict(
+  conflict: { reasonCodes: readonly string[]; heldListings: number; firstRecordedAt: string } | null,
+): string | null {
+  if (conflict === null) return null;
+  const reasons = conflict.reasonCodes.map((c) => OFFER_COMMERCIAL_CONFLICT_REASONS[c] ?? "these terms no longer meet Monacado's commercial requirements");
+  const listings = conflict.heldListings === 1 ? "1 promoted listing is" : `${conflict.heldListings} promoted listings are`;
+  const since = conflict.firstRecordedAt.slice(0, 10);
+  return `Action required: ${listings} unavailable because ${reasons.join(", and ")} (since ${since}). Revise this Offer to correct it; promoters then accept the new terms.`;
+}
+
 /** "10% of reference wholesale" / "$2.00 per sale" — the method in words (D18). */
 export function formatOfferCommission(
   commission:

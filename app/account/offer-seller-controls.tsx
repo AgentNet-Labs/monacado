@@ -23,6 +23,7 @@ import {
   OFFER_EFFECTIVE_LABELS,
   OFFER_LIFECYCLE_LABELS,
   formatOfferBlocker,
+  formatOfferCommercialConflict,
   formatOfferCommission,
   formatOfferEconomics,
   formatOfferPromotionStatus,
@@ -169,6 +170,9 @@ export function OfferSellerControls({ productRef, offer }: { productRef: string;
             <p className="auth-hint">
               {`Promotion (version ${view.promotion.version}) — ${formatOfferPromotionStatus(view.promotion, view.lifecycle)}, ${new Date(view.promotion.effectiveFrom).toLocaleString()} to ${new Date(view.promotion.effectiveUntil).toLocaleString()}: ${formatOfferEconomics(view.promotion)}`}
             </p>
+          ) : null}
+          {view.commercialConflict !== null ? (
+            <p className="auth-error" role="status">{formatOfferCommercialConflict(view.commercialConflict)}</p>
           ) : null}
           {view.blockers.length > 0 ? <p className="auth-hint">{formatOfferBlocker(view.blockers)}</p> : null}
           <p>

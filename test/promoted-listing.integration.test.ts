@@ -97,12 +97,15 @@ import { recordCommercialUnavailability } from "../src/server/marketplace/promot
 import {
   MAX_RECONCILIATION_ATTEMPTS,
   listCommercialPolicyReconciliations,
+  listUnresolvedReconciliationFailures,
   processCommercialPolicyReconciliations,
   recoverCommercialPolicyReconciliation,
 } from "../src/server/marketplace/commercial-policy-reconciliation-service";
 import { handleScheduledCommercialPolicyReconciliation } from "../src/server/marketplace/commercial-policy-reconciliation-schedule-route-handler";
 import { commercialPolicyReconciliationId } from "../src/server/marketplace/commercial-policy-reconciliation-intent";
 import { main as reconcileCommand } from "../scripts/commercial-policy-reconcile";
+import { readSellerProductOffersIn } from "../src/server/marketplace/offer-read-service";
+import { formatOfferCommercialConflict } from "../app/account/account-home-copy";
 import { findParticipantPrivacyViolations } from "../src/contracts/marketplace/participant-record";
 import { syntheticListingRef } from "./support/listing-ref-fixture";
 import { sellerCommerceFixture, type FixtureActor } from "./support/seller-commerce-fixture";
@@ -1367,6 +1370,35 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
       expect(await conflictNotices(s.item.seller.participantId)).toHaveLength(1);
     });
 
+    it("8b. the Seller's account shows the unresolved conflict, without economics or reminders, until the Seller's governed revision", async () => {
+      const { s, active } = await held();
+      const sellerView = async () =>
+        (await db.$transaction((tx) =>
+          readSellerProductOffersIn(tx, [s.item.internalProductId], { accountId: s.item.seller.accountId, sellerParticipantId: s.item.seller.participantId }, next()),
+        )).get(s.item.internalProductId)!.offer!;
+      const [row] = await rows({ internalListingId: active.record.internalListingId });
+      const shown = await sellerView();
+      expect(shown.commercialConflict).toEqual({ reasonCodes: ["COMMISSION_EXCEEDS_WHOLESALE"], heldListings: 1, firstRecordedAt: row!.detectedAt.toISOString() });
+      expect(formatOfferCommercialConflict(shown.commercialConflict)).toMatch(/^Action required: 1 promoted listing is unavailable because the promoter commission is more than the wholesale amount/);
+      expect(formatOfferCommercialConflict(shown.commercialConflict)).not.toMatch(/\$|\d+\.\d{2}/);
+
+      /* R1: a policy under which the terms would price again neither restores nor hides it. */
+      await evaluate(active, POLICY);
+      await evaluate(active, POLICY);
+      expect((await sellerView()).commercialConflict).toMatchObject({ heldListings: 1 });
+      /* No reminder: still one notice. */
+      expect(await conflictNotices(s.item.seller.participantId)).toHaveLength(1);
+      expect((await commerce(active, "TRANSACTION")).blockers).toContain("COMMERCIALLY_UNAVAILABLE");
+
+      /* The Seller's governed revision supersedes the conflicting version: the Seller's part is done. */
+      await confirmed(handleReviseOfferRequest, s.item, {
+        expectedVersion: await standingVersion(s.item),
+        terms: terms("40.00", { method: "FIXED_AMOUNT", amount: "5.00" }),
+      });
+      expect((await sellerView()).commercialConflict).toBeNull();
+      expect(await conflictNotices(s.item.seller.participantId)).toHaveLength(1);
+    });
+
     it("8. a policy change alone does not restore; the Seller's governed revision, accepted by the Promoter, does", async () => {
       const { s, active } = await held();
       const other = await fx.readyParticipant(["PROMOTER"]);
@@ -1780,7 +1812,7 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
         expect(res.status).toBe(200);
         expect(res.body).toMatchObject({ ran: true, checkoutPolicyConfigured: true, failed: 0, retryScheduled: 0, claimLost: 0, errorCodes: [] });
         expect(res.body.completed as number).toBeGreaterThanOrEqual(1);
-        expect(Object.keys(res.body).sort()).toEqual(["checkoutPolicyConfigured", "claimLost", "claimed", "completed", "errorCodes", "failed", "ran", "retryScheduled", "unresolvedFailures"]);
+        expect(Object.keys(res.body).sort()).toEqual(["checkoutPolicyConfigured", "claimLost", "claimed", "completed", "errorCodes", "failed", "ran", "retryScheduled"]);
         /* No intent, policy, Listing or Seller identifier, and no amount. */
         expect(JSON.stringify(res.body)).not.toMatch(/mon:|\d+\.\d{2}/);
         expect(await intent(policyId, version)).toMatchObject({ status: "COMPLETED", disposition: "SWEPT" });
@@ -1800,11 +1832,16 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
         expect(await conflictNotices(affected.item.seller.participantId)).toHaveLength(1);
       });
 
-      it("13. a missing checkout policy id fails at once, durably, without spending the retry budget, and the tick reports it", async () => {
+      it("13. a missing checkout policy id fails at once, durably, without spending the retry budget; the tick succeeds and announces it once", async () => {
         const { a, id } = await pendingIntent();
-        const res = await scheduled(`Bearer ${SECRET}`, { ...process.env, CRON_SECRET: SECRET, MONACADO_CHECKOUT_POLICY_ID: undefined });
-        expect(res.status).toBe(500);
-        expect(res.body).toMatchObject({ ran: true, checkoutPolicyConfigured: false, errorCodes: ["CHECKOUT_POLICY_UNCONFIGURED"], attention: "OPERATOR_ACTION_REQUIRED" });
+        const unconfigured = { ...process.env, CRON_SECRET: SECRET, MONACADO_CHECKOUT_POLICY_ID: undefined };
+        const res = await scheduled(`Bearer ${SECRET}`, unconfigured);
+        expect(res.status).toBe(200);
+        expect(res.body).toMatchObject({ ran: true, checkoutPolicyConfigured: false, errorCodes: ["CHECKOUT_POLICY_UNCONFIGURED"] });
+        expect(res.body).not.toHaveProperty("attention");
+        expect(alerts.map((l) => JSON.parse(l))).toEqual([
+          { event: "commercial_policy_reconciliation.terminal_failure", failures: [{ reconciliationId: id, errorCode: "CHECKOUT_POLICY_UNCONFIGURED" }] },
+        ]);
         expect(await db.commercialPolicyReconciliation.findUniqueOrThrow({ where: { id } })).toMatchObject({
           status: "FAILED",
           attemptCount: 1,
@@ -1813,14 +1850,13 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
           disposition: null,
           lockToken: null,
         });
-        /* Not claimed again, however much time passes. */
         /* A worker two hours later (the shared clock is not moved: sessions live 7 days). */
         const later = await processCommercialPolicyReconciliations({}, { db, clock: () => new Date(clock + 2 * 60 * 60_000) });
         expect(later.items.find((i) => i.reconciliationId === id)).toBeUndefined();
         expect(await openRows(a.record.internalListingId)).toHaveLength(0);
-        /* With nothing due, a misconfigured deployment still reports every tick. */
-        const empty = await scheduled(`Bearer ${SECRET}`, { ...process.env, CRON_SECRET: SECRET, MONACADO_CHECKOUT_POLICY_ID: undefined });
-        expect(empty).toMatchObject({ status: 500, body: { claimed: 0, checkoutPolicyConfigured: false } });
+        /* Later ticks: success, nothing re-announced. */
+        expect(await scheduled(`Bearer ${SECRET}`, unconfigured)).toMatchObject({ status: 200, body: { claimed: 0, checkoutPolicyConfigured: false } });
+        expect(alerts).toHaveLength(1);
       });
 
       it("14. a malformed checkout policy id is the same permanent error", async () => {
@@ -1898,34 +1934,97 @@ describeDb("Phase 1.45 / 1.46C — promoted Listing integration", () => {
         expect(await conflictNotices(affected.item.seller.participantId)).toHaveLength(0);
       });
 
-      it("20. a terminal technical failure raises the operator alert on every tick until governed recovery, and never a Seller notice", async () => {
+      it("20. a terminal technical failure is announced once, never to the Seller; later ticks succeed silently until recovery", async () => {
         const { affected, a, id } = await pendingIntent();
-        await runOn(flaky(() => new TypeError("unexpected shape")));
-        const tick = await scheduled(`Bearer ${SECRET}`);
-        expect(tick.status).toBe(500);
-        expect(tick.body).toMatchObject({ unresolvedFailures: 1, attention: "OPERATOR_ACTION_REQUIRED", checkoutPolicyConfigured: true });
-        expect(JSON.stringify(tick.body)).not.toContain("mon:");
+        const broken = await handleScheduledCommercialPolicyReconciliation(
+          { authorizationHeader: `Bearer ${SECRET}` },
+          { db: flaky(() => new TypeError("unexpected shape")), env: { ...process.env, CRON_SECRET: SECRET }, clock: () => new Date(clock), alert: (l) => alerts.push(l) },
+        );
+        expect(broken).toMatchObject({ status: 200, body: { failed: 1, errorCodes: ["SWEEP_REJECTED"] } });
+        expect(JSON.stringify(broken.body)).not.toContain("mon:");
+        expect(alerts.map((l) => JSON.parse(l))).toEqual([
+          { event: "commercial_policy_reconciliation.terminal_failure", failures: [{ reconciliationId: id, errorCode: "SWEEP_REJECTED" }] },
+        ]);
+        /* Historical failure only: success, no repeat, no Seller notice. */
+        for (let n = 0; n < 2; n += 1) expect(await scheduled(`Bearer ${SECRET}`)).toMatchObject({ status: 200, body: { claimed: 0, failed: 0 } });
         expect(alerts).toHaveLength(1);
-        expect(JSON.parse(alerts[0]!)).toEqual({
-          event: "commercial_policy_reconciliation.operator_action_required",
-          checkoutPolicyConfigured: true,
-          unresolvedFailures: 1,
-          failures: [{ reconciliationId: id, errorCode: "SWEEP_REJECTED" }],
-        });
-        /* The alert repeats while the failure stands. */
-        expect((await scheduled(`Bearer ${SECRET}`)).status).toBe(500);
-        expect(alerts).toHaveLength(2);
         expect(await conflictNotices(affected.item.seller.participantId)).toHaveLength(0);
 
         const governor = await fx.seedOperator("commercial-policy:govern");
         await recoverCommercialPolicyReconciliation({ reconciliationId: id, actingAccountId: governor, reasonCode: "DEFECT_FIXED", at: next() }, { db });
-        const after = await scheduled(`Bearer ${SECRET}`);
-        expect(after).toMatchObject({ status: 200, body: { unresolvedFailures: 0 } });
-        expect(alerts).toHaveLength(2);
+        expect(await scheduled(`Bearer ${SECRET}`)).toMatchObject({ status: 200, body: { completed: 1 } });
+        expect(alerts).toHaveLength(1);
         expect(await db.commercialPolicyReconciliation.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "COMPLETED" });
         /* The commercial-rule failure itself is the Seller's notice, once. */
         expect(await openRows(a.record.internalListingId)).toHaveLength(1);
         expect(await conflictNotices(affected.item.seller.participantId)).toHaveLength(1);
+      });
+
+      it("21. the operator report: governed, read-only, on demand, filterable, and free of economics", async () => {
+        const { affected, a, id } = await pendingIntent();
+        /* A commercial conflict (Seller action) and a terminal technical failure (operator action). */
+        await run();
+        const failedPolicyVersion = await fx.adoptPolicyVersion(STANDARD_ECONOMICS);
+        await runOn(flaky(() => new TypeError("unexpected shape")));
+        const technicalId = commercialPolicyReconciliationId(await configuredPolicy(), failedPolicyVersion);
+        const at = new Date(clock).toISOString();
+        const { listingRef } = await db.listing.findUniqueOrThrow({ where: { internalListingId: a.record.internalListingId } });
+
+        const stranger = await fx.readyParticipant(["PROMOTER"]);
+        expect(await rejection(listUnresolvedReconciliationFailures({ actingAccountId: stranger.accountId, at }, { db })))
+          .toMatchObject({ code: "COMMERCIAL_POLICY_RECONCILIATION_NOT_AUTHORIZED" });
+
+        const governor = await fx.seedOperator("commercial-policy:govern");
+        const before = { conflicts: await db.promotedListingCommercialUnavailability.count(), intents: await db.commercialPolicyReconciliation.count() };
+        const all = await listUnresolvedReconciliationFailures({ actingAccountId: governor, at }, { db });
+        const commercial = all.find((r) => r.category === "COMMERCIAL" && r.listingRef === listingRef)!;
+        expect(commercial).toMatchObject({
+          reasonCode: "COMMISSION_EXCEEDS_WHOLESALE",
+          status: "OPEN",
+          actionRequired: "SELLER",
+          sellerParticipantId: affected.item.seller.participantId,
+          offerRef: affected.item.offerRef,
+          offerVersion: "1",
+          ageDays: 0,
+        });
+        expect(all.find((r) => r.recordId === technicalId)).toMatchObject({
+          category: "TECHNICAL",
+          reasonCode: "SWEEP_REJECTED",
+          status: "FAILED",
+          actionRequired: "MONACADO_OPERATOR",
+          policyVersion: failedPolicyVersion,
+          sellerParticipantId: null,
+        });
+        expect(all.find((r) => r.recordId === id)).toBeUndefined();
+        /* No economics: no amounts, no rates. */
+        for (const r of all) {
+          expect(Object.keys(r).sort()).toEqual(["actionRequired", "ageDays", "category", "firstRecordedAt", "lastChangedAt", "listingRef", "offerRef", "offerVersion", "policyId", "policyVersion", "reasonCode", "recordId", "sellerParticipantId", "status"]);
+        }
+
+        /* Filters. */
+        const bySeller = await listUnresolvedReconciliationFailures({ actingAccountId: governor, at, sellerParticipantId: affected.item.seller.participantId }, { db });
+        expect(bySeller.length).toBeGreaterThan(0);
+        expect(bySeller.every((r) => r.category === "COMMERCIAL" && r.sellerParticipantId === affected.item.seller.participantId)).toBe(true);
+        const technical = await listUnresolvedReconciliationFailures({ actingAccountId: governor, at, categories: ["TECHNICAL"], statuses: ["FAILED"] }, { db });
+        expect(technical.every((r) => r.category === "TECHNICAL" && r.status === "FAILED")).toBe(true);
+        expect(technical.some((r) => r.recordId === technicalId)).toBe(true);
+        const later = new Date(clock + 3 * 86_400_000).toISOString();
+        expect((await listUnresolvedReconciliationFailures({ actingAccountId: governor, at: later, minAgeDays: 3, categories: ["COMMERCIAL"] }, { db }))
+          .find((r) => r.listingRef === listingRef)).toMatchObject({ ageDays: 3 });
+        expect((await listUnresolvedReconciliationFailures({ actingAccountId: governor, at, minAgeDays: 1 }, { db }))
+          .find((r) => r.listingRef === listingRef)).toBeUndefined();
+
+        /* Read-only. */
+        expect({ conflicts: await db.promotedListingCommercialUnavailability.count(), intents: await db.commercialPolicyReconciliation.count() }).toEqual(before);
+
+        /* The command: governed, one JSON line. */
+        const lines: string[] = [];
+        expect(await reconcileCommand(["--target=local", `--actor=${governor}`, "--action=report", "--category=TECHNICAL", "--status=FAILED"], { DATABASE_URL: process.env.DATABASE_URL }, (l) => lines.push(l), { db, now: () => at })).toBe(0);
+        const report = JSON.parse(lines[lines.length - 1]!) as { result: string; rows: Array<{ recordId: string }> };
+        expect(report.result).toBe("REPORT");
+        expect(report.rows.some((r) => r.recordId === technicalId)).toBe(true);
+        expect(await reconcileCommand(["--target=local", `--actor=${governor}`, "--action=report", "--status=COMPLETED"], { DATABASE_URL: process.env.DATABASE_URL }, (l) => lines.push(l), { db })).toBe(2);
+        expect(await reconcileCommand(["--target=local", `--actor=${stranger.accountId}`, "--action=report"], { DATABASE_URL: process.env.DATABASE_URL }, (l) => lines.push(l), { db })).toBe(1);
       });
 
       it("17. a worker that cannot run is 503; a closed claim window claims nothing", async () => {

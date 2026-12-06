@@ -497,6 +497,135 @@ export async function listCommercialPolicyReconciliations(
   }));
 }
 
+// — Operator report (Phase 1.46G final closure) —
+
+export const RECONCILIATION_REPORT_CATEGORIES = ["COMMERCIAL", "TECHNICAL"] as const;
+export type ReconciliationReportCategory = (typeof RECONCILIATION_REPORT_CATEGORIES)[number];
+/** OPEN: a recorded commercial conflict. FAILED / RETRYABLE: a reconciliation. */
+export const RECONCILIATION_REPORT_STATUSES = ["OPEN", "FAILED", "RETRYABLE"] as const;
+export type ReconciliationReportStatus = (typeof RECONCILIATION_REPORT_STATUSES)[number];
+
+export interface ReconciliationReportRow {
+  category: ReconciliationReportCategory;
+  /** A fixed code: a §20.4 conflict reason, or a reconciliation error code. */
+  reasonCode: string;
+  status: ReconciliationReportStatus;
+  /** Who must act: the Seller (commercial terms), Monacado (terminal technical failure), or nobody yet (the automatic retry is pending). */
+  actionRequired: "SELLER" | "MONACADO_OPERATOR" | "NONE";
+  /** The commercial-unavailability record, or the reconciliation. Opaque. */
+  recordId: string;
+  sellerParticipantId: string | null;
+  offerRef: string | null;
+  offerVersion: string | null;
+  listingRef: string | null;
+  policyId: string | null;
+  policyVersion: string | null;
+  /** When the condition was first recorded: the conflict's detection, or the reconciliation's request. */
+  firstRecordedAt: string;
+  /** Last state change of a reconciliation; for a conflict, its detection. */
+  lastChangedAt: string;
+  ageDays: number;
+}
+
+/**
+ * Unresolved commercial conflicts and technical reconciliation failures, on
+ * demand, oldest first (at most 500). Read-only, authorized
+ * (`commercial-policy:govern`) before any read, and free of private
+ * economics: codes, identifiers, and dates only. Nothing is sent anywhere.
+ */
+export async function listUnresolvedReconciliationFailures(
+  input: {
+    actingAccountId: string;
+    at: string;
+    categories?: readonly ReconciliationReportCategory[];
+    statuses?: readonly ReconciliationReportStatus[];
+    sellerParticipantId?: string;
+    minAgeDays?: number;
+    limit?: number;
+  },
+  deps: { db?: Db } = {},
+): Promise<ReconciliationReportRow[]> {
+  const db = deps.db ?? getPrisma();
+  await assertGovernor(db, input.actingAccountId);
+  const at = new Date(input.at);
+  if (Number.isNaN(at.getTime())) throw new InvalidCommercialPolicyReconciliationInputError(["at"]);
+  const limit = Math.min(Math.max(1, Math.trunc(input.limit ?? 100)), 500);
+  const minAgeDays = Math.max(0, input.minAgeDays ?? 0);
+  const recordedBy = new Date(at.getTime() - minAgeDays * 86_400_000);
+  const wantCategory = (c: ReconciliationReportCategory) => !input.categories?.length || input.categories.includes(c);
+  const wantStatus = (s: ReconciliationReportStatus) => !input.statuses?.length || input.statuses.includes(s);
+  const ageDays = (from: Date) => Math.max(0, Math.floor((at.getTime() - from.getTime()) / 86_400_000));
+  const rows: ReconciliationReportRow[] = [];
+
+  if (wantCategory("COMMERCIAL") && wantStatus("OPEN")) {
+    const conflicts = await db.promotedListingCommercialUnavailability.findMany({
+      where: {
+        clearedAt: null,
+        detectedAt: { lte: recordedBy },
+        ...(input.sellerParticipantId === undefined ? {} : { sellerParticipantId: input.sellerParticipantId }),
+      },
+      orderBy: [{ detectedAt: "asc" }, { id: "asc" }],
+      take: limit,
+      include: { listing: { select: { listingRef: true } } },
+    });
+    const offers = new Map(
+      (await db.offer.findMany({
+        where: { internalOfferId: { in: [...new Set(conflicts.map((c) => c.internalOfferId))] } },
+        select: { internalOfferId: true, offerRef: true },
+      })).map((o) => [o.internalOfferId, o.offerRef]),
+    );
+    for (const c of conflicts) {
+      rows.push({
+        category: "COMMERCIAL",
+        reasonCode: c.reasonCode,
+        status: "OPEN",
+        actionRequired: "SELLER",
+        recordId: c.id,
+        sellerParticipantId: c.sellerParticipantId,
+        offerRef: offers.get(c.internalOfferId) ?? null,
+        offerVersion: c.offerSourceRecordVersion,
+        listingRef: c.listing.listingRef,
+        policyId: c.commercialPolicyId,
+        policyVersion: c.commercialPolicyVersion,
+        firstRecordedAt: c.detectedAt.toISOString(),
+        lastChangedAt: c.detectedAt.toISOString(),
+        ageDays: ageDays(c.detectedAt),
+      });
+    }
+  }
+
+  const technicalStatuses = (["FAILED", "RETRYABLE"] as const).filter(wantStatus);
+  if (wantCategory("TECHNICAL") && technicalStatuses.length > 0 && input.sellerParticipantId === undefined) {
+    const failures = await db.commercialPolicyReconciliation.findMany({
+      where: { status: { in: [...technicalStatuses] }, requestedAt: { lte: recordedBy } },
+      orderBy: [{ requestedAt: "asc" }, { id: "asc" }],
+      take: limit,
+    });
+    for (const f of failures) {
+      rows.push({
+        category: "TECHNICAL",
+        reasonCode: f.lastErrorCode ?? "UNKNOWN",
+        status: f.status as "FAILED" | "RETRYABLE",
+        actionRequired: f.status === "FAILED" ? "MONACADO_OPERATOR" : "NONE",
+        recordId: f.id,
+        sellerParticipantId: null,
+        offerRef: null,
+        offerVersion: null,
+        listingRef: null,
+        policyId: f.policyId,
+        policyVersion: f.policyVersion,
+        firstRecordedAt: f.requestedAt.toISOString(),
+        lastChangedAt: f.updatedAt.toISOString(),
+        ageDays: ageDays(f.requestedAt),
+      });
+    }
+  }
+
+  return rows
+    .sort((a, b) => a.firstRecordedAt.localeCompare(b.firstRecordedAt) || a.recordId.localeCompare(b.recordId))
+    .slice(0, limit);
+}
+
 const REASON_CODE_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
 
 /**

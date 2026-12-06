@@ -1,15 +1,13 @@
 # Phase 1.46G — Commercial Policy Activation Reconciliation
 
-> **Status: deployed.** Phase 1.46G at `2e3be46`, with one additive migration,
-> `20261207120000_commercial_policy_reconciliation`, applied to Production
-> first. **Phase 1.46G-1** (§9) closed its two operational gaps: a schedule, and
-> permanent handling of checkout-policy configuration errors. It has no
-> migration. **Ruling R2** (§10, owner policy 2026-12-05) replaced the
-> five-attempt retry with one automatic retry for transient communication
-> failures only; its CHECK-only migration
-> `20261208120000_commercial_policy_reconciliation_rejected_codes` was applied
-> to Production first. Production remains unpublished: no DNS, Vercel Authentication on,
-> outbound email held.
+> **Status: deployed and operationally closed.** Phase 1.46G at `2e3be46`
+> (migration `20261207120000_commercial_policy_reconciliation`, applied to
+> Production first); Phase 1.46G-1 at `1b79da5` (schedule, configuration
+> errors; no migration); ruling R2 at `66159dd` (one automatic retry; CHECK-only
+> migration `20261208120000_commercial_policy_reconciliation_rejected_codes`,
+> applied first); final closure (§11; no migration). **Final behaviour is §11,
+> which supersedes §9.1's status codes and §10.3's repeating alert.** Production
+> remains unpublished: no DNS, Vercel Authentication on, outbound email held.
 >
 > **Authority.** [`MONACADO_PROJECT_CONTRACT.md`](MONACADO_PROJECT_CONTRACT.md)
 > §20.4 and ruling R1; SEC-1C (mandatory audit evidence). Where this brief and
@@ -258,12 +256,9 @@ error carries it as its retained cause.
 
 ### 10.3 Operator alert, separate from Seller notices
 
-Every scheduled tick counts unrecovered `FAILED` intents. While any exist, or
-the checkout policy id is invalid, the tick answers 500 and writes one
-error-level line, `commercial_policy_reconciliation.operator_action_required`,
-with the opaque ids (at most 10) and fixed codes. It repeats every tick until
-governed recovery, so neither an interrupted event nor a failed retry can be
-lost silently. No technical failure ever produces a Seller notice.
+*Superseded by §11.2.* As first deployed, every tick re-announced unrecovered
+`FAILED` intents with a 500 and an error line. The final closure removed that
+repetition. No technical failure ever produces a Seller notice.
 
 ### 10.4 No recurring sweep
 
@@ -287,3 +282,74 @@ above): a transient fault retried once, then `FAILED`, then recovered; a
 transient fault whose retry succeeds; schema and unclassified faults terminal
 at attempt 1 with no Seller notice; an interruption on the retry becoming
 `LEASE_EXPIRED`; and the repeating operator alert, cleared by recovery.
+
+## 11. Final operational behaviour (R2-6 to R2-9)
+
+### 11.1 Scheduled dispatcher
+
+`/api/internal/operations/commercial-policy/reconcile`, every five minutes, runs
+only outstanding durable work: pending activation reconciliations, the single
+retry after a transient database failure, and interrupted claims within that
+limit. With nothing due it evaluates nothing.
+
+- **200** whenever the run executes: whatever it found, including failures
+  recorded earlier or in this run, and a missing checkout policy id (reported
+  as `checkoutPolicyConfigured: false`).
+- **503** only when the invocation itself fails.
+- **401** for any unauthorised caller, as before.
+
+### 11.2 Technical failures: announced once
+
+When a reconciliation becomes `FAILED` during a run, that run writes one
+error-level line, `commercial_policy_reconciliation.terminal_failure`, with the
+opaque id and fixed code. A failure recorded earlier is never announced again.
+The `FAILED` row is the durable record; governed recovery is unchanged. No Seller
+is notified of a Monacado infrastructure or configuration error.
+
+### 11.3 Seller-visible commercial errors
+
+A commercial-rule failure is recorded as before: the durable Unavailable state,
+one idempotent Seller notice (never re-sent), and the commerce gate refusing
+sales. In addition, the Seller's account now shows it on the Offer:
+
+> Action required: 1 promoted listing is unavailable because the promoter
+> commission is more than the wholesale amount under Monacado's current terms
+> (since YYYY-MM-DD). Revise this Offer to correct it; promoters then accept the
+> new terms.
+
+`SellerOfferView.commercialConflict` carries reason codes, the number of held
+Listings, and the first recorded date: no `W`, commission, or margin. It shows
+open conflicts on an Offer version that still governs, so it persists through
+any policy change (R1) and disappears once the Seller's revision supersedes the
+conflicting version. The Listing then waits on the Promoter's acceptance (shown
+to the Promoter as before), and is restored only after that.
+
+### 11.4 Operator report
+
+`commercial-policy:reconcile --action=report`, gated by
+`commercial-policy:govern` before any read. It is read-only, generated on
+demand, and never sent anywhere.
+
+| Field | Commercial (open conflict) | Technical (reconciliation) |
+| --- | --- | --- |
+| `category` | `COMMERCIAL` | `TECHNICAL` |
+| `reasonCode` | `COMMISSION_EXCEEDS_WHOLESALE`, `WHOLESALE_NEGATIVE` | the fixed error code |
+| `status` | `OPEN` | `FAILED`, `RETRYABLE` |
+| `actionRequired` | `SELLER` | `MONACADO_OPERATOR` (FAILED), `NONE` (retry pending) |
+| Affected | `sellerParticipantId`, `offerRef`, `offerVersion`, `listingRef`, policy | `policyId`, `policyVersion` |
+| Dates | `firstRecordedAt` (detection), `ageDays` | `firstRecordedAt` (request), `lastChangedAt`, `ageDays` |
+
+Filters: `--category`, `--status`, `--seller` (commercial rows only),
+`--min-age-days`, `--limit` (at most 500). There are no amounts, rates or
+proceeds.
+
+### 11.5 Tests
+
+Same file: one alert line for a new terminal failure and none for later runs,
+which return 200; a misconfigured run returns 200 and announces once; the Seller
+view shows the conflict, persists under a lenient policy (R1) with one notice,
+and clears on revision; the report is refused to a non-governor, is read-only,
+filters correctly, and carries no economics, also through the command.
+
+**Phase 1.46G has no remaining operational gap.** Out of its scope and still
+open in the Contract: Seller-specific wholesale agreements and CART-1.

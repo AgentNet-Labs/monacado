@@ -23,26 +23,26 @@
  * **The reply** is counts and fixed codes only: no intent, policy, Listing or
  * Seller identifier, and no amount, because it reaches a platform log.
  *
- *   - 200: the pass ran and nothing needs an operator.
- *   - 500: the pass ran, but the checkout-policy configuration is missing or
- *     malformed, or at least one reconciliation is FAILED and unrecovered.
- *     Both need an operator, so the platform's cron log shows the tick as
- *     failed.
- *   - 503: the worker could not run (for example the database is unreachable).
- *     The work is durable and still due.
+ *   - 200: the pass ran, whatever it found, including terminal failures
+ *     recorded earlier or this tick, and a missing checkout policy id
+ *     (`checkoutPolicyConfigured: false`).
+ *   - 503: the invocation itself failed (for example the database is
+ *     unreachable). The work is durable and still due.
  *
- * **The operator alert** (owner policy, 2026-12-05) is technical and separate
- * from every Seller-facing notice: an error-level JSON line,
- * `commercial_policy_reconciliation.operator_action_required`, written on
- * EVERY tick while a terminal failure is unrecovered (or the configuration is
- * invalid), with the failed reconciliation ids (opaque, at most 10) and their
- * fixed error codes. The FAILED row is the durable record; the alert repeats
- * until governed recovery, so neither an interrupted event nor a failed retry
- * can be lost silently. No Seller is ever notified of a technical failure.
+ * **Strictly a dispatcher of outstanding durable work** (owner rulings R2,
+ * 2026-12-05): pending activation reconciliations, the single retry after a
+ * transient database failure, and interrupted claims within that limit. With
+ * nothing due it evaluates nothing.
+ *
+ * **No recurring alert.** When a reconciliation becomes FAILED during THIS
+ * tick, one error-level line, `commercial_policy_reconciliation.terminal_failure`,
+ * names it (opaque id and fixed code). A failure recorded earlier is never
+ * announced again: the FAILED row is the durable record, and operators
+ * investigate on demand (`commercial-policy:reconcile --action=report`). No
+ * Seller is ever notified of a technical failure.
  */
 
 import "../server-only";
-import { getPrisma } from "../db/client";
 import { isAuthorizedScheduledDispatch } from "../notifications/email-dispatch-schedule-route-handler";
 import type { Env } from "../notifications/email-dispatcher-route-handler";
 import {
@@ -57,8 +57,7 @@ export const COMMERCIAL_POLICY_RECONCILE_SCHEDULED_PATH = "/api/internal/operati
 export const COMMERCIAL_POLICY_RECONCILE_CRON = "*/5 * * * *";
 export const SCHEDULED_RECONCILIATION_MAX_ITEMS = 5;
 export const SCHEDULED_RECONCILIATION_CLAIM_WINDOW_SECONDS = 60;
-export const OPERATOR_ALERT_EVENT = "commercial_policy_reconciliation.operator_action_required";
-const ALERT_ID_LIMIT = 10;
+export const TERMINAL_FAILURE_EVENT = "commercial_policy_reconciliation.terminal_failure";
 
 export interface ScheduledReconciliationResult {
   status: number;
@@ -70,7 +69,7 @@ export async function handleScheduledCommercialPolicyReconciliation(
   deps: Omit<CommercialPolicyReconciliationWorkerDeps, "env"> & {
     env?: Env;
     process?: typeof processCommercialPolicyReconciliations;
-    /** Where the operator alert line goes; stderr (error level) by default. */
+    /** Where the one-time terminal-failure line goes; stderr (error level) by default. */
     alert?: (line: string) => void;
   } = {},
 ): Promise<ScheduledReconciliationResult> {
@@ -81,23 +80,11 @@ export async function handleScheduledCommercialPolicyReconciliation(
   const clock = deps.clock ?? (() => new Date());
   const claimUntil = new Date(clock().getTime() + SCHEDULED_RECONCILIATION_CLAIM_WINDOW_SECONDS * 1_000);
   let run;
-  let unresolved: Array<{ id: string; lastErrorCode: string | null }>;
-  let unresolvedCount: number;
   try {
     run = await (deps.process ?? processCommercialPolicyReconciliations)(
       { maxItems: SCHEDULED_RECONCILIATION_MAX_ITEMS, claimUntil },
       { ...deps, env, clock },
     );
-    const db = deps.db ?? getPrisma();
-    [unresolvedCount, unresolved] = await Promise.all([
-      db.commercialPolicyReconciliation.count({ where: { status: "FAILED" } }),
-      db.commercialPolicyReconciliation.findMany({
-        where: { status: "FAILED" },
-        select: { id: true, lastErrorCode: true },
-        orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
-        take: ALERT_ID_LIMIT,
-      }),
-    ]);
   } catch {
     return { status: 503, body: { error: "RECONCILIATION_UNAVAILABLE" } };
   }
@@ -105,22 +92,21 @@ export async function handleScheduledCommercialPolicyReconciliation(
   const failed = count("FAILED") + count("LEASE_EXPIRED_FAILED");
   const errorCodes = [...new Set(run.items.map((i) => i.errorCode).filter((c): c is CommercialPolicyReconciliationErrorCode => c !== null))].sort();
   const checkoutPolicyConfigured = isCheckoutPolicyConfigured(env);
-  const attention = !checkoutPolicyConfigured || unresolvedCount > 0;
-  if (attention) {
+  /* Only the transitions this tick wrote: each terminal failure is announced once. */
+  const newlyFailed = run.items.filter((i) => i.outcome === "FAILED" || i.outcome === "LEASE_EXPIRED_FAILED");
+  if (newlyFailed.length > 0) {
     const line = JSON.stringify({
-      event: OPERATOR_ALERT_EVENT,
-      checkoutPolicyConfigured,
-      unresolvedFailures: unresolvedCount,
-      failures: unresolved.map((r) => ({ reconciliationId: r.id, errorCode: r.lastErrorCode })),
+      event: TERMINAL_FAILURE_EVENT,
+      failures: newlyFailed.map((i) => ({ reconciliationId: i.reconciliationId, errorCode: i.errorCode })),
     });
     try {
       (deps.alert ?? ((l: string) => console.error(l)))(line);
     } catch {
-      /* The alert never changes the outcome; the status code still reports it. */
+      /* The line never changes the outcome; the FAILED row is the record. */
     }
   }
   return {
-    status: attention ? 500 : 200,
+    status: 200,
     body: {
       ran: true,
       checkoutPolicyConfigured,
@@ -129,9 +115,7 @@ export async function handleScheduledCommercialPolicyReconciliation(
       retryScheduled: count("RETRY_SCHEDULED"),
       failed,
       claimLost: count("CLAIM_LOST"),
-      unresolvedFailures: unresolvedCount,
       errorCodes,
-      ...(attention ? { attention: "OPERATOR_ACTION_REQUIRED" } : {}),
     },
   };
 }

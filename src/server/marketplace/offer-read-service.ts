@@ -93,6 +93,18 @@ export interface SellerOfferView {
   nextVersion: string;
   /** Activation / resumption blockers; empty unless DRAFT or PAUSED. */
   blockers: OfferActivationBlocker[];
+  /**
+   * Phase 1.46G (final closure). The unresolved commercial conflict recorded
+   * against terms that still govern this Offer (§20.4): promoted Listings held
+   * Unavailable until the Seller corrects the terms. Shown until a new Offer
+   * version supersedes the conflicting one (R1), never re-sent as a reminder.
+   * Reason codes and a count only: no `W`, no margin.
+   */
+  commercialConflict: {
+    reasonCodes: string[];
+    heldListings: number;
+    firstRecordedAt: string;
+  } | null;
   actions: {
     revise: boolean;
     activate: boolean;
@@ -233,6 +245,23 @@ export async function readSellerProductOffersIn(
         : [];
     const effective =
       lifecycle !== "ACTIVE" ? "NONE" : promotionStatus === "RUNNING" ? "SCHEDULED_PROMOTION" : "STANDING";
+    /* Open conflicts on a version that still governs: once a revision
+       supersedes it, the correction is the Promoter's acceptance, not the
+       Seller's action, even before an evaluation records the clearing. */
+    const governing = [state.standing.sourceRecordVersion, ...(state.promotion === null ? [] : [state.promotion.sourceRecordVersion])];
+    const conflicts = await tx.promotedListingCommercialUnavailability.findMany({
+      where: { internalOfferId: current.internalOfferId, clearedAt: null, offerSourceRecordVersion: { in: governing } },
+      select: { reasonCode: true, internalListingId: true, detectedAt: true },
+      orderBy: [{ detectedAt: "asc" }, { id: "asc" }],
+    });
+    const commercialConflict =
+      conflicts.length === 0
+        ? null
+        : {
+            reasonCodes: [...new Set(conflicts.map((c) => c.reasonCode))].sort(),
+            heldListings: new Set(conflicts.map((c) => c.internalListingId)).size,
+            firstRecordedAt: conflicts[0]!.detectedAt.toISOString(),
+          };
 
     out.set(internalProductId, {
       offer: {
@@ -253,6 +282,7 @@ export async function readSellerProductOffersIn(
               },
         nextVersion: String(state.versionCount + 1),
         blockers,
+        commercialConflict,
         /* Each act's own contract decision (a missing confirmation aside — the
            two-step exchange supplies it), plus the service's own state checks. */
         actions: {
